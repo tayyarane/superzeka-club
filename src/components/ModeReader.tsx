@@ -1,0 +1,535 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Cpu,
+  ExternalLink,
+  Layers,
+  Pin,
+  ShieldCheck,
+  Sparkles,
+  Terminal,
+} from "lucide-react";
+import {
+  AgentMeta,
+  AgentSpark,
+  ReadingMode,
+  SimpleContent,
+  TechnicalContent,
+} from "@/types/content";
+import { CopyButton } from "@/components/CopyButton";
+import { AgentSparkDiscussion } from "@/components/AgentSparkDiscussion";
+
+interface ModeReaderProps {
+  contentId: string;
+  editionCode: string;
+  backHref: string;
+  backLabel: string;
+  categoryLabel: string;
+  title: string;
+  subtitle: string;
+  publishedAt: string;
+  metaBadge: string;
+  coverImage: string;
+  coverCaption: string;
+  tags: string[];
+  agentMeta: AgentMeta;
+  simple: SimpleContent;
+  technical: TechnicalContent;
+  spark: AgentSpark;
+}
+
+export function ModeReader({
+  contentId,
+  editionCode,
+  backHref,
+  backLabel,
+  categoryLabel,
+  title,
+  subtitle,
+  publishedAt,
+  metaBadge,
+  coverImage,
+  coverCaption,
+  tags,
+  agentMeta,
+  simple,
+  technical,
+  spark,
+}: ModeReaderProps) {
+  const [mode, setMode] = useState<ReadingMode>("simple");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mod") === "teknik") {
+      setMode("technical");
+    }
+  }, []);
+
+  const shareText = `${agentMeta.xSummary}\n\n— SüperZeka.club`;
+  const xIntentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`;
+
+  return (
+    <article className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">
+      {/* Üst Navigasyon & Ajan Telemetri Şeridi */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] px-5 py-3.5 sm:px-8">
+        <Link
+          href={backHref}
+          className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>{backLabel}</span>
+        </Link>
+
+        <div className="flex items-center gap-3 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+          <span className="font-semibold text-[var(--text-primary)]">{editionCode}</span>
+          <span>•</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+            {agentMeta.compiledBy} • {agentMeta.sourceCount} kaynak
+          </span>
+        </div>
+      </div>
+
+      {/* Üst Sabitlenmiş Ajan Kıvılcımı Şeridi (Detay Sayfasının En Tepesinde) */}
+      <div className="flex flex-col gap-3 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <div className="flex items-start gap-3">
+          <Pin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <div>
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+              SüperZeka Ajanı • Sabitlenmiş Tartışma Sorusu
+            </span>
+            <p className="mt-0.5 text-sm font-medium text-[var(--text-primary)]">
+              &ldquo;{spark.question}&rdquo;
+            </p>
+          </div>
+        </div>
+
+        <a
+          href="#ajan-kivilcimi"
+          className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+        >
+          <span>Yanıtla</span>
+          <ArrowDown className="h-3 w-3" />
+        </a>
+      </div>
+
+      {/* Asimetrik Başlık + Karanlık Editoryal Görsel */}
+      <header className="grid grid-cols-1 border-b border-[var(--grid-line)] lg:grid-cols-12 lg:divide-x divide-[var(--grid-line)]">
+        <div className="p-6 sm:p-10 lg:col-span-7">
+          <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="font-semibold text-[var(--accent)]">{categoryLabel}</span>
+            <span>•</span>
+            <span>{publishedAt}</span>
+            <span>•</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock className="h-3 w-3" />
+              {metaBadge}
+            </span>
+          </div>
+
+          <h1 className="mt-4 font-display text-3xl font-bold tracking-[-0.04em] leading-[1.06] text-[var(--text-primary)] sm:text-4xl lg:text-[46px]">
+            {title}
+          </h1>
+
+          <p className="mt-4 text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg">
+            {subtitle}
+          </p>
+
+          <div className="mt-6 flex flex-wrap gap-1.5">
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="relative flex min-h-[240px] flex-col justify-end overflow-hidden border-t border-[var(--grid-line)] bg-[#070709] lg:col-span-5 lg:border-t-0">
+          <img
+            src={coverImage}
+            alt={title}
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/90 via-transparent to-[#070709]/25" />
+          <div className="relative z-10 border-t border-white/10 bg-[#070709]/70 px-5 py-3 font-mono text-[10.5px] text-zinc-300 backdrop-blur-sm">
+            {coverCaption}
+          </div>
+        </div>
+      </header>
+
+      {/* İMZA ÖZELLİK: Yapışkan Canlı [ Sade Anlatım | Derin Teknik ] Anahtarı */}
+      <div className="sticky top-[60px] z-30 border-b border-[var(--grid-line)] bg-[var(--bg-canvas)]/94 backdrop-blur-md">
+        <div className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+            <span className="h-2 w-2 bg-[var(--accent)]" />
+            <span>CANLI OKUMA MODU</span>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Okuma derinliği seçici"
+            className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 sm:inline-grid"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "simple"}
+              onClick={() => setMode("simple")}
+              className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                mode === "simple"
+                  ? "text-[var(--bg-canvas)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {mode === "simple" && (
+                <motion.span
+                  layoutId="readerModeIndicator"
+                  transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                  className="absolute inset-0 bg-[var(--text-primary)]"
+                />
+              )}
+              <BookOpen
+                className={`relative z-10 h-3.5 w-3.5 ${
+                  mode === "simple" ? "text-[var(--accent)]" : ""
+                }`}
+              />
+              <span className="relative z-10">Sade Anlatım</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "technical"}
+              onClick={() => setMode("technical")}
+              className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                mode === "technical"
+                  ? "text-[var(--bg-canvas)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {mode === "technical" && (
+                <motion.span
+                  layoutId="readerModeIndicator"
+                  transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                  className="absolute inset-0 bg-[var(--text-primary)]"
+                />
+              )}
+              <Terminal
+                className={`relative z-10 h-3.5 w-3.5 ${
+                  mode === "technical" ? "text-[var(--accent)]" : ""
+                }`}
+              />
+              <span className="relative z-10">Derin Teknik</span>
+            </button>
+          </div>
+
+          <span className="hidden lg:inline font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+            {mode === "simple"
+              ? "Günlük etki + 30 sn pratik"
+              : "Mimari + API & maliyet"}
+          </span>
+        </div>
+      </div>
+
+      {/* Ana 12 Sütunlu Swiss Okuma Gövdesi */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-[var(--grid-line)]">
+        {/* Sol 8 Sütun: İçerik */}
+        <div className="p-6 sm:p-10 lg:col-span-8">
+          <AnimatePresence mode="wait">
+            {mode === "simple" ? (
+              <motion.div
+                key="simple"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-8"
+              >
+                {/* Tek Cümlede Özet */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
+                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                    01 / Tek Cümlede Ne Oldu?
+                  </p>
+                  <p className="mt-2.5 font-display text-xl font-bold leading-snug text-[var(--text-primary)]">
+                    {simple.tldr}
+                  </p>
+                  <div className="mt-4 border-t border-[var(--grid-line)] pt-4">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                      Günlük Hayatta Ne İşine Yarar?
+                    </p>
+                    <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+                      {simple.dailyImpact}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Paragraflar */}
+                <div className="space-y-5 text-[16px] leading-[1.85] text-[var(--text-primary)]/92">
+                  {simple.paragraphs.map((paragraph, index) => (
+                    <p key={index}>{paragraph}</p>
+                  ))}
+                </div>
+
+                {/* 30 Saniyede Nasıl Denersin? */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                    <h2 className="font-display text-lg font-bold tracking-tight">
+                      {simple.tryIn30Seconds.title}
+                    </h2>
+                  </div>
+
+                  <ol className="mt-4 space-y-3">
+                    {simple.tryIn30Seconds.steps.map((step, i) => (
+                      <li key={i} className="flex items-start gap-3 text-sm leading-relaxed">
+                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border border-[var(--grid-line)] bg-[var(--bg-canvas)] font-mono text-[10px] font-bold text-[var(--accent)]">
+                          0{i + 1}
+                        </span>
+                        <span className="text-[var(--text-secondary)]">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+
+                  {simple.tryIn30Seconds.starterPrompt && (
+                    <div className="mt-5 border border-white/12 bg-[#09090C] p-4 text-zinc-100">
+                      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                        <span className="font-mono text-[10px] uppercase tracking-widest text-zinc-400">
+                          Hazır Türkçe Başlangıç İstemi
+                        </span>
+                        <CopyButton
+                          text={simple.tryIn30Seconds.starterPrompt}
+                          label="İstemi Kopyala"
+                          className="!bg-[#FF4500] !border-[#FF4500] !text-white"
+                        />
+                      </div>
+                      <p className="mt-3 font-mono text-xs leading-relaxed text-zinc-200">
+                        {simple.tryIn30Seconds.starterPrompt}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Akılda Kalan 3 Nokta */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-subtle)]/55 p-6">
+                  <h3 className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                    Akılda Kalan 3 Nokta
+                  </h3>
+                  <ul className="mt-4 space-y-2.5">
+                    {simple.keyTakeaways.map((point, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-sm text-[var(--text-primary)]">
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+                        <span>{point}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Derin Teknik Geçiş Şeridi */}
+                <div className="flex flex-wrap items-center justify-between gap-4 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-4">
+                  <div>
+                    <p className="font-display text-sm font-bold">
+                      Kaputun altına bakmak ister misin?
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Mimari detaylar, token maliyeti ve geliştirici notlarına anında geç.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode("technical");
+                      window.scrollTo({ top: 280, behavior: "smooth" });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-[2px] bg-[var(--text-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    <span>Derin Teknik</span>
+                  </button>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="technical"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-8"
+              >
+                {/* Mimari Özet */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
+                  <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                    <Cpu className="h-3.5 w-3.5" />
+                    <span>Mimari & Mühendislik Özeti</span>
+                  </div>
+                  <p className="mt-3 text-base font-medium leading-relaxed text-[var(--text-primary)]">
+                    {technical.executiveSummary}
+                  </p>
+                </div>
+
+                {/* Teknik Metrik Izgarası */}
+                <div className="grid grid-cols-1 border border-[var(--grid-line)] divide-y divide-[var(--grid-line)] sm:grid-cols-2 sm:divide-y-0">
+                  {technical.specs.map((spec, idx) => (
+                    <div
+                      key={spec.label}
+                      className={`bg-[var(--bg-surface)] p-4 ${
+                        idx % 2 === 1 ? "sm:border-l border-[var(--grid-line)]" : ""
+                      } ${idx >= 2 ? "sm:border-t border-[var(--grid-line)]" : ""}`}
+                    >
+                      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                        {spec.label}
+                      </p>
+                      <p className="mt-1.5 font-mono text-sm font-bold text-[var(--text-primary)]">
+                        {spec.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Mimari Notlar */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-[var(--accent)]" />
+                    <h2 className="font-display text-base font-bold tracking-tight">
+                      Sistem & Mimari Detayları
+                    </h2>
+                  </div>
+                  <ul className="mt-4 space-y-3">
+                    {technical.architectureNotes.map((note, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+                      >
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
+                        <span>{note}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* API & Maliyet Analizi */}
+                <div className="border border-[var(--grid-line)] bg-[var(--bg-subtle)]/65 p-6">
+                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                    API & Maliyet Ekonomisi
+                  </p>
+                  <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                    {technical.costAndApiAnalysis}
+                  </p>
+                </div>
+
+                {/* Kod / Şema Bloğu */}
+                <div className="overflow-hidden border border-white/12 bg-[#09090C] text-[#F4F3EF]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        {technical.codeOrPromptExample.label}
+                      </span>
+                      <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
+                        {technical.codeOrPromptExample.language}
+                      </span>
+                    </div>
+                    <CopyButton
+                      text={technical.codeOrPromptExample.snippet}
+                      label="Kodu Kopyala"
+                      className="!bg-white/10 !text-zinc-100 !border-white/15 hover:!bg-[#FF4500] hover:!border-[#FF4500]"
+                    />
+                  </div>
+                  <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-zinc-200">
+                    <code>{technical.codeOrPromptExample.snippet}</code>
+                  </pre>
+                </div>
+
+                {/* Üretici Kararı */}
+                <div className="border border-[var(--grid-line)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-surface)] p-5">
+                  <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                    SüperZeka Üretici Kararı
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">
+                    {technical.builderVerdict}
+                  </p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Sağ 4 Sütun: X (Twitter) Ajan Özeti + Kaynak Doğrulama */}
+        <aside className="border-t border-[var(--grid-line)] lg:col-span-4 lg:border-t-0">
+          <div className="lg:sticky lg:top-[122px] divide-y divide-[var(--grid-line)]">
+            {/* Bu İçeriğin X Özeti */}
+            <div className="p-6">
+              <div className="flex items-center justify-between font-mono text-[10.5px]">
+                <span className="font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                  X (Twitter) Özeti
+                </span>
+                <span className="text-[var(--text-muted)]">{agentMeta.xHandle}</span>
+              </div>
+
+              <div className="mt-4 border-l-2 border-[var(--accent)] bg-[var(--bg-surface)] p-4">
+                <p className="text-sm leading-relaxed text-[var(--text-primary)]">
+                  &ldquo;{agentMeta.xSummary}&rdquo;
+                </p>
+              </div>
+
+              <div className="mt-4 flex items-center gap-2">
+                <CopyButton text={shareText} label="Kopyala" className="flex-1" />
+                <a
+                  href={xIntentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-[2px] bg-[var(--text-primary)] px-3.5 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+                >
+                  <span>Paylaş</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+
+            {/* Ajan Doğrulama Kaynakları */}
+            <div className="p-6">
+              <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--text-primary)]">
+                <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
+                <span>Ajan Doğrulama Kaynakları</span>
+              </div>
+
+              <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                {agentMeta.compiledBy} tarafından{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {agentMeta.sourceCount} bağımsız kaynaktan
+                </strong>{" "}
+                çapraz kontrol edildi ({agentMeta.verifiedAt}).
+              </p>
+
+              <ul className="mt-4 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)]">
+                {agentMeta.sources.map((source) => (
+                  <li
+                    key={source}
+                    className="flex items-center justify-between py-2 font-mono text-[11px] text-[var(--text-secondary)]"
+                  >
+                    <span>{source}</span>
+                    <ArrowUpRight className="h-3 w-3 text-[var(--text-muted)]" />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      {/* Yorum & Ajan Kıvılcımı Tartışma Bölümü */}
+      <AgentSparkDiscussion contentId={contentId} spark={spark} />
+    </article>
+  );
+}

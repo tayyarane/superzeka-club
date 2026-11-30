@@ -1,0 +1,174 @@
+// Supabase & AI Ajanı entegrasyonuna hazır temiz veri kontratları
+
+export type ReadingMode = "simple" | "technical";
+
+export type AudienceLevel = "everyone" | "maker" | "technical";
+
+export type NewsCategory = "Modeller" | "Girişim" | "Türkiye" | "Donanım";
+
+export type WorkshopTrack = "Günlük Hayat" | "Üretim Masası";
+
+export type ToolCategory = "Sohbet" | "Kod" | "Görsel" | "Ses & Video" | "Üretkenlik";
+
+export type PricingTier = "Ücretsiz" | "Freemium" | "Ücretli";
+
+export interface AgentMeta {
+  compiledBy: string;
+  sourceCount: number;
+  sources: string[];
+  verifiedAt: string;
+  xSummary: string;
+  xHandle: string;
+}
+
+export interface DiscussionComment {
+  id: string;
+  author: string;
+  role: string;
+  content: string;
+  timestamp: string;
+  upvotes: number;
+}
+
+export interface AgentSpark {
+  question: string;
+  contextHint: string;
+  promptTag: string;
+  initialComments: DiscussionComment[];
+}
+
+export interface SimpleContent {
+  tldr: string;
+  dailyImpact: string;
+  paragraphs: string[];
+  tryIn30Seconds: {
+    title: string;
+    steps: string[];
+    starterPrompt?: string;
+  };
+  keyTakeaways: string[];
+}
+
+export interface TechnicalContent {
+  executiveSummary: string;
+  architectureNotes: string[];
+  specs: {
+    label: string;
+    value: string;
+  }[];
+  costAndApiAnalysis: string;
+  codeOrPromptExample: {
+    label: string;
+    language: string;
+    snippet: string;
+  };
+  builderVerdict: string;
+}
+
+export interface NewsArticle {
+  id: string;
+  editionCode: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  category: NewsCategory;
+  publishedAt: string;
+  publishedTime: string;
+  readTimeMinutes: number;
+  coverImage: string;
+  coverCaption: string;
+  isHeadline?: boolean;
+  tags: string[];
+  agentMeta: AgentMeta;
+  simple: SimpleContent;
+  technical: TechnicalContent;
+  spark: AgentSpark;
+}
+
+export interface WorkshopGuide {
+  id: string;
+  editionCode: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  track: WorkshopTrack;
+  audienceBadge: string;
+  difficulty: "Başlangıç" | "Orta" | "İleri";
+  duration: string;
+  toolsNeeded: string[];
+  publishedAt: string;
+  coverImage: string;
+  coverCaption: string;
+  featuredOnHome?: "life" | "maker";
+  agentMeta: AgentMeta;
+  simple: SimpleContent;
+  technical: TechnicalContent;
+  spark: AgentSpark;
+}
+
+export interface AiTool {
+  id: string;
+  slug: string;
+  name: string;
+  maker: string;
+  tagline: string;
+  description: string;
+  categories: ToolCategory[];
+  pricing: PricingTier;
+  pricingDetail: string;
+  turkishScore: number;
+  turkishNote: string;
+  bestFor: string;
+  url: string;
+  featuredOnHome?: boolean;
+  isOpenWeights?: boolean;
+  updatedAt: string;
+}
+
+export interface ClubPrompt {
+  id: string;
+  title: string;
+  category: "Günlük Hayat" | "Yazılım" | "Öğrenme" | "İçerik" | "İş & Analiz";
+  author: string;
+  authorRole: string;
+  description: string;
+  promptText: string;
+  recommendedModel: string;
+  saves: number;
+  isPromptOfTheDay?: boolean;
+  createdAt: string;
+}
+
+export interface ShowcaseItem {
+  id: string;
+  title: string;
+  makerName: string;
+  makerTag: string;
+  summary: string;
+  stack: string[];
+  buildTime: string;
+  upvotes: number;
+  demoLabel: string;
+  createdAt: string;
+}
+
+export interface SocialPulsePost {
+  id: string;
+  handle: string;
+  displayName: string;
+  timestamp: string;
+  content: string;
+  tag: string;
+  likes: number;
+  reposts: number;
+  linkedSlug?: string;
+}
+
+export interface LiveTickerItem {
+  id: string;
+  label: string;
+  headline: string;
+  time: string;
+  source: string;
+  href: string;
+}
