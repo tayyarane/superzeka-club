@@ -26,11 +26,11 @@ npm run typecheck
 npm run build
 ```
 
-## Cloudflare Pages Yayın Ayarları
+## Cloudflare Workers (OpenNext) Yayın Ayarları
 
-Proje `output: "export"` ile tam statik (`out/`) üretime hazırdır:
+Proje `@opennextjs/cloudflare` adaptörü ile Cloudflare Workers üzerinde doğrudan çalışacak şekilde yapılandırılmıştır (`wrangler.jsonc` + `open-next.config.ts`):
 
-- **Framework preset:** `Next.js (Static HTML Export)` (veya `None`)
-- **Build command:** `npm run build`
-- **Build output directory:** `out`
+- **Build command:** `npx @opennextjs/cloudflare build` (veya `npm run build:cf`)
+- **Deploy command:** `npx @opennextjs/cloudflare deploy` (veya `npm run deploy`)
+- **Yerel Cloudflare önizleme:** `npm run preview`
 - **Node.js sürümü:** `.nvmrc` ile otomatik `20`
