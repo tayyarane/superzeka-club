@@ -16,6 +16,8 @@ interface JoinClubModalProps {
   onClose: () => void;
 }
 
+type AudiencePref = "Herkes İçin" | "Genç Üretici" | "Derin Teknik";
+
 type SubmitState =
   | { kind: "idle" }
   | { kind: "loading" }
@@ -23,9 +25,15 @@ type SubmitState =
   | { kind: "duplicate"; message: string }
   | { kind: "error"; message: string };
 
+const AUDIENCE_OPTIONS: AudiencePref[] = [
+  "Herkes İçin",
+  "Genç Üretici",
+  "Derin Teknik",
+];
+
 export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
   const [email, setEmail] = useState("");
-  const [interest, setInterest] = useState<"gunluk" | "uretici" | "teknik">("gunluk");
+  const [audiencePref, setAudiencePref] = useState<AudiencePref>("Herkes İçin");
   const [status, setStatus] = useState<SubmitState>({ kind: "idle" });
 
   if (!open) return null;
@@ -43,7 +51,7 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: cleaned,
-          preference: interest,
+          audience_pref: audiencePref,
         }),
       });
 
@@ -55,9 +63,7 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
       if (payload.status === "duplicate" || response.status === 409) {
         setStatus({
           kind: "duplicate",
-          message:
-            payload.message ??
-            "Bu e-posta adresi zaten SüperZeka.club bülteninde kayıtlı.",
+          message: payload.message ?? "Bu e-posta zaten kulübe kayıtlı.",
         });
         return;
       }
@@ -75,7 +81,8 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
       setStatus({
         kind: "error",
         message:
-          payload.message ?? "Kayıt tamamlanamadı. Lütfen e-posta adresini kontrol edip tekrar dene.",
+          payload.message ??
+          "Kayıt tamamlanamadı. Lütfen e-posta adresini kontrol edip tekrar dene.",
       });
     } catch {
       setStatus({
@@ -141,11 +148,11 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
               Zaten Kulüptesin
             </p>
             <h3 className="mt-2 font-display text-2xl font-bold tracking-tight">
-              Bu E-Posta Zaten Kayıtlı
+              Bu e-posta zaten kulübe kayıtlı
             </h3>
             <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-              <strong className="text-[var(--text-primary)]">{email}</strong> için daha önce kayıt
-              oluşturulmuş. {status.message}
+              <strong className="text-[var(--text-primary)]">{email}</strong> adresi bülten
+              listemizde zaten yer alıyor. Haftalık özetimiz Pazar sabahı gelen kutunda olacak.
             </p>
             <div className="mt-6 grid grid-cols-2 gap-2.5">
               <button
@@ -195,23 +202,19 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
                   Tercih Ettiğin Derinlik
                 </label>
                 <div className="grid grid-cols-3 border border-[var(--grid-line)] divide-x divide-[var(--grid-line)]">
-                  {[
-                    { id: "gunluk", label: "Herkes İçin" },
-                    { id: "uretici", label: "Genç Üretici" },
-                    { id: "teknik", label: "Derin Teknik" },
-                  ].map((item) => (
+                  {AUDIENCE_OPTIONS.map((option) => (
                     <button
-                      key={item.id}
+                      key={option}
                       type="button"
                       disabled={status.kind === "loading"}
-                      onClick={() => setInterest(item.id as "gunluk" | "uretici" | "teknik")}
+                      onClick={() => setAudiencePref(option)}
                       className={`py-2 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
-                        interest === item.id
+                        audiencePref === option
                           ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                           : "bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      {item.label}
+                      {option}
                     </button>
                   ))}
                 </div>

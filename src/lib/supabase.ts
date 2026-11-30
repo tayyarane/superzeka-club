@@ -25,8 +25,12 @@ export function isSupabaseConfigured(): boolean {
  * Cloudflare Workers runtime env değişkenlerini her çağrıda güvenle okur.
  */
 export function getSupabaseClient(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const url = (
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL
+  )?.trim();
+  const anonKey = (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY
+  )?.trim();
 
   if (!hasValidUrl(url) || !anonKey || anonKey.length <= 10) {
     return null;
@@ -38,6 +42,7 @@ export function getSupabaseClient(): SupabaseClient | null {
       auth: {
         persistSession: false,
         autoRefreshToken: false,
+        detectSessionInUrl: false,
       },
     });
     cachedKey = key;

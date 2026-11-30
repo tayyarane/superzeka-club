@@ -51,7 +51,7 @@ create table if not exists public.tools (
 create table if not exists public.subscribers (
   id uuid primary key default gen_random_uuid(),
   email text unique not null,
-  preference text default 'gunluk',
+  audience_pref text default 'Herkes İçin',
   created_at timestamptz default now()
 );
 

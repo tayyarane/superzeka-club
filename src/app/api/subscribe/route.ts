@@ -5,7 +5,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface SubscribeBody {
   email?: unknown;
-  preference?: unknown;
+  audience_pref?: unknown;
 }
 
 function isDuplicateError(error: { code?: string; message?: string }): boolean {
@@ -14,35 +14,26 @@ function isDuplicateError(error: { code?: string; message?: string }): boolean {
   return code === "23505" || msg.includes("duplicate") || msg.includes("unique");
 }
 
-function isMissingColumnError(error: { code?: string; message?: string }): boolean {
-  const code = error.code ?? "";
-  const msg = (error.message ?? "").toLowerCase();
-  return (
-    code === "42703" ||
-    code === "PGRST204" ||
-    (msg.includes("column") && msg.includes("does not exist")) ||
-    msg.includes("schema cache")
-  );
-}
-
 export async function POST(request: Request) {
   let body: SubscribeBody;
   try {
     body = (await request.json()) as SubscribeBody;
-  } catch {
+  } catch (err) {
+    console.error("[/api/subscribe] Geçersiz JSON gövdesi:", err);
     return NextResponse.json(
       { status: "error", message: "Geçersiz istek biçimi." },
       { status: 400 }
     );
   }
 
-  const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-  const preference =
-    typeof body.preference === "string" && body.preference.trim().length > 0
-      ? body.preference.trim()
-      : "gunluk";
+  const email =
+    typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const audience_pref =
+    typeof body.audience_pref === "string" && body.audience_pref.trim().length > 0
+      ? body.audience_pref.trim()
+      : "Herkes İçin";
 
-  if (!rawEmail || !EMAIL_REGEX.test(rawEmail)) {
+  if (!email || !EMAIL_REGEX.test(email)) {
     return NextResponse.json(
       { status: "error", message: "Lütfen geçerli bir e-posta adresi gir." },
       { status: 400 }
@@ -56,39 +47,42 @@ export async function POST(request: Request) {
       {
         status: "fallback",
         message:
-          "E-posta adresin lokal önizleme modunda kaydedildi. Supabase değişkenleri eklendiğinde gerçek veritabanına yazılacak.",
+          "E-posta adresin lokal önizleme modunda kaydedildi. Supabase ortam değişkenleri eklendiğinde canlı veritabanına yazılır.",
       },
       { status: 200 }
     );
   }
 
   try {
-    let { error } = await supabase
+    // ÖNEMLİ: `subscribers` tablosunda yalnızca INSERT RLS izni olduğu için
+    // kesinlikle `.select()` çağrılmamalıdır.
+    const { error } = await supabase
       .from("subscribers")
-      .insert({ email: rawEmail, preference });
-
-    // Eğer subscribers tablosunda opsiyonel `preference` sütunu yoksa yalnızca `email` ile tekrar dene
-    if (error && isMissingColumnError(error)) {
-      const retry = await supabase.from("subscribers").insert({ email: rawEmail });
-      error = retry.error;
-    }
+      .insert({ email, audience_pref });
 
     if (error) {
       if (isDuplicateError(error)) {
         return NextResponse.json(
           {
             status: "duplicate",
-            message:
-              "Bu e-posta adresi zaten SüperZeka.club bülteninde kayıtlı. Haftalık özetimiz Pazar sabahı gelen kutunda olacak.",
+            message: "Bu e-posta zaten kulübe kayıtlı.",
           },
           { status: 409 }
         );
       }
 
+      console.error("[/api/subscribe] Supabase insert hatası:", {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      });
+
       return NextResponse.json(
         {
           status: "error",
-          message: "Kayıt sırasında geçici bir sorun oluştu. Lütfen biraz sonra tekrar dene.",
+          message:
+            "Kayıt sırasında geçici bir sorun oluştu. Lütfen biraz sonra tekrar dene.",
         },
         { status: 500 }
       );
@@ -102,7 +96,8 @@ export async function POST(request: Request) {
       },
       { status: 201 }
     );
-  } catch {
+  } catch (err) {
+    console.error("[/api/subscribe] Beklenmeyen sunucu hatası:", err);
     return NextResponse.json(
       {
         status: "error",
