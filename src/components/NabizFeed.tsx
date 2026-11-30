@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Clock, Radio } from "lucide-react";
-import { newsArticles } from "@/data/nabiz";
-import { NewsCategory } from "@/types/content";
+import { newsArticles as fallbackNews } from "@/data/nabiz";
+import { NewsArticle, NewsCategory } from "@/types/content";
 
 const categories: ("Tümü" | NewsCategory)[] = [
   "Tümü",
@@ -14,13 +14,17 @@ const categories: ("Tümü" | NewsCategory)[] = [
   "Donanım",
 ];
 
-export function NabizFeed() {
+interface NabizFeedProps {
+  articles?: NewsArticle[];
+}
+
+export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
   const [selectedCategory, setSelectedCategory] = useState<"Tümü" | NewsCategory>("Tümü");
 
   const filtered =
     selectedCategory === "Tümü"
-      ? newsArticles
-      : newsArticles.filter((article) => article.category === selectedCategory);
+      ? articles
+      : articles.filter((article) => article.category === selectedCategory);
 
   return (
     <div className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">

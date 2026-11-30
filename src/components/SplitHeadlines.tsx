@@ -4,12 +4,18 @@ import { useState } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, ArrowUpRight, Clock, Terminal } from "lucide-react";
-import { newsArticles } from "@/data/nabiz";
+import { newsArticles as fallbackNews } from "@/data/nabiz";
+import { NewsArticle } from "@/types/content";
 
-export function SplitHeadlines() {
-  const [activeId, setActiveId] = useState<string>(newsArticles[0].id);
+interface SplitHeadlinesProps {
+  articles?: NewsArticle[];
+}
+
+export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps) {
+  const list = articles.length > 0 ? articles : fallbackNews;
+  const [activeId, setActiveId] = useState<string>(list[0].id);
   const activeArticle =
-    newsArticles.find((a) => a.id === activeId) ?? newsArticles[0];
+    list.find((a) => a.id === activeId) ?? list[0];
 
   return (
     <section className="border-b border-[var(--grid-line)]">
@@ -27,7 +33,7 @@ export function SplitHeadlines() {
           href="/nabiz"
           className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
         >
-          <span>Tüm Nabız Akışı ({newsArticles.length})</span>
+          <span>Tüm Nabız Akışı ({list.length})</span>
           <ArrowUpRight className="h-3.5 w-3.5" />
         </Link>
       </div>
@@ -132,7 +138,7 @@ export function SplitHeadlines() {
 
         {/* Sağ: İnce Çizgilerle Ayrılmış Etkileşimli Haber Dizini */}
         <div className="divide-y divide-[var(--grid-line)] lg:col-span-7">
-          {newsArticles.map((article, idx) => {
+          {list.map((article, idx) => {
             const isActive = article.id === activeArticle.id;
             const indexNumber = String(idx + 1).padStart(2, "0");
 

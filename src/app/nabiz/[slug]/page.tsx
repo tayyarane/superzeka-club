@@ -1,19 +1,17 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { newsArticles } from "@/data/nabiz";
+import { getPublishedNewsBySlug } from "@/lib/content-service";
 import { ModeReader } from "@/components/ModeReader";
+
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
-export function generateStaticParams() {
-  return newsArticles.map((article) => ({ slug: article.slug }));
-}
-
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = newsArticles.find((a) => a.slug === slug);
+  const article = await getPublishedNewsBySlug(slug);
   if (!article) return { title: "Haber Bulunamadı" };
   return {
     title: article.title,
@@ -23,7 +21,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function NabizDetailPage({ params }: PageProps) {
   const { slug } = await params;
-  const article = newsArticles.find((a) => a.slug === slug);
+  const article = await getPublishedNewsBySlug(slug);
 
   if (!article) {
     notFound();

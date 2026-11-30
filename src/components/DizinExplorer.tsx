@@ -9,7 +9,8 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { aiTools } from "@/data/dizin";
+import { aiTools as fallbackTools } from "@/data/dizin";
+import { AiTool } from "@/types/content";
 
 type QuickFilter =
   | "Tümü"
@@ -29,7 +30,11 @@ const filterOptions: QuickFilter[] = [
   "Sohbet",
 ];
 
-export function DizinExplorer() {
+interface DizinExplorerProps {
+  tools?: AiTool[];
+}
+
+export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<QuickFilter>("Tümü");
   const [favorites, setFavorites] = useState<string[]>(["tool-01", "tool-07"]);
@@ -62,7 +67,7 @@ export function DizinExplorer() {
 
   const filteredTools = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr-TR");
-    return aiTools.filter((tool) => {
+    return tools.filter((tool) => {
       if (activeFilter === "Ücretsiz" && tool.pricing !== "Ücretsiz") return false;
       if (activeFilter === "Türkçe Desteği" && tool.turkishScore < 9.2) return false;
       if (
@@ -86,7 +91,7 @@ export function DizinExplorer() {
         tool.bestFor.toLocaleLowerCase("tr-TR").includes(q)
       );
     });
-  }, [query, activeFilter, favorites]);
+  }, [tools, query, activeFilter, favorites]);
 
   return (
     <div className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">
@@ -108,7 +113,7 @@ export function DizinExplorer() {
               </p>
             </div>
             <span className="font-mono text-xs uppercase tracking-wider text-[var(--text-muted)]">
-              {filteredTools.length} / {aiTools.length} ARAÇ
+              {filteredTools.length} / {tools.length} ARAÇ
             </span>
           </div>
         </div>

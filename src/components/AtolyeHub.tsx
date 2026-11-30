@@ -3,16 +3,20 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Clock, Coffee, Sparkles, Terminal, Wrench } from "lucide-react";
-import { workshopGuides } from "@/data/atolye";
-import { WorkshopTrack } from "@/types/content";
+import { workshopGuides as fallbackGuides } from "@/data/atolye";
+import { WorkshopGuide, WorkshopTrack } from "@/types/content";
 
-export function AtolyeHub() {
+interface AtolyeHubProps {
+  guides?: WorkshopGuide[];
+}
+
+export function AtolyeHub({ guides = fallbackGuides }: AtolyeHubProps) {
   const [activeTrack, setActiveTrack] = useState<"Tümü" | WorkshopTrack>("Tümü");
 
   const filtered =
     activeTrack === "Tümü"
-      ? workshopGuides
-      : workshopGuides.filter((g) => g.track === activeTrack);
+      ? guides
+      : guides.filter((g) => g.track === activeTrack);
 
   return (
     <div className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">

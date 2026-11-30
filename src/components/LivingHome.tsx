@@ -16,9 +16,10 @@ import {
   Heart,
   Repeat2,
 } from "lucide-react";
-import { AudienceLevel } from "@/types/content";
+import { AiTool, AudienceLevel, NewsArticle } from "@/types/content";
 import { heroLevelConfigs } from "@/data/editorial";
-import { aiTools } from "@/data/dizin";
+import { aiTools as fallbackTools } from "@/data/dizin";
+import { newsArticles as fallbackNews } from "@/data/nabiz";
 import { socialPulsePosts } from "@/data/kulup";
 import { SplitHeadlines } from "@/components/SplitHeadlines";
 import { PromptLab } from "@/components/PromptLab";
@@ -29,10 +30,22 @@ const levels: { id: AudienceLevel; label: string; code: string }[] = [
   { id: "technical", label: "Derin Teknik", code: "03" },
 ];
 
-export function LivingHome() {
+interface LivingHomeProps {
+  articles?: NewsArticle[];
+  tools?: AiTool[];
+}
+
+export function LivingHome({
+  articles = fallbackNews,
+  tools = fallbackTools,
+}: LivingHomeProps) {
   const [level, setLevel] = useState<AudienceLevel>("everyone");
   const config = heroLevelConfigs[level];
-  const featuredTools = aiTools.filter((t) => t.featuredOnHome).slice(0, 3);
+  const featuredTools = (
+    tools.filter((t) => t.featuredOnHome).length >= 3
+      ? tools.filter((t) => t.featuredOnHome)
+      : tools
+  ).slice(0, 3);
 
   // Sağ Editoryal Görsel İçin Pürüzsüz Hover Paralaks
   const mouseX = useMotionValue(0);
@@ -300,7 +313,7 @@ export function LivingHome() {
       {/* ===================================================================== */}
       {/* 02 / GÜNÜN MANŞETLERİ — ASİMETRİK SPLİT LAYOUT                         */}
       {/* ===================================================================== */}
-      <SplitHeadlines />
+      <SplitHeadlines articles={articles} />
 
       {/* ===================================================================== */}
       {/* 03 / CANLI PROMPT LABORATUVARI                                        */}
@@ -323,7 +336,7 @@ export function LivingHome() {
                 href="/dizin"
                 className="font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
               >
-                Tümü ({aiTools.length}) →
+                Tümü ({tools.length}) →
               </Link>
             </div>
 

@@ -1,19 +1,17 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { workshopGuides } from "@/data/atolye";
+import { getPublishedWorkshopBySlug } from "@/lib/content-service";
 import { ModeReader } from "@/components/ModeReader";
+
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
-export function generateStaticParams() {
-  return workshopGuides.map((guide) => ({ slug: guide.slug }));
-}
-
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const guide = workshopGuides.find((g) => g.slug === slug);
+  const guide = await getPublishedWorkshopBySlug(slug);
   if (!guide) return { title: "Rehber Bulunamadı" };
   return {
     title: guide.title,
@@ -23,7 +21,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function AtolyeDetailPage({ params }: PageProps) {
   const { slug } = await params;
-  const guide = workshopGuides.find((g) => g.slug === slug);
+  const guide = await getPublishedWorkshopBySlug(slug);
 
   if (!guide) {
     notFound();
