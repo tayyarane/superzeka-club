@@ -10,16 +10,20 @@ import {
 import { isSupabaseAdminConfigured } from "@/lib/supabase-admin";
 
 export async function GET() {
-  const authenticated = await isAdminAuthenticated();
+  const [authenticated, adminPwd, supabaseAdminConfigured] = await Promise.all([
+    isAdminAuthenticated(),
+    getAdminPassword(),
+    isSupabaseAdminConfigured(),
+  ]);
   return NextResponse.json({
     authenticated,
-    adminConfigured: Boolean(getAdminPassword()),
-    supabaseAdminConfigured: isSupabaseAdminConfigured(),
+    adminConfigured: Boolean(adminPwd),
+    supabaseAdminConfigured,
   });
 }
 
 export async function POST(request: Request) {
-  const adminPassword = getAdminPassword();
+  const adminPassword = await getAdminPassword();
   if (!adminPassword) {
     return NextResponse.json(
       {

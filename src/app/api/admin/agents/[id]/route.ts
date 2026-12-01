@@ -19,7 +19,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const supabase = getSupabaseAdminClient();
+  const supabase = await getSupabaseAdminClient();
   if (!supabase) {
     return NextResponse.json(
       { error: "Supabase admin bağlantısı yapılandırılmamış." },

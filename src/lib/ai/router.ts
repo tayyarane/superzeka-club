@@ -1,5 +1,6 @@
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { buildLiveFallbackChain } from "@/lib/gemini-models";
+import { getEnv } from "@/lib/env";
 
 export type AiProvider = "gemini" | "openrouter";
 
@@ -58,12 +59,6 @@ interface GeminiResponse {
   };
 }
 
-function readRuntimeEnv(key: string): string | undefined {
-  const env = process.env as Record<string, string | undefined>;
-  const val = env[key];
-  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
-}
-
 function shouldGeminiFallback(httpStatus: number, message: string): boolean {
   if (httpStatus === 429 || httpStatus === 503 || httpStatus === 404) return true;
   const lower = message.toLowerCase();
@@ -94,7 +89,7 @@ async function loadAgentAndActiveRules(
     is_active: true,
   };
 
-  const supabase = getSupabaseAdminClient();
+  const supabase = await getSupabaseAdminClient();
   if (!supabase) {
     return { agent: defaultAgent, rules: [] };
   }
@@ -365,8 +360,10 @@ export async function runAgentLLM(
   }
 
   const finalSystemPrompt = composeSystemPrompt(agent.system_prompt, rules);
-  const openrouterKey = readRuntimeEnv("OPENROUTER_API_KEY");
-  const geminiKey = readRuntimeEnv("GEMINI_API_KEY");
+  const [openrouterKey, geminiKey] = await Promise.all([
+    getEnv("OPENROUTER_API_KEY"),
+    getEnv("GEMINI_API_KEY"),
+  ]);
 
   let fellBackFromOpenRouter = false;
 

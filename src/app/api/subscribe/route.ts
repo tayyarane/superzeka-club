@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = getSupabaseClient();
+  const supabase = await getSupabaseClient();
 
   if (!supabase) {
     return NextResponse.json(

@@ -4,12 +4,13 @@ import {
   fetchLiveGeminiModels,
   pickDefaultFlashModel,
 } from "@/lib/gemini-models";
+import { getEnv } from "@/lib/env";
 
 export async function GET(request: Request) {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = await getEnv("GEMINI_API_KEY");
   if (!apiKey) {
     return NextResponse.json(
       {

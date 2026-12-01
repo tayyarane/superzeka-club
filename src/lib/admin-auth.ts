@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { getEnv } from "@/lib/env";
 
 export const ADMIN_COOKIE_NAME = "sz_admin_session";
 export const ADMIN_SESSION_MAX_AGE = 60 * 60 * 24 * 7; // 7 gün
@@ -33,8 +34,8 @@ async function signValue(payload: string, secret: string): Promise<string> {
   return toHex(sig);
 }
 
-export function getAdminPassword(): string | null {
-  const pwd = process.env.ADMIN_PASSWORD?.trim();
+export async function getAdminPassword(): Promise<string | null> {
+  const pwd = await getEnv("ADMIN_PASSWORD");
   return pwd && pwd.length > 0 ? pwd : null;
 }
 
@@ -70,7 +71,7 @@ export async function verifyAdminSessionToken(
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
-  const secret = getAdminPassword();
+  const secret = await getAdminPassword();
   if (!secret) return false;
 
   const cookieStore = await cookies();
@@ -80,7 +81,6 @@ export async function isAdminAuthenticated(): Promise<boolean> {
 
 /**
  * Tüm korumalı `/api/admin/*` uç noktalarının başında çağrılır.
- * Oturum geçerliyse `null`, değilse `401 Unauthorized` yanıtı döner.
  */
 export async function requireAdmin(): Promise<NextResponse | null> {
   const authed = await isAdminAuthenticated();
@@ -100,8 +100,7 @@ export async function requireAdmin(): Promise<NextResponse | null> {
 export async function requireAdminOrCron(
   request: Request
 ): Promise<NextResponse | null> {
-  const env = process.env as Record<string, string | undefined>;
-  const cronSecret = env["CRON_SECRET"]?.trim();
+  const cronSecret = await getEnv("CRON_SECRET");
 
   if (cronSecret && cronSecret.length > 0) {
     const authHeader = request.headers.get("authorization")?.trim() ?? "";

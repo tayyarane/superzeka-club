@@ -26,7 +26,7 @@ export async function GET() {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const supabase = getSupabaseAdminClient();
+  const supabase = await getSupabaseAdminClient();
   if (!supabase) {
     return NextResponse.json(
       {
@@ -84,7 +84,7 @@ export async function POST() {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const supabase = getSupabaseAdminClient();
+  const supabase = await getSupabaseAdminClient();
   if (!supabase) {
     return NextResponse.json(
       { error: "Supabase admin bağlantısı yapılandırılmamış." },

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
 import { buildLiveFallbackChain } from "@/lib/gemini-models";
+import { getEnv } from "@/lib/env";
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -195,7 +196,7 @@ export async function POST(request: Request) {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = await getEnv("GEMINI_API_KEY");
   if (!apiKey) {
     return NextResponse.json(
       {

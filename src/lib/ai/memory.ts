@@ -1,4 +1,5 @@
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import { getEnv } from "@/lib/env";
 
 export interface BeatMemoryMatch {
   id: string;
@@ -19,18 +20,12 @@ interface GeminiEmbedResponse {
   };
 }
 
-function readRuntimeEnv(key: string): string | undefined {
-  const env = process.env as Record<string, string | undefined>;
-  const val = env[key];
-  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
-}
-
 /**
  * Gemini `text-embedding-004` (768 boyut) ile metin vektörü üretir.
  * Eğer `text-embedding-004` 404 dönerse otomatik `gemini-embedding-001` (outputDimensionality: 768) dener.
  */
 export async function createEmbedding(text: string): Promise<number[] | null> {
-  const apiKey = readRuntimeEnv("GEMINI_API_KEY");
+  const apiKey = await getEnv("GEMINI_API_KEY");
   const cleaned = text.trim().slice(0, 8000);
   if (!apiKey || !cleaned) return null;
 
@@ -88,7 +83,7 @@ export async function getBeatMemory(
   beat: string,
   queryText: string
 ): Promise<BeatMemoryMatch[]> {
-  const supabase = getSupabaseAdminClient();
+  const supabase = await getSupabaseAdminClient();
   if (!supabase || !beat.trim() || !queryText.trim()) {
     return [];
   }

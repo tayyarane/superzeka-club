@@ -422,17 +422,19 @@ function sortRowsByDateDesc(rows: DbRow[]): DbRow[] {
  * eksikse veya hata verirse güvenli yedek olarak sunucu tarafı admin istemcisini döndürür.
  * Tüm sorgular her durumda açıkça `.eq("status", "published")` filtresi uygular.
  */
-function getReadClients(): Array<{ label: string; client: SupabaseClient }> {
+async function getReadClients(): Promise<Array<{ label: string; client: SupabaseClient }>> {
+  const [anon, admin] = await Promise.all([
+    getSupabaseClient(),
+    getSupabaseAdminClient(),
+  ]);
   const list: Array<{ label: string; client: SupabaseClient }> = [];
-  const anon = getSupabaseClient();
   if (anon) list.push({ label: "anon", client: anon });
-  const admin = getSupabaseAdminClient();
   if (admin) list.push({ label: "service_role", client: admin });
   return list;
 }
 
 async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
-  const clients = getReadClients();
+  const clients = await getReadClients();
   if (clients.length === 0) {
     console.warn(
       "[content-service] Supabase istemcisi yapılandırılmamış (NEXT_PUBLIC_SUPABASE_URL / ANON / SERVICE_ROLE eksik); örnek veri kullanılıyor."
@@ -486,7 +488,7 @@ export async function getPublishedNews(): Promise<NewsArticle[]> {
 }
 
 export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle | null> {
-  const clients = getReadClients();
+  const clients = await getReadClients();
   for (const { label, client } of clients) {
     try {
       const { data, error } = await client
@@ -532,7 +534,7 @@ export async function getPublishedWorkshops(): Promise<WorkshopGuide[]> {
 export async function getPublishedWorkshopBySlug(
   slug: string
 ): Promise<WorkshopGuide | null> {
-  const clients = getReadClients();
+  const clients = await getReadClients();
   for (const { label, client } of clients) {
     try {
       const { data, error } = await client
@@ -566,7 +568,7 @@ export async function getPublishedWorkshopBySlug(
 }
 
 export async function getPublishedTools(): Promise<AiTool[]> {
-  const clients = getReadClients();
+  const clients = await getReadClients();
   if (clients.length === 0) return mockAiTools;
 
   for (const { label, client } of clients) {
