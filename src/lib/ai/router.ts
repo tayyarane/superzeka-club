@@ -10,13 +10,15 @@ export interface RunAgentLLMOptions {
   jsonMode?: boolean;
   temperature?: number;
   maxOutputTokens?: number;
+  disableThinking?: boolean;
   responseSchema?: Record<string, unknown>;
   fallbackSystemPrompt?: string;
 }
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
-const LLM_FETCH_TIMEOUT_MS = 40_000;
-const TOTAL_FALLBACK_BUDGET_MS = 75_000;
+const PRIMARY_FETCH_TIMEOUT_MS = 30_000;
+const FALLBACK_FETCH_TIMEOUT_MS = 35_000;
+const TOTAL_FALLBACK_BUDGET_MS = 85_000;
 
 export interface RunAgentLLMResult {
   text: string;
@@ -64,14 +66,43 @@ interface GeminiResponse {
   };
 }
 
+function getErrorName(err: unknown): string {
+  if (err && typeof err === "object" && "name" in err) {
+    return String((err as { name?: unknown }).name ?? "");
+  }
+  return "";
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === "object" && "message" in err) {
+    return String((err as { message?: unknown }).message ?? "");
+  }
+  return String(err ?? "");
+}
+
 function isTimeoutError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const lower = err.message.toLowerCase();
+  const name = getErrorName(err);
+  const lower = getErrorMessage(err).toLowerCase();
   return (
-    err.name === "TimeoutError" ||
-    err.name === "AbortError" ||
+    name === "TimeoutError" ||
+    name === "AbortError" ||
     lower.includes("timed out") ||
-    lower.includes("timeout")
+    lower.includes("timeout") ||
+    lower.includes("aborted")
+  );
+}
+
+function isThinkingConfigUnsupportedError(httpStatus: number, message: string): boolean {
+  if (httpStatus !== 400 && httpStatus !== 422) return false;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("thinking") ||
+    lower.includes("thinkingconfig") ||
+    lower.includes("thinkingbudget") ||
+    lower.includes("budget 0") ||
+    lower.includes("unknown name") ||
+    lower.includes("cannot find field")
   );
 }
 
@@ -206,11 +237,15 @@ async function callOpenRouter(params: {
   jsonMode: boolean;
   temperature: number;
   maxOutputTokens?: number;
-}): Promise<{ ok: true; text: string; usedModel: string } | { ok: false; error: string }> {
+  timeoutMs: number;
+}): Promise<
+  { ok: true; text: string; usedModel: string } | { ok: false; error: string; isTimeout?: boolean }
+> {
+  const timeoutSec = Math.round(params.timeoutMs / 1000);
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
-      signal: AbortSignal.timeout(LLM_FETCH_TIMEOUT_MS),
+      signal: AbortSignal.timeout(params.timeoutMs),
       headers: {
         Authorization: `Bearer ${params.apiKey}`,
         "Content-Type": "application/json",
@@ -246,27 +281,162 @@ async function callOpenRouter(params: {
     if (isTimeoutError(err)) {
       return {
         ok: false,
-        error: `OpenRouter (${params.model}) 40 sn zaman aşımına uğradı.`,
+        isTimeout: true,
+        error: `OpenRouter (${params.model}) ${timeoutSec} sn zaman aşımına uğradı.`,
       };
     }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "OpenRouter ağ hatası",
+      error: getErrorMessage(err) || "OpenRouter ağ hatası",
     };
   }
 }
 
-async function callGeminiDirect(params: {
+async function callSingleGeminiModel(params: {
   apiKey: string;
-  preferredModel?: string;
-  fallbackModel?: string | null;
+  model: string;
   systemPrompt: string;
   userPrompt: string;
   jsonMode: boolean;
   temperature: number;
   maxOutputTokens?: number;
+  disableThinking?: boolean;
+  responseSchema?: Record<string, unknown>;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; text: string; usedModel: string }
+  | { ok: false; error: string; shouldFallback: boolean; isTimeout?: boolean }
+> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    params.model
+  )}:generateContent`;
+  const attemptStartedAt = Date.now();
+  const timeoutSec = Math.round(params.timeoutMs / 1000);
+
+  const runRequest = async (includeThinkingZero: boolean) => {
+    const remainingMs = Math.max(
+      5_000,
+      params.timeoutMs - (Date.now() - attemptStartedAt)
+    );
+
+    const generationConfig: Record<string, unknown> = {
+      temperature: params.temperature,
+      maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+    };
+    if (params.jsonMode) {
+      generationConfig.responseMimeType = "application/json";
+      if (params.responseSchema) {
+        generationConfig.responseSchema = params.responseSchema;
+      }
+    }
+    if (includeThinkingZero) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal: AbortSignal.timeout(remainingMs),
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: params.systemPrompt }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: params.userPrompt }],
+          },
+        ],
+        generationConfig,
+      }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as GeminiResponse;
+    return { res, payload };
+  };
+
+  try {
+    let { res, payload } = await runRequest(Boolean(params.disableThinking));
+
+    // Model thinkingConfig: { thinkingBudget: 0 } desteklemiyorsa bu alanı kaldırıp tekrar dene
+    if (
+      params.disableThinking &&
+      (!res.ok || payload.error) &&
+      isThinkingConfigUnsupportedError(
+        res.status,
+        payload.error?.message || ""
+      )
+    ) {
+      console.warn(
+        `[ai/router] Gemini "${params.model}" thinkingConfig desteklemedi (${payload.error?.message ?? res.status}); thinkingConfig kaldırılıp tekrar deneniyor.`
+      );
+      ({ res, payload } = await runRequest(false));
+    }
+
+    const errMsg =
+      payload.error?.message || `Gemini API hatası (HTTP ${res.status})`;
+
+    if (!res.ok || payload.error) {
+      console.warn(`[ai/router] Gemini "${params.model}" başarısız: ${errMsg}`);
+      return {
+        ok: false,
+        error: errMsg,
+        shouldFallback: shouldGeminiFallback(res.status, errMsg),
+      };
+    }
+
+    const parts = payload.candidates?.[0]?.content?.parts ?? [];
+    const text =
+      parts
+        .filter((p) => !p.thought && typeof p.text === "string")
+        .map((p) => p.text)
+        .join("")
+        .trim() ||
+      parts
+        .map((p) => p.text ?? "")
+        .join("")
+        .trim();
+
+    if (!text) {
+      return {
+        ok: false,
+        error: `Gemini "${params.model}" boş yanıt döndürdü.`,
+        shouldFallback: true,
+      };
+    }
+
+    return { ok: true, text, usedModel: params.model };
+  } catch (err) {
+    const timedOut = isTimeoutError(err);
+    const errMsg = timedOut
+      ? `Gemini "${params.model}" ${timeoutSec} sn zaman aşımına uğradı.`
+      : getErrorMessage(err) || "Gemini ağ hatası";
+    console.warn(`[ai/router] Gemini "${params.model}" hata/timeout: ${errMsg}`);
+    return {
+      ok: false,
+      error: errMsg,
+      shouldFallback: true,
+      isTimeout: timedOut,
+    };
+  }
+}
+
+async function callGeminiDirectChain(params: {
+  apiKey: string;
+  preferredModel?: string;
+  excludeModels?: Set<string>;
+  systemPrompt: string;
+  userPrompt: string;
+  jsonMode: boolean;
+  temperature: number;
+  maxOutputTokens?: number;
+  disableThinking?: boolean;
   responseSchema?: Record<string, unknown>;
   startedAt: number;
+  isFirstAttempt?: boolean;
 }): Promise<{ ok: true; text: string; usedModel: string } | { ok: false; error: string }> {
   const liveChain = await buildLiveFallbackChain(
     params.apiKey,
@@ -275,116 +445,52 @@ async function callGeminiDirect(params: {
       : undefined
   );
 
-  const extraFallback =
-    params.fallbackModel && !params.fallbackModel.includes("/")
-      ? [params.fallbackModel]
-      : [];
-
-  const chain = Array.from(new Set([...extraFallback, ...liveChain]));
-  // Eğer preferredModel geçerli bir Gemini modeli ise en başta kalsın
-  if (
-    params.preferredModel &&
-    !params.preferredModel.includes("/") &&
-    chain.includes(params.preferredModel)
-  ) {
-    const rest = chain.filter((m) => m !== params.preferredModel);
-    chain.splice(0, chain.length, params.preferredModel, ...rest);
-  }
-
+  const chain = liveChain.filter((m) => !params.excludeModels?.has(m));
   if (chain.length === 0) {
     return {
       ok: false,
-      error: "Gemini API'den kullanılabilir aktif model bulunamadı.",
+      error: "Gemini API'den kullanılabilir yedek model bulunamadı.",
     };
   }
 
   let lastError = "Gemini API yanıt vermedi.";
 
   for (let i = 0; i < chain.length; i += 1) {
-    if (i > 0 && Date.now() - params.startedAt > TOTAL_FALLBACK_BUDGET_MS) {
+    const elapsed = Date.now() - params.startedAt;
+    const remainingBudget = TOTAL_FALLBACK_BUDGET_MS - elapsed;
+    if (remainingBudget < 8_000) {
       console.warn(
-        `[ai/router] Toplam süre bütçesi (${TOTAL_FALLBACK_BUDGET_MS}ms) aşıldığı için kalan modeller atlandı.`
+        `[ai/router] Toplam süre bütçesi (${TOTAL_FALLBACK_BUDGET_MS}ms) dolmak üzere; kalan modeller atlandı.`
       );
       break;
     }
 
-    const model = chain[i];
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent`;
+    const baseTimeout =
+      i === 0 && params.isFirstAttempt
+        ? PRIMARY_FETCH_TIMEOUT_MS
+        : FALLBACK_FETCH_TIMEOUT_MS;
+    const timeoutMs = Math.min(baseTimeout, remainingBudget);
 
-    try {
-      const generationConfig: Record<string, unknown> = {
-        temperature: params.temperature,
-        maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-      };
-      if (params.jsonMode) {
-        generationConfig.responseMimeType = "application/json";
-        if (params.responseSchema) {
-          generationConfig.responseSchema = params.responseSchema;
-        }
-      }
+    const outcome = await callSingleGeminiModel({
+      apiKey: params.apiKey,
+      model: chain[i],
+      systemPrompt: params.systemPrompt,
+      userPrompt: params.userPrompt,
+      jsonMode: params.jsonMode,
+      temperature: params.temperature,
+      maxOutputTokens: params.maxOutputTokens,
+      disableThinking: params.disableThinking,
+      responseSchema: params.responseSchema,
+      timeoutMs,
+    });
 
-      const res = await fetch(endpoint, {
-        method: "POST",
-        signal: AbortSignal.timeout(LLM_FETCH_TIMEOUT_MS),
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": params.apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: params.systemPrompt }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: params.userPrompt }],
-            },
-          ],
-          generationConfig,
-        }),
-      });
+    if (outcome.ok) {
+      return outcome;
+    }
 
-      const payload = (await res.json().catch(() => ({}))) as GeminiResponse;
-      const errMsg =
-        payload.error?.message || `Gemini API hatası (HTTP ${res.status})`;
-
-      if (!res.ok || payload.error) {
-        lastError = errMsg;
-        console.warn(`[ai/router] Gemini "${model}" başarısız: ${errMsg}`);
-        if (i < chain.length - 1 && shouldGeminiFallback(res.status, errMsg)) {
-          continue;
-        }
-        return { ok: false, error: errMsg };
-      }
-
-      const parts = payload.candidates?.[0]?.content?.parts ?? [];
-      const text =
-        parts
-          .filter((p) => !p.thought && typeof p.text === "string")
-          .map((p) => p.text)
-          .join("")
-          .trim() ||
-        parts
-          .map((p) => p.text ?? "")
-          .join("")
-          .trim();
-      if (!text) {
-        lastError = `Gemini "${model}" boş yanıt döndürdü.`;
-        if (i < chain.length - 1) continue;
-        return { ok: false, error: lastError };
-      }
-
-      return { ok: true, text, usedModel: model };
-    } catch (err) {
-      lastError = isTimeoutError(err)
-        ? `Gemini "${model}" 40 sn zaman aşımına uğradı.`
-        : err instanceof Error
-          ? err.message
-          : "Gemini ağ hatası";
-      console.warn(`[ai/router] Gemini "${model}" hata/timeout: ${lastError}`);
-      if (i < chain.length - 1) continue;
+    lastError = outcome.error;
+    if (!outcome.shouldFallback && !outcome.isTimeout) {
+      return { ok: false, error: lastError };
     }
   }
 
@@ -395,8 +501,8 @@ async function callGeminiDirect(params: {
  * Hibrit AI Model Yönlendiricisi (Gemini Direct + OpenRouter).
  * 1) Supabase'den ajanı (`agents`) ve aktif geri bildirim kurallarını (`agent_rules`) çeker.
  * 2) Aktif kuralları `[EDİTORYAL GERİ BİLDİRİM KURALLARI]` başlığıyla sistem promptuna ekler.
- * 3) `provider === 'openrouter'` ise OpenRouter'ı dener; anahtar yoksa, hata verirse veya 40sn'de
- *    dönmezse otomatik `fallback_model_id` / Gemini Direct canlı yedekleme zincirine düşer.
+ * 3) Birincil model 30 sn içinde dönmezse (TimeoutError / AbortError) veya hata verirse
+ *    Cloudflare 100 sn sınırının altında kalacak şekilde otomatik `fallback_model_id`'ye (35 sn) geçer.
  */
 export async function runAgentLLM(
   options: RunAgentLLMOptions
@@ -407,6 +513,7 @@ export async function runAgentLLM(
     jsonMode = false,
     temperature = 0.45,
     maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+    disableThinking = false,
     responseSchema,
     fallbackSystemPrompt,
   } = options;
@@ -428,6 +535,8 @@ export async function runAgentLLM(
   ]);
 
   let fellBackFromOpenRouter = false;
+  let lastError = "LLM yanıt veremedi.";
+  const triedGeminiModels = new Set<string>();
 
   if (agent.provider === "openrouter") {
     if (openrouterKey && agent.model_id) {
@@ -439,6 +548,7 @@ export async function runAgentLLM(
         jsonMode,
         temperature,
         maxOutputTokens,
+        timeoutMs: PRIMARY_FETCH_TIMEOUT_MS,
       });
 
       if (primary.ok) {
@@ -453,15 +563,16 @@ export async function runAgentLLM(
         };
       }
 
+      lastError = primary.error;
       console.warn(
-        `[ai/router] OpenRouter (${agent.model_id}) başarısız: ${primary.error}. Yedek devreye alınıyor.`
+        `[ai/router] OpenRouter (${agent.model_id}) başarısız: ${primary.error}. Yedek (${agent.fallback_model_id ?? "Gemini Direct"}) devreye alınıyor.`
       );
 
-      // Eğer fallback_model_id de bir OpenRouter modeli ise (örn. "anthropic/...") önce onu dene
+      // Eğer fallback_model_id de bir OpenRouter modeli ise (örn. "anthropic/...") önce onu 35sn ile dene
       if (
         agent.fallback_model_id &&
         agent.fallback_model_id.includes("/") &&
-        Date.now() - startedAt <= TOTAL_FALLBACK_BUDGET_MS
+        agent.fallback_model_id !== agent.model_id
       ) {
         const secondary = await callOpenRouter({
           apiKey: openrouterKey,
@@ -471,6 +582,7 @@ export async function runAgentLLM(
           jsonMode,
           temperature,
           maxOutputTokens,
+          timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
         });
 
         if (secondary.ok) {
@@ -484,6 +596,7 @@ export async function runAgentLLM(
             fellBackFromOpenRouter: false,
           };
         }
+        lastError = secondary.error;
         console.warn(
           `[ai/router] OpenRouter yedek (${agent.fallback_model_id}) başarısız: ${secondary.error}. Gemini Direct fallback'ine geçiliyor.`
         );
@@ -496,31 +609,163 @@ export async function runAgentLLM(
       );
       fellBackFromOpenRouter = true;
     }
+  } else {
+    // agent.provider === "gemini"
+    // 1) Birincil Gemini modelini 30 sn zaman aşımıyla dene
+    if (geminiKey && agent.model_id && !agent.model_id.includes("/")) {
+      triedGeminiModels.add(agent.model_id);
+      const primary = await callSingleGeminiModel({
+        apiKey: geminiKey,
+        model: agent.model_id,
+        systemPrompt: finalSystemPrompt,
+        userPrompt,
+        jsonMode,
+        temperature,
+        maxOutputTokens,
+        disableThinking,
+        responseSchema,
+        timeoutMs: PRIMARY_FETCH_TIMEOUT_MS,
+      });
+
+      if (primary.ok) {
+        return {
+          text: primary.text,
+          usedProvider: "gemini",
+          usedModel: primary.usedModel,
+          agentSlug: agent.slug,
+          agentName: agent.name,
+          appliedRulesCount: rules.length,
+          fellBackFromOpenRouter: false,
+        };
+      }
+
+      lastError = primary.error;
+      console.warn(
+        `[ai/router] Birincil Gemini (${agent.model_id}) başarısız: ${primary.error}. Yedek (${agent.fallback_model_id ?? "canlı zincir"}) devreye alınıyor.`
+      );
+
+      // 2) Birincil başarısız/timeout olduysa mutlaka açıkça tanımlı fallback_model_id'ye 35 sn ile geç
+      if (agent.fallback_model_id && agent.fallback_model_id !== agent.model_id) {
+        if (agent.fallback_model_id.includes("/")) {
+          if (openrouterKey) {
+            const orFallback = await callOpenRouter({
+              apiKey: openrouterKey,
+              model: agent.fallback_model_id,
+              systemPrompt: finalSystemPrompt,
+              userPrompt,
+              jsonMode,
+              temperature,
+              maxOutputTokens,
+              timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
+            });
+            if (orFallback.ok) {
+              return {
+                text: orFallback.text,
+                usedProvider: "openrouter",
+                usedModel: orFallback.usedModel,
+                agentSlug: agent.slug,
+                agentName: agent.name,
+                appliedRulesCount: rules.length,
+                fellBackFromOpenRouter: false,
+              };
+            }
+            lastError = orFallback.error;
+            console.warn(
+              `[ai/router] OpenRouter yedek (${agent.fallback_model_id}) başarısız: ${orFallback.error}.`
+            );
+          }
+        } else {
+          triedGeminiModels.add(agent.fallback_model_id);
+          const geminiFallback = await callSingleGeminiModel({
+            apiKey: geminiKey,
+            model: agent.fallback_model_id,
+            systemPrompt: finalSystemPrompt,
+            userPrompt,
+            jsonMode,
+            temperature,
+            maxOutputTokens,
+            disableThinking,
+            responseSchema,
+            timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
+          });
+          if (geminiFallback.ok) {
+            return {
+              text: geminiFallback.text,
+              usedProvider: "gemini",
+              usedModel: geminiFallback.usedModel,
+              agentSlug: agent.slug,
+              agentName: agent.name,
+              appliedRulesCount: rules.length,
+              fellBackFromOpenRouter: false,
+            };
+          }
+          lastError = geminiFallback.error;
+          console.warn(
+            `[ai/router] Gemini yedek (${agent.fallback_model_id}) başarısız: ${geminiFallback.error}.`
+          );
+        }
+      }
+    }
   }
 
-  if (geminiKey && Date.now() - startedAt <= TOTAL_FALLBACK_BUDGET_MS) {
-    const geminiResult = await callGeminiDirect({
+  // OpenRouter'dan Gemini fallback_model_id'ye düşüyorsa önce doğrudan fallback_model_id'yi 35 sn ile dene
+  if (
+    fellBackFromOpenRouter &&
+    geminiKey &&
+    agent.fallback_model_id &&
+    !agent.fallback_model_id.includes("/") &&
+    !triedGeminiModels.has(agent.fallback_model_id)
+  ) {
+    triedGeminiModels.add(agent.fallback_model_id);
+    const explicitGeminiFallback = await callSingleGeminiModel({
       apiKey: geminiKey,
-      preferredModel: fellBackFromOpenRouter
-        ? agent.fallback_model_id && !agent.fallback_model_id.includes("/")
-          ? agent.fallback_model_id
-          : undefined
-        : agent.model_id,
-      fallbackModel: agent.fallback_model_id,
+      model: agent.fallback_model_id,
       systemPrompt: finalSystemPrompt,
       userPrompt,
       jsonMode,
       temperature,
       maxOutputTokens,
+      disableThinking,
       responseSchema,
-      startedAt,
+      timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
     });
 
-    if (geminiResult.ok) {
+    if (explicitGeminiFallback.ok) {
       return {
-        text: geminiResult.text,
+        text: explicitGeminiFallback.text,
         usedProvider: "gemini",
-        usedModel: geminiResult.usedModel,
+        usedModel: explicitGeminiFallback.usedModel,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        appliedRulesCount: rules.length,
+        fellBackFromOpenRouter,
+      };
+    }
+    lastError = explicitGeminiFallback.error;
+  }
+
+  // Son çare: Süre bütçesi kalmışsa canlı Gemini yedekleme zincirini dene
+  if (geminiKey && Date.now() - startedAt < TOTAL_FALLBACK_BUDGET_MS - 8_000) {
+    const chainResult = await callGeminiDirectChain({
+      apiKey: geminiKey,
+      preferredModel: fellBackFromOpenRouter ? undefined : agent.model_id,
+      excludeModels: triedGeminiModels,
+      systemPrompt: finalSystemPrompt,
+      userPrompt,
+      jsonMode,
+      temperature,
+      maxOutputTokens,
+      disableThinking,
+      responseSchema,
+      startedAt,
+      isFirstAttempt: triedGeminiModels.size === 0 && !fellBackFromOpenRouter,
+    });
+
+    if (chainResult.ok) {
+      return {
+        text: chainResult.text,
+        usedProvider: "gemini",
+        usedModel: chainResult.usedModel,
         agentSlug: agent.slug,
         agentName: agent.name,
         appliedRulesCount: rules.length,
@@ -528,47 +773,14 @@ export async function runAgentLLM(
       };
     }
 
-    // Gemini Direct başarısız olduysa ve fallback_model_id bir OpenRouter modeli ise onu dene
-    if (
-      agent.provider === "gemini" &&
-      openrouterKey &&
-      agent.fallback_model_id &&
-      agent.fallback_model_id.includes("/") &&
-      Date.now() - startedAt <= TOTAL_FALLBACK_BUDGET_MS
-    ) {
-      const orFallback = await callOpenRouter({
-        apiKey: openrouterKey,
-        model: agent.fallback_model_id,
-        systemPrompt: finalSystemPrompt,
-        userPrompt,
-        jsonMode,
-        temperature,
-        maxOutputTokens,
-      });
-
-      if (orFallback.ok) {
-        return {
-          text: orFallback.text,
-          usedProvider: "openrouter",
-          usedModel: orFallback.usedModel,
-          agentSlug: agent.slug,
-          agentName: agent.name,
-          appliedRulesCount: rules.length,
-          fellBackFromOpenRouter: false,
-        };
-      }
-    }
-
-    throw new Error(geminiResult.error);
+    lastError = chainResult.error || lastError;
   }
 
-  if (!geminiKey) {
+  if (!geminiKey && !openrouterKey) {
     throw new Error(
       "Ne OPENROUTER_API_KEY ne de GEMINI_API_KEY sunucuda tanımlı. Lütfen en az bir sağlayıcı anahtarını ekleyin."
     );
   }
 
-  throw new Error(
-    "Birincil ve yedek modeller 40 sn zaman aşımı bütçesi içinde yanıt veremedi."
-  );
+  throw new Error(lastError);
 }

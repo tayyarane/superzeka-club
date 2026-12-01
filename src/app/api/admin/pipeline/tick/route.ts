@@ -292,6 +292,7 @@ ${candidateListText}`;
     userPrompt,
     jsonMode: true,
     temperature: 0.2,
+    disableThinking: true,
     fallbackSystemPrompt:
       "Sen Arda, SüperZeka.club doğrulama uzmanısın. Boş hype'ı eler, yalnızca somut kaynaklı haberlerin index'lerini kısa JSON olarak dönersin.",
   });
@@ -416,6 +417,7 @@ ${listText}`;
     userPrompt,
     jsonMode: true,
     temperature: 0.3,
+    disableThinking: true,
     fallbackSystemPrompt:
       "Sen Kaan, SüperZeka.club GYM'sin. En etkili 2-3 haberin index'ini seçer, masa/bölüm/kitle atayıp kısa JSON dönersin.",
   });
