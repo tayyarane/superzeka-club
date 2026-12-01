@@ -92,3 +92,31 @@ export async function requireAdmin(): Promise<NextResponse | null> {
   }
   return null;
 }
+
+/**
+ * Admin çerezi (`sz_admin_session`) VEYA `CRON_SECRET` başlığı (`Authorization: Bearer ...`
+ * veya `x-cron-secret`) ile erişime izin verir.
+ */
+export async function requireAdminOrCron(
+  request: Request
+): Promise<NextResponse | null> {
+  const env = process.env as Record<string, string | undefined>;
+  const cronSecret = env["CRON_SECRET"]?.trim();
+
+  if (cronSecret && cronSecret.length > 0) {
+    const authHeader = request.headers.get("authorization")?.trim() ?? "";
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const headerToken = request.headers.get("x-cron-secret")?.trim() ?? "";
+
+    if (
+      (bearerToken && verifyPasswordMatch(bearerToken, cronSecret)) ||
+      (headerToken && verifyPasswordMatch(headerToken, cronSecret))
+    ) {
+      return null;
+    }
+  }
+
+  return requireAdmin();
+}

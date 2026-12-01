@@ -110,3 +110,62 @@ create table if not exists public.sources (
 alter table public.agents enable row level security;
 alter table public.agent_rules enable row level security;
 alter table public.sources enable row level security;
+
+-- Faz 2: Kuyruk Tabanlı Otonom Haber Merkezi (pipeline_jobs) ve pgvector All-Time Hafıza
+
+create extension if not exists vector;
+
+alter table public.articles
+  add column if not exists beat text,
+  add column if not exists agent_id uuid references public.agents(id) on delete set null,
+  add column if not exists source_name text,
+  add column if not exists source_url text,
+  add column if not exists summary text,
+  add column if not exists content text,
+  add column if not exists audience text,
+  add column if not exists embedding vector(768);
+
+create table if not exists public.pipeline_jobs (
+  id uuid primary key default gen_random_uuid(),
+  job_type text not null, -- 'scan_sources' | 'fact_check' | 'editor_select' | 'write_article'
+  status text not null default 'pending', -- 'pending' | 'processing' | 'completed' | 'failed'
+  payload jsonb default '{}'::jsonb,
+  result jsonb,
+  error_message text,
+  started_at timestamptz,
+  completed_at timestamptz,
+  created_at timestamptz default now()
+);
+
+alter table public.pipeline_jobs enable row level security;
+
+create or replace function public.match_articles_by_beat(
+  query_embedding vector(768),
+  target_beat text,
+  match_count int default 3,
+  match_threshold float default 0.3
+)
+returns table (
+  id uuid,
+  title text,
+  slug text,
+  summary text,
+  published_at timestamptz,
+  similarity float
+)
+language sql stable
+as $$
+  select
+    a.id,
+    a.title,
+    a.slug,
+    coalesce(a.summary, a.subtitle, '') as summary,
+    a.published_at,
+    1 - (a.embedding <=> query_embedding) as similarity
+  from public.articles a
+  where a.embedding is not null
+    and a.beat = target_beat
+    and 1 - (a.embedding <=> query_embedding) >= match_threshold
+  order by a.embedding <=> query_embedding
+  limit match_count;
+$$;

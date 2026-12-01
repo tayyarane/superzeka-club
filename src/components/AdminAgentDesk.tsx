@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { slugifyTr } from "@/lib/slugify";
+import { AdminPipelinePanel } from "@/components/AdminPipelinePanel";
 
 interface AdminAgentDeskProps {
   geminiConfigured: boolean;
@@ -342,6 +343,9 @@ export function AdminAgentDesk({
 
   return (
     <section>
+      {/* FAZ 2: Otonom Haber Merkezi Kuyruk & pgvector Hafıza Paneli */}
+      <AdminPipelinePanel onArticleCreated={onSaved} onToast={onToast} />
+
       {/* Üst Alt-Mod Seçici + Canlı Model Seçici Şeridi */}
       <div className="flex flex-col gap-3 border-b border-[var(--grid-line)] px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div
