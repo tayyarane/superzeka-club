@@ -1,14 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
-
-const DEFAULT_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
-  "gemini-2.5-pro",
-] as const;
+import { buildLiveFallbackChain } from "@/lib/gemini-models";
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -46,14 +39,6 @@ interface GeminiResponse {
   };
 }
 
-function buildModelChain(requested?: string): string[] {
-  const cleaned = typeof requested === "string" ? requested.trim() : "";
-  const combined = cleaned
-    ? [cleaned, ...FALLBACK_MODELS]
-    : [DEFAULT_MODEL, ...FALLBACK_MODELS];
-  return Array.from(new Set(combined));
-}
-
 function shouldFallback(httpStatus: number, errorMessage: string): boolean {
   if (httpStatus === 429 || httpStatus === 503 || httpStatus === 404) {
     return true;
@@ -78,7 +63,7 @@ function stripJsonFences(raw: string): string {
     .trim();
 }
 
-async function callGeminiWithFallback(params: {
+async function callGeminiWithLiveFallback(params: {
   apiKey: string;
   requestedModel?: string;
   systemInstruction: string;
@@ -89,13 +74,25 @@ async function callGeminiWithFallback(params: {
   | { ok: true; text: string; usedModel: string }
   | { ok: false; status: number; error: string }
 > {
-  const chain = buildModelChain(params.requestedModel);
+  const chain = await buildLiveFallbackChain(params.apiKey, params.requestedModel);
+
+  if (chain.length === 0) {
+    return {
+      ok: false,
+      status: 502,
+      error:
+        "Gemini API'den kullanılabilir aktif model bulunamadı. Lütfen API anahtarınızı ve model erişiminizi kontrol edin.",
+    };
+  }
+
   let lastError = "Gemini API yanıt vermedi.";
   let lastStatus = 502;
 
   for (let i = 0; i < chain.length; i += 1) {
     const model = chain[i];
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent`;
 
     try {
       const res = await fetch(endpoint, {
@@ -167,7 +164,7 @@ async function callGeminiWithFallback(params: {
   return {
     ok: false,
     status: 502,
-    error: `Tüm yedek modeller denendi (${chain.join(" → ")}), son hata: ${lastError}`,
+    error: `Canlı yedek zincirindeki tüm modeller denendi (${chain.join(" → ")}), son hata: ${lastError}`,
   };
 }
 
@@ -220,7 +217,7 @@ export async function POST(request: Request) {
   const requestedModel =
     typeof body.model === "string" && body.model.trim().length > 0
       ? body.model.trim()
-      : DEFAULT_MODEL;
+      : undefined;
 
   if (mode === "article") {
     const topicOrSource =
@@ -288,7 +285,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
       ],
     };
 
-    const call = await callGeminiWithFallback({
+    const call = await callGeminiWithLiveFallback({
       apiKey,
       requestedModel,
       systemInstruction,
@@ -394,7 +391,7 @@ KURALLAR:
     ],
   };
 
-  const call = await callGeminiWithFallback({
+  const call = await callGeminiWithLiveFallback({
     apiKey,
     requestedModel,
     systemInstruction: toolSystemInstruction,

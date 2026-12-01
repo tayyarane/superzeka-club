@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -9,6 +9,7 @@ import {
   Cpu,
   FileText,
   Loader2,
+  RefreshCw,
   Save,
   Send,
   Sparkles,
@@ -24,6 +25,11 @@ interface AdminAgentDeskProps {
 type AgentMode = "article" | "tool";
 type SectionOption = "auto" | "nabiz" | "atolye";
 type AudienceOption = "auto" | "herkes" | "genc" | "teknik";
+
+interface LiveModelOption {
+  id: string;
+  displayName: string;
+}
 
 interface GeneratedArticle {
   title: string;
@@ -49,13 +55,6 @@ interface GeneratedTool {
   usedModel: string;
 }
 
-const PRESET_MODELS = [
-  { id: "gemini-3.8-flash", label: "gemini-3.8-flash (Varsayılan)" },
-  { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite" },
-  { id: "gemini-2.0-flash", label: "gemini-2.0-flash" },
-  { id: "gemini-2.5-pro", label: "gemini-2.5-pro" },
-] as const;
-
 const CUSTOM_MODEL_SENTINEL = "__custom__";
 
 const TOOL_CATEGORIES = ["Sohbet", "Kod", "Görsel", "Ses & Video", "Üretkenlik"];
@@ -74,8 +73,11 @@ export function AdminAgentDesk({
 }: AdminAgentDeskProps) {
   const [mode, setMode] = useState<AgentMode>("article");
 
-  // Dinamik model seçici
-  const [modelSelection, setModelSelection] = useState<string>("gemini-3.8-flash");
+  // Canlı Gemini model listesi
+  const [liveModels, setLiveModels] = useState<LiveModelOption[]>([]);
+  const [loadingModels, setLoadingModels] = useState<boolean>(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelSelection, setModelSelection] = useState<string>("");
   const [customModelName, setCustomModelName] = useState<string>("");
 
   // Yazı üretimi girdileri — varsayılan: Otomatik (Ajan Seçsin)
@@ -97,9 +99,57 @@ export function AdminAgentDesk({
   const [articleDraft, setArticleDraft] = useState<GeneratedArticle | null>(null);
   const [toolDraft, setToolDraft] = useState<GeneratedTool | null>(null);
 
+  const loadLiveModels = useCallback(
+    async (forceRefresh = false) => {
+      if (!geminiConfigured) return;
+      setLoadingModels(true);
+      setModelsError(null);
+
+      try {
+        const res = await fetch(
+          `/api/admin/agent/models${forceRefresh ? "?refresh=1" : ""}`,
+          { cache: "no-store" }
+        );
+        const json = (await res.json()) as {
+          models?: LiveModelOption[];
+          defaultModel?: string | null;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          setModelsError(json.error ?? "Canlı model listesi alınamadı.");
+          return;
+        }
+
+        const list = json.models ?? [];
+        setLiveModels(list);
+
+        // Varsayılan olarak en güncel flash modeli seç (kullanıcı özel model girmediyse)
+        setModelSelection((prev) => {
+          if (prev === CUSTOM_MODEL_SENTINEL) return prev;
+          if (prev && list.some((m) => m.id === prev)) return prev;
+          return json.defaultModel ?? list[0]?.id ?? "";
+        });
+
+        if (forceRefresh) {
+          onToast("ok", `${list.length} aktif Gemini modeli güncellendi.`);
+        }
+      } catch {
+        setModelsError("Model listesi alınırken bağlantı hatası oluştu.");
+      } finally {
+        setLoadingModels(false);
+      }
+    },
+    [geminiConfigured, onToast]
+  );
+
+  useEffect(() => {
+    void loadLiveModels(false);
+  }, [loadLiveModels]);
+
   const activeModel =
     modelSelection === CUSTOM_MODEL_SENTINEL
-      ? customModelName.trim() || "gemini-3.8-flash"
+      ? customModelName.trim()
       : modelSelection;
 
   const activeUsedModel =
@@ -130,7 +180,7 @@ export function AdminAgentDesk({
           mode === "article"
             ? {
                 mode: "article",
-                model: activeModel,
+                ...(activeModel ? { model: activeModel } : {}),
                 topicOrSource: topicOrSource.trim(),
                 section,
                 audience,
@@ -138,7 +188,7 @@ export function AdminAgentDesk({
               }
             : {
                 mode: "tool",
-                model: activeModel,
+                ...(activeModel ? { model: activeModel } : {}),
                 toolNameOrUrl: toolNameOrUrl.trim(),
               }
         ),
@@ -156,7 +206,7 @@ export function AdminAgentDesk({
         return;
       }
 
-      const usedModel = json.usedModel ?? activeModel;
+      const usedModel = json.usedModel ?? activeModel ?? "gemini";
 
       if (mode === "article") {
         const r = json.result;
@@ -292,7 +342,7 @@ export function AdminAgentDesk({
 
   return (
     <section>
-      {/* Üst Alt-Mod Seçici + Dinamik Model Seçici Şeridi */}
+      {/* Üst Alt-Mod Seçici + Canlı Model Seçici Şeridi */}
       <div className="flex flex-col gap-3 border-b border-[var(--grid-line)] px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div
           className="inline-grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 self-start"
@@ -337,7 +387,7 @@ export function AdminAgentDesk({
           </button>
         </div>
 
-        {/* Sağ Üst: Dinamik Model Seçici Dropdown + Özel Model Girişi */}
+        {/* Sağ Üst: Canlı Gemini API Model Seçici + Yenileme Butonu */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2.5 py-1.5">
             <span
@@ -356,19 +406,25 @@ export function AdminAgentDesk({
             <select
               id="agent-model-select"
               value={modelSelection}
-              disabled={generating}
+              disabled={generating || loadingModels}
               onChange={(e) => setModelSelection(e.target.value)}
-              className="bg-transparent font-mono text-[11px] font-semibold text-[var(--text-primary)] focus:outline-none cursor-pointer"
+              className="max-w-[240px] bg-transparent font-mono text-[11px] font-semibold text-[var(--text-primary)] focus:outline-none cursor-pointer disabled:opacity-60"
             >
-              {PRESET_MODELS.map((m) => (
-                <option
-                  key={m.id}
-                  value={m.id}
-                  className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                >
-                  {m.label}
-                </option>
-              ))}
+              {loadingModels && liveModels.length === 0 ? (
+                <option value="">Modeller yükleniyor...</option>
+              ) : liveModels.length > 0 ? (
+                liveModels.map((m) => (
+                  <option
+                    key={m.id}
+                    value={m.id}
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  >
+                    {m.id}
+                  </option>
+                ))
+              ) : (
+                <option value="">Canlı liste yok (Otomatik)</option>
+              )}
               <option
                 value={CUSTOM_MODEL_SENTINEL}
                 className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
@@ -377,6 +433,17 @@ export function AdminAgentDesk({
               </option>
             </select>
           </div>
+
+          <button
+            type="button"
+            disabled={loadingModels || !geminiConfigured}
+            onClick={() => void loadLiveModels(true)}
+            title="Canlı Gemini model listesini yenile"
+            aria-label="Model listesini yenile"
+            className="inline-flex h-[32px] w-[32px] items-center justify-center border border-[var(--grid-line)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
+          </button>
 
           {modelSelection === CUSTOM_MODEL_SENTINEL && (
             <input
@@ -396,8 +463,16 @@ export function AdminAgentDesk({
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             Sunucuda <code className="font-mono">GEMINI_API_KEY</code> tanımlı görünmüyor.
-            Cloudflare Workers ortam değişkenlerine eklediğinizde ajan anında çalışır.
+            Cloudflare Workers ortam değişkenlerine eklediğinizde canlı model listesi ve ajan
+            anında aktif olur.
           </span>
+        </div>
+      )}
+
+      {modelsError && (
+        <div className="flex items-start gap-2.5 border-b border-[var(--grid-line)] bg-amber-500/10 px-6 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>Canlı model listesi uyarısı: {modelsError}</span>
         </div>
       )}
 
@@ -416,7 +491,7 @@ export function AdminAgentDesk({
               </span>
             </div>
             <span className="font-mono text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
-              OTO-YEDEKLEME AKTİF
+              CANLI YEDEKLEME ({liveModels.length || "OTO"})
             </span>
           </div>
 
@@ -568,14 +643,15 @@ export function AdminAgentDesk({
                 SüperZeka Ajanı çalışıyor...
               </p>
               <p className="mt-1 max-w-sm font-mono text-[11px] text-[var(--text-muted)]">
-                <strong className="text-[var(--text-primary)]">{activeModel}</strong> ile üretim
-                yapılıyor (yoğunlukta otomatik yedek zinciri devreye girer).
+                <strong className="text-[var(--text-primary)]">
+                  {activeModel || "Canlı en güncel Flash"}
+                </strong>{" "}
+                ile üretim yapılıyor (yoğunlukta canlı yedek zinciri devreye girer).
               </p>
             </div>
           ) : mode === "article" ? (
             articleDraft ? (
               <div className="mt-5 space-y-4 animate-content-fade">
-                {/* Ajanın belirlediği (ve düzenlenebilir) Bölüm + Kitle */}
                 <div className="grid grid-cols-1 gap-3 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-2">
                   <div>
                     <label className="block font-mono text-[9.5px] uppercase tracking-wider text-[var(--accent)] mb-1">
@@ -732,7 +808,6 @@ export function AdminAgentDesk({
                   </div>
                 </div>
 
-                {/* İki Kayıt Butonu */}
                 <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--grid-line)] pt-5">
                   <button
                     type="button"
