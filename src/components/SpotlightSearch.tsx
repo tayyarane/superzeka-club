@@ -23,7 +23,9 @@ interface SearchRecord {
   id: string;
   group: "Nabız" | "Atölye" | "Dizin" | "Kulüp Prompt";
   title: string;
+  slug?: string;
   subtitle: string;
+  searchText?: string;
   meta: string;
   href: string;
 }
@@ -76,6 +78,8 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
         (r) =>
           r.title.toLocaleLowerCase("tr-TR").includes(q) ||
           r.subtitle.toLocaleLowerCase("tr-TR").includes(q) ||
+          (r.slug ?? "").toLocaleLowerCase("tr-TR").includes(q) ||
+          (r.searchText ?? "").toLocaleLowerCase("tr-TR").includes(q) ||
           r.group.toLocaleLowerCase("tr-TR").includes(q) ||
           r.meta.toLocaleLowerCase("tr-TR").includes(q)
       )

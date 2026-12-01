@@ -10,27 +10,39 @@ function hasValidUrl(url: string | undefined): url is string {
   }
 }
 
+/**
+ * Bracket notation ile çalışma zamanı (Cloudflare Workers runtime) env değişkenlerini okur;
+ * Next.js build-time `NEXT_PUBLIC_*` statik değiştirmesinin `undefined` gömmesini engeller.
+ */
+function readRuntimeEnv(key: string): string | undefined {
+  const env = process.env as Record<string, string | undefined>;
+  const val = env[key];
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
+}
+
 let cachedKey = "";
 let cachedClient: SupabaseClient | null = null;
 
 export function isSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const url =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ?? readRuntimeEnv("SUPABASE_URL");
+  const anonKey =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY") ??
+    readRuntimeEnv("SUPABASE_ANON_KEY");
   return Boolean(hasValidUrl(url) && anonKey && anonKey.length > 10);
 }
 
 /**
  * Güvenli Supabase istemcisi döndürür.
- * Lokal veya CI/build ortamında env değişkenleri tanımlı değilse hata fırlatmaz, `null` döner.
- * Cloudflare Workers runtime env değişkenlerini her çağrıda güvenle okur.
+ * NOT: Cloudflare Workers `fetch()` üzerinde `cache: "no-store"` desteklenmediği için
+ * özel `cache` seçeneği eklenmez; önbelleksizlik Next.js `force-dynamic` ile sağlanır.
  */
 export function getSupabaseClient(): SupabaseClient | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL
-  )?.trim();
-  const anonKey = (
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY
-  )?.trim();
+  const url =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ?? readRuntimeEnv("SUPABASE_URL");
+  const anonKey =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY") ??
+    readRuntimeEnv("SUPABASE_ANON_KEY");
 
   if (!hasValidUrl(url) || !anonKey || anonKey.length <= 10) {
     return null;
@@ -43,9 +55,6 @@ export function getSupabaseClient(): SupabaseClient | null {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false,
-      },
-      global: {
-        fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
       },
     });
     cachedKey = key;

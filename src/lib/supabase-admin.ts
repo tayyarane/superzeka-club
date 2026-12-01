@@ -10,14 +10,19 @@ function hasValidUrl(url: string | undefined): url is string {
   }
 }
 
+function readRuntimeEnv(key: string): string | undefined {
+  const env = process.env as Record<string, string | undefined>;
+  const val = env[key];
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
+}
+
 let cachedKey = "";
 let cachedAdminClient: SupabaseClient | null = null;
 
 export function isSupabaseAdminConfigured(): boolean {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL
-  )?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ?? readRuntimeEnv("SUPABASE_URL");
+  const serviceKey = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY");
   return Boolean(hasValidUrl(url) && serviceKey && serviceKey.length > 10);
 }
 
@@ -27,10 +32,9 @@ export function isSupabaseAdminConfigured(): boolean {
  * Env değişkenleri yoksa build veya runtime'da hata fırlatmaz, `null` döner.
  */
 export function getSupabaseAdminClient(): SupabaseClient | null {
-  const url = (
-    process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL
-  )?.trim();
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url =
+    readRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL") ?? readRuntimeEnv("SUPABASE_URL");
+  const serviceKey = readRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY");
 
   if (!hasValidUrl(url) || !serviceKey || serviceKey.length <= 10) {
     return null;

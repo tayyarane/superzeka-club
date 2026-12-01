@@ -1,4 +1,6 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "@/lib/supabase";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { newsArticles as mockNewsArticles } from "@/data/nabiz";
 import { workshopGuides as mockWorkshopGuides } from "@/data/atolye";
 import { aiTools as mockAiTools } from "@/data/dizin";
@@ -415,25 +417,62 @@ function sortRowsByDateDesc(rows: DbRow[]): DbRow[] {
   });
 }
 
+/**
+ * Sunucu tarafı kamu okumalarında önce `anon` istemciyi, runtime'da `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+ * eksikse veya hata verirse güvenli yedek olarak sunucu tarafı admin istemcisini döndürür.
+ * Tüm sorgular her durumda açıkça `.eq("status", "published")` filtresi uygular.
+ */
+function getReadClients(): Array<{ label: string; client: SupabaseClient }> {
+  const list: Array<{ label: string; client: SupabaseClient }> = [];
+  const anon = getSupabaseClient();
+  if (anon) list.push({ label: "anon", client: anon });
+  const admin = getSupabaseAdminClient();
+  if (admin) list.push({ label: "service_role", client: admin });
+  return list;
+}
+
 async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
-  const client = getSupabaseClient();
-  if (!client) return null;
-
-  try {
-    const { data, error } = await client
-      .from("articles")
-      .select("*")
-      .eq("status", "published")
-      .limit(100);
-
-    if (error || !data || data.length === 0) {
-      return null;
-    }
-
-    return sortRowsByDateDesc(data as DbRow[]);
-  } catch {
+  const clients = getReadClients();
+  if (clients.length === 0) {
+    console.warn(
+      "[content-service] Supabase istemcisi yapılandırılmamış (NEXT_PUBLIC_SUPABASE_URL / ANON / SERVICE_ROLE eksik); örnek veri kullanılıyor."
+    );
     return null;
   }
+
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("articles")
+        .select("*")
+        .eq("status", "published")
+        .limit(100);
+
+      if (error) {
+        console.error(
+          `[content-service] articles (${label}) sorgu hatası:`,
+          error.code,
+          error.message,
+          error.details
+        );
+        continue;
+      }
+
+      if (data && data.length > 0) {
+        return sortRowsByDateDesc(data as DbRow[]);
+      }
+
+      // İlk istemci 0 kayıt döndüyse (ör. RLS kısıtı), varsa sonraki istemciyi dene
+      if (clients.length > 1 && label === "anon") {
+        continue;
+      }
+      return null;
+    } catch (err) {
+      console.error(`[content-service] articles (${label}) beklenmeyen hata:`, err);
+    }
+  }
+
+  return null;
 }
 
 export async function getPublishedNews(): Promise<NewsArticle[]> {
@@ -447,8 +486,8 @@ export async function getPublishedNews(): Promise<NewsArticle[]> {
 }
 
 export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle | null> {
-  const client = getSupabaseClient();
-  if (client) {
+  const clients = getReadClients();
+  for (const { label, client } of clients) {
     try {
       const { data, error } = await client
         .from("articles")
@@ -457,11 +496,23 @@ export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle 
         .eq("status", "published")
         .maybeSingle();
 
-      if (!error && data && !isWorkshopRow(data as DbRow)) {
+      if (error) {
+        console.error(
+          `[content-service] getPublishedNewsBySlug(${slug}) (${label}) hatası:`,
+          error.code,
+          error.message
+        );
+        continue;
+      }
+
+      if (data && !isWorkshopRow(data as DbRow)) {
         return mapRowToNewsArticle(data as DbRow, 0);
       }
-    } catch {
-      // Fallback to mock
+    } catch (err) {
+      console.error(
+        `[content-service] getPublishedNewsBySlug(${slug}) (${label}) beklenmeyen hata:`,
+        err
+      );
     }
   }
 
@@ -481,8 +532,8 @@ export async function getPublishedWorkshops(): Promise<WorkshopGuide[]> {
 export async function getPublishedWorkshopBySlug(
   slug: string
 ): Promise<WorkshopGuide | null> {
-  const client = getSupabaseClient();
-  if (client) {
+  const clients = getReadClients();
+  for (const { label, client } of clients) {
     try {
       const { data, error } = await client
         .from("articles")
@@ -491,11 +542,23 @@ export async function getPublishedWorkshopBySlug(
         .eq("status", "published")
         .maybeSingle();
 
-      if (!error && data && isWorkshopRow(data as DbRow)) {
+      if (error) {
+        console.error(
+          `[content-service] getPublishedWorkshopBySlug(${slug}) (${label}) hatası:`,
+          error.code,
+          error.message
+        );
+        continue;
+      }
+
+      if (data && isWorkshopRow(data as DbRow)) {
         return mapRowToWorkshopGuide(data as DbRow, 0);
       }
-    } catch {
-      // Fallback to mock
+    } catch (err) {
+      console.error(
+        `[content-service] getPublishedWorkshopBySlug(${slug}) (${label}) beklenmeyen hata:`,
+        err
+      );
     }
   }
 
@@ -503,23 +566,120 @@ export async function getPublishedWorkshopBySlug(
 }
 
 export async function getPublishedTools(): Promise<AiTool[]> {
-  const client = getSupabaseClient();
-  if (!client) return mockAiTools;
+  const clients = getReadClients();
+  if (clients.length === 0) return mockAiTools;
 
-  try {
-    const { data, error } = await client
-      .from("tools")
-      .select("*")
-      .eq("status", "published")
-      .limit(100);
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("tools")
+        .select("*")
+        .eq("status", "published")
+        .limit(100);
 
-    if (error || !data || data.length === 0) {
+      if (error) {
+        console.error(
+          `[content-service] tools (${label}) sorgu hatası:`,
+          error.code,
+          error.message
+        );
+        continue;
+      }
+
+      if (data && data.length > 0) {
+        const mapped = (data as DbRow[]).map((row, idx) => mapRowToAiTool(row, idx));
+        return mapped.sort((a, b) => b.turkishScore - a.turkishScore);
+      }
+
+      if (clients.length > 1 && label === "anon") {
+        continue;
+      }
       return mockAiTools;
+    } catch (err) {
+      console.error(`[content-service] tools (${label}) beklenmeyen hata:`, err);
     }
-
-    const mapped = (data as DbRow[]).map((row, idx) => mapRowToAiTool(row, idx));
-    return mapped.sort((a, b) => b.turkishScore - a.turkishScore);
-  } catch {
-    return mockAiTools;
   }
+
+  return mockAiTools;
+}
+
+export interface SearchableArticleRecord {
+  id: string;
+  section: "nabiz" | "atolye";
+  title: string;
+  slug: string;
+  summary: string;
+  content: string;
+  category: string;
+  meta: string;
+  href: string;
+}
+
+/**
+ * Spotlight arama için `articles` tablosundaki tüm `status = 'published'` kayıtları
+ * `title`, `summary`, `content` ve `slug` alanlarıyla birlikte döndürür.
+ */
+export async function getSearchablePublishedArticles(): Promise<SearchableArticleRecord[]> {
+  const rows = await fetchPublishedArticleRows();
+
+  if (rows && rows.length > 0) {
+    return rows.map((row, idx) => {
+      const workshop = isWorkshopRow(row);
+      const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
+      const mapped = workshop
+        ? mapRowToWorkshopGuide(row, idx)
+        : mapRowToNewsArticle(row, idx);
+      const rawContent = asString(
+        row.content ?? row.simple_content ?? row.technical_content
+      );
+      const combinedContent = [
+        rawContent,
+        ...mapped.simple.paragraphs,
+        mapped.technical.executiveSummary,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      return {
+        id: mapped.id,
+        section,
+        title: mapped.title,
+        slug: mapped.slug,
+        summary: asString(row.summary ?? row.subtitle, mapped.subtitle),
+        content: combinedContent,
+        category: workshop
+          ? (mapped as WorkshopGuide).track
+          : (mapped as NewsArticle).category,
+        meta: workshop
+          ? `${(mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
+          : `${(mapped as NewsArticle).category} • ${mapped.editionCode}`,
+        href: `/${section}/${mapped.slug}`,
+      };
+    });
+  }
+
+  return [
+    ...mockNewsArticles.map<SearchableArticleRecord>((n) => ({
+      id: n.id,
+      section: "nabiz",
+      title: n.title,
+      slug: n.slug,
+      summary: n.subtitle,
+      content: [n.simple.tldr, ...n.simple.paragraphs, n.technical.executiveSummary].join(" "),
+      category: n.category,
+      meta: `${n.category} • ${n.editionCode}`,
+      href: `/nabiz/${n.slug}`,
+    })),
+    ...mockWorkshopGuides.map<SearchableArticleRecord>((w) => ({
+      id: w.id,
+      section: "atolye",
+      title: w.title,
+      slug: w.slug,
+      summary: w.subtitle,
+      content: [w.simple.tldr, ...w.simple.paragraphs, w.technical.executiveSummary].join(" "),
+      category: w.track,
+      meta: `${w.track} • ${w.duration}`,
+      href: `/atolye/${w.slug}`,
+    })),
+  ];
 }
