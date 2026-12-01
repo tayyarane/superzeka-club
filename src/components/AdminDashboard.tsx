@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  Bot,
   CheckCircle2,
   Compass,
   Download,
@@ -15,6 +16,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Rss,
   Sparkles,
   Trash2,
   Users,
@@ -22,15 +24,24 @@ import {
 } from "lucide-react";
 import { slugifyTr } from "@/lib/slugify";
 import { AdminAgentDesk } from "@/components/AdminAgentDesk";
+import { AdminAgentsRoster } from "@/components/AdminAgentsRoster";
+import { AdminSourcesTab } from "@/components/AdminSourcesTab";
 
 interface AdminDashboardProps {
   initialAuthenticated: boolean;
   adminConfigured: boolean;
   supabaseAdminConfigured: boolean;
   geminiConfigured: boolean;
+  openrouterConfigured: boolean;
 }
 
-type AdminTab = "articles" | "tools" | "subscribers" | "agent";
+type AdminTab =
+  | "articles"
+  | "tools"
+  | "subscribers"
+  | "agent"
+  | "roster"
+  | "sources";
 
 interface RawArticle {
   id: string;
@@ -136,6 +147,7 @@ export function AdminDashboard({
   adminConfigured,
   supabaseAdminConfigured,
   geminiConfigured,
+  openrouterConfigured,
 }: AdminDashboardProps) {
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
   const [password, setPassword] = useState("");
@@ -151,6 +163,8 @@ export function AdminDashboard({
   const [tools, setTools] = useState<RawTool[]>([]);
   const [subscribers, setSubscribers] = useState<RawSubscriber[]>([]);
   const [subscribersTotal, setSubscribersTotal] = useState(0);
+  const [rosterCount, setRosterCount] = useState<number | null>(null);
+  const [sourcesCount, setSourcesCount] = useState<number | null>(null);
 
   // Filtreler & Silme onayı
   const [articleFilter, setArticleFilter] = useState<
@@ -697,9 +711,9 @@ export function AdminDashboard({
           </div>
         </div>
 
-        {/* 4 Ana Sekme Çubuğu */}
+        {/* 6 Ana Sekme Çubuğu */}
         <div
-          className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0"
+          className="grid grid-cols-2 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0"
           role="tablist"
         >
           {(
@@ -709,24 +723,42 @@ export function AdminDashboard({
                 label: "Yazılar",
                 badge: String(articles.length),
                 icon: FileText,
+                accentBadge: false,
               },
               {
                 id: "tools",
-                label: "Dizin (Araçlar)",
+                label: "Dizin",
                 badge: String(tools.length),
                 icon: Compass,
+                accentBadge: false,
               },
               {
                 id: "subscribers",
-                label: "Kulüp Üyeleri",
+                label: "Üyeler",
                 badge: String(subscribersTotal),
                 icon: Users,
+                accentBadge: false,
               },
               {
                 id: "agent",
                 label: "Ajan Masası",
                 badge: "AI",
                 icon: Sparkles,
+                accentBadge: true,
+              },
+              {
+                id: "roster",
+                label: "Ajan Kadrosu",
+                badge: rosterCount !== null ? String(rosterCount) : "9",
+                icon: Bot,
+                accentBadge: true,
+              },
+              {
+                id: "sources",
+                label: "Kaynaklar",
+                badge: sourcesCount !== null ? String(sourcesCount) : "RSS",
+                icon: Rss,
+                accentBadge: false,
               },
             ] as const
           ).map((tab) => {
@@ -739,19 +771,21 @@ export function AdminDashboard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex items-center justify-between px-5 py-4 text-left transition-colors cursor-pointer ${
+                className={`relative flex items-center justify-between gap-2 px-4 py-3.5 text-left transition-colors cursor-pointer ${
                   active
                     ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider">
-                  <Icon className={`h-4 w-4 ${active ? "text-[var(--accent)]" : ""}`} />
-                  <span>{tab.label}</span>
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider truncate">
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${active ? "text-[var(--accent)]" : ""}`}
+                  />
+                  <span className="truncate">{tab.label}</span>
                 </span>
                 <span
-                  className={`border px-2 py-0.5 font-mono text-[10.5px] font-bold ${
-                    tab.id === "agent"
+                  className={`shrink-0 border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                    tab.accentBadge
                       ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "border-[var(--grid-line)] bg-[var(--bg-canvas)]"
                   }`}
@@ -1611,7 +1645,7 @@ export function AdminDashboard({
       )}
 
       {/* =================================================================== */}
-      {/* SEKME 4: AJAN MASASI (GEMINI 2.5 FLASH)                             */}
+      {/* SEKME 4: AJAN MASASI                                                */}
       {/* =================================================================== */}
       {activeTab === "agent" && (
         <AdminAgentDesk
@@ -1619,6 +1653,25 @@ export function AdminDashboard({
           onSaved={loadAllData}
           onToast={showToast}
         />
+      )}
+
+      {/* =================================================================== */}
+      {/* SEKME 5: AJAN KADROSU (HİBRİT ROUTER & GERİ BİLDİRİM DEFTERİ)       */}
+      {/* =================================================================== */}
+      {activeTab === "roster" && (
+        <AdminAgentsRoster
+          geminiConfigured={geminiConfigured}
+          openrouterConfigured={openrouterConfigured}
+          onToast={showToast}
+          onCountChange={setRosterCount}
+        />
+      )}
+
+      {/* =================================================================== */}
+      {/* SEKME 6: KAYNAKLAR (MASALARA GÖRE RSS / RESMİ BLOGLAR)              */}
+      {/* =================================================================== */}
+      {activeTab === "sources" && (
+        <AdminSourcesTab onToast={showToast} onCountChange={setSourcesCount} />
       )}
     </div>
   );

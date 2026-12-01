@@ -1,0 +1,837 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  BookOpen,
+  Bot,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+} from "lucide-react";
+
+export interface AgentRuleItem {
+  id: string;
+  agent_id: string;
+  rule_text: string;
+  is_active: boolean;
+  created_at: string | null;
+}
+
+export interface AgentItem {
+  id: string;
+  slug: string;
+  name: string;
+  role: string;
+  desk: string;
+  provider: "gemini" | "openrouter";
+  model_id: string;
+  fallback_model_id: string;
+  system_prompt: string;
+  is_active: boolean;
+  active_rules_count: number;
+  rules: AgentRuleItem[];
+}
+
+interface LiveGeminiModel {
+  id: string;
+  displayName: string;
+}
+
+interface AdminAgentsRosterProps {
+  geminiConfigured: boolean;
+  openrouterConfigured: boolean;
+  onToast: (kind: "ok" | "err", text: string) => void;
+  onCountChange?: (count: number) => void;
+}
+
+const OPENROUTER_POPULAR_MODELS = [
+  { id: "anthropic/claude-sonnet-4", label: "Anthropic • Claude Sonnet 4" },
+  { id: "anthropic/claude-3.7-sonnet", label: "Anthropic • Claude 3.7 Sonnet" },
+  { id: "openai/gpt-4.1", label: "OpenAI • GPT-4.1" },
+  { id: "openai/gpt-4.1-mini", label: "OpenAI • GPT-4.1 Mini" },
+  { id: "openai/o4-mini", label: "OpenAI • o4-mini" },
+  { id: "deepseek/deepseek-r1", label: "DeepSeek • R1 (Muhakeme)" },
+  { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek • V3" },
+  { id: "google/gemini-2.5-pro", label: "Google • Gemini 2.5 Pro" },
+  { id: "google/gemini-2.5-flash", label: "Google • Gemini 2.5 Flash" },
+  { id: "meta-llama/llama-4-maverick", label: "Meta • Llama 4 Maverick" },
+  { id: "x-ai/grok-3", label: "xAI • Grok 3" },
+  { id: "perplexity/sonar-pro", label: "Perplexity • Sonar Pro" },
+  { id: "qwen/qwen3-235b-a22b", label: "Qwen • Qwen3 235B" },
+] as const;
+
+const CUSTOM_SENTINEL = "__custom__";
+
+// 9 ana editoryal ajanın kanonik sıralaması
+const CANONICAL_ORDER = [
+  "kaan",
+  "arda",
+  "defne",
+  "mert",
+  "selin",
+  "tarik",
+  "tarık",
+  "ipek",
+  "ece",
+  "bora",
+];
+
+function sortAgentsByRoster(list: AgentItem[]): AgentItem[] {
+  return [...list].sort((a, b) => {
+    const aKey = a.slug.toLowerCase();
+    const bKey = b.slug.toLowerCase();
+    const ai = CANONICAL_ORDER.findIndex(
+      (k) => aKey.includes(k) || a.name.toLowerCase().includes(k)
+    );
+    const bi = CANONICAL_ORDER.findIndex(
+      (k) => bKey.includes(k) || b.name.toLowerCase().includes(k)
+    );
+    const rankA = ai === -1 ? 99 : ai;
+    const rankB = bi === -1 ? 99 : bi;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.name.localeCompare(b.name, "tr-TR");
+  });
+}
+
+export function AdminAgentsRoster({
+  geminiConfigured,
+  openrouterConfigured,
+  onToast,
+  onCountChange,
+}: AdminAgentsRosterProps) {
+  const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [geminiModels, setGeminiModels] = useState<LiveGeminiModel[]>([]);
+  const [loadingGemini, setLoadingGemini] = useState(false);
+
+  // Kart bazlı düzenleme & genişletme state'leri
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      {
+        provider: "gemini" | "openrouter";
+        model_id: string;
+        useCustomModel: boolean;
+        fallback_model_id: string;
+        system_prompt: string;
+        is_active: boolean;
+      }
+    >
+  >({});
+  const [expandedPromptIds, setExpandedPromptIds] = useState<Record<string, boolean>>({});
+  const [newRuleInputs, setNewRuleInputs] = useState<Record<string, string>>({});
+  const [savingAgentId, setSavingAgentId] = useState<string | null>(null);
+  const [busyRuleKey, setBusyRuleKey] = useState<string | null>(null);
+
+  const syncDraftsFromAgents = useCallback(
+    (list: AgentItem[], liveGem: LiveGeminiModel[]) => {
+      const next: typeof drafts = {};
+      for (const a of list) {
+        const knownList =
+          a.provider === "openrouter"
+            ? OPENROUTER_POPULAR_MODELS.map((m) => m.id as string)
+            : liveGem.map((m) => m.id);
+        const isKnown = a.model_id ? knownList.includes(a.model_id) : true;
+        next[a.id] = {
+          provider: a.provider,
+          model_id: a.model_id,
+          useCustomModel: Boolean(a.model_id && knownList.length > 0 && !isKnown),
+          fallback_model_id: a.fallback_model_id,
+          system_prompt: a.system_prompt,
+          is_active: a.is_active,
+        };
+      }
+      setDrafts(next);
+    },
+    []
+  );
+
+  const loadRoster = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [agentsRes, modelsRes] = await Promise.all([
+        fetch("/api/admin/agents", { cache: "no-store" }),
+        geminiConfigured
+          ? fetch("/api/admin/agent/models", { cache: "no-store" })
+          : Promise.resolve(null),
+      ]);
+
+      let liveGem: LiveGeminiModel[] = [];
+      if (modelsRes && modelsRes.ok) {
+        const mj = (await modelsRes.json()) as { models?: LiveGeminiModel[] };
+        liveGem = mj.models ?? [];
+        setGeminiModels(liveGem);
+      }
+
+      const aj = (await agentsRes.json()) as { agents?: AgentItem[]; error?: string };
+      if (!agentsRes.ok) {
+        setError(aj.error ?? "Ajan kadrosu yüklenemedi.");
+        return;
+      }
+
+      const sorted = sortAgentsByRoster(aj.agents ?? []);
+      setAgents(sorted);
+      onCountChange?.(sorted.length);
+      syncDraftsFromAgents(sorted, liveGem);
+    } catch {
+      setError("Ajan kadrosu alınırken ağ hatası oluştu.");
+    } finally {
+      setLoading(false);
+    }
+  }, [geminiConfigured, onCountChange, syncDraftsFromAgents]);
+
+  useEffect(() => {
+    void loadRoster();
+  }, [loadRoster]);
+
+  const refreshGeminiModels = async () => {
+    if (!geminiConfigured || loadingGemini) return;
+    setLoadingGemini(true);
+    try {
+      const res = await fetch("/api/admin/agent/models?refresh=1", {
+        cache: "no-store",
+      });
+      const json = (await res.json()) as { models?: LiveGeminiModel[] };
+      if (res.ok && json.models) {
+        setGeminiModels(json.models);
+        onToast("ok", `${json.models.length} canlı Gemini modeli yenilendi.`);
+      }
+    } finally {
+      setLoadingGemini(false);
+    }
+  };
+
+  const updateDraft = (
+    agentId: string,
+    patch: Partial<(typeof drafts)[string]>
+  ) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [agentId]: {
+        ...prev[agentId],
+        ...patch,
+      },
+    }));
+  };
+
+  const handleSaveAgent = async (agent: AgentItem) => {
+    const draft = drafts[agent.id];
+    if (!draft || savingAgentId) return;
+    setSavingAgentId(agent.id);
+
+    try {
+      const res = await fetch(`/api/admin/agents/${encodeURIComponent(agent.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: draft.provider,
+          model_id: draft.model_id.trim(),
+          fallback_model_id: draft.fallback_model_id.trim(),
+          system_prompt: draft.system_prompt,
+          is_active: draft.is_active,
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        onToast("err", json.error ?? `${agent.name} güncellenemedi.`);
+        return;
+      }
+
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === agent.id
+            ? {
+                ...a,
+                provider: draft.provider,
+                model_id: draft.model_id.trim(),
+                fallback_model_id: draft.fallback_model_id.trim(),
+                system_prompt: draft.system_prompt,
+                is_active: draft.is_active,
+              }
+            : a
+        )
+      );
+      onToast("ok", `${agent.name} ayarları kaydedildi.`);
+    } catch {
+      onToast("err", "Ajan kaydedilirken bağlantı hatası oluştu.");
+    } finally {
+      setSavingAgentId(null);
+    }
+  };
+
+  const handleQuickToggleActive = async (agent: AgentItem) => {
+    const draft = drafts[agent.id];
+    const nextActive = !(draft?.is_active ?? agent.is_active);
+    updateDraft(agent.id, { is_active: nextActive });
+
+    try {
+      const res = await fetch(`/api/admin/agents/${encodeURIComponent(agent.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: nextActive }),
+      });
+      if (!res.ok) {
+        updateDraft(agent.id, { is_active: !nextActive });
+        onToast("err", `${agent.name} durumu değiştirilemedi.`);
+        return;
+      }
+      setAgents((prev) =>
+        prev.map((a) => (a.id === agent.id ? { ...a, is_active: nextActive } : a))
+      );
+      onToast("ok", `${agent.name} ${nextActive ? "aktif" : "pasif"} yapıldı.`);
+    } catch {
+      updateDraft(agent.id, { is_active: !nextActive });
+      onToast("err", "Durum güncellenemedi.");
+    }
+  };
+
+  const handleAddRule = async (agent: AgentItem) => {
+    const text = (newRuleInputs[agent.id] ?? "").trim();
+    if (!text || busyRuleKey) return;
+    setBusyRuleKey(`add-${agent.id}`);
+
+    try {
+      const res = await fetch(
+        `/api/admin/agents/${encodeURIComponent(agent.id)}/rules`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rule_text: text, is_active: true }),
+        }
+      );
+      const json = (await res.json()) as { rule?: AgentRuleItem; error?: string };
+      if (!res.ok || !json.rule) {
+        onToast("err", json.error ?? "Kural eklenemedi.");
+        return;
+      }
+
+      const added = json.rule;
+      setAgents((prev) =>
+        prev.map((a) => {
+          if (a.id !== agent.id) return a;
+          const nextRules = [added, ...a.rules];
+          return {
+            ...a,
+            rules: nextRules,
+            active_rules_count: nextRules.filter((r) => r.is_active).length,
+          };
+        })
+      );
+      setNewRuleInputs((prev) => ({ ...prev, [agent.id]: "" }));
+      onToast("ok", `${agent.name} için yeni geri bildirim kuralı eklendi.`);
+    } catch {
+      onToast("err", "Kural eklenirken ağ hatası oluştu.");
+    } finally {
+      setBusyRuleKey(null);
+    }
+  };
+
+  const handleToggleRule = async (agent: AgentItem, rule: AgentRuleItem) => {
+    const nextActive = !rule.is_active;
+    setBusyRuleKey(`toggle-${rule.id}`);
+
+    try {
+      const res = await fetch(
+        `/api/admin/agents/${encodeURIComponent(agent.id)}/rules`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ruleId: rule.id, is_active: nextActive }),
+        }
+      );
+      if (!res.ok) {
+        onToast("err", "Kural durumu güncellenemedi.");
+        return;
+      }
+
+      setAgents((prev) =>
+        prev.map((a) => {
+          if (a.id !== agent.id) return a;
+          const nextRules = a.rules.map((r) =>
+            r.id === rule.id ? { ...r, is_active: nextActive } : r
+          );
+          return {
+            ...a,
+            rules: nextRules,
+            active_rules_count: nextRules.filter((r) => r.is_active).length,
+          };
+        })
+      );
+    } catch {
+      onToast("err", "Kural güncellenirken ağ hatası oluştu.");
+    } finally {
+      setBusyRuleKey(null);
+    }
+  };
+
+  const handleDeleteRule = async (agent: AgentItem, rule: AgentRuleItem) => {
+    setBusyRuleKey(`del-${rule.id}`);
+    try {
+      const res = await fetch(
+        `/api/admin/agents/${encodeURIComponent(agent.id)}/rules?ruleId=${encodeURIComponent(
+          rule.id
+        )}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        onToast("err", "Kural silinemedi.");
+        return;
+      }
+
+      setAgents((prev) =>
+        prev.map((a) => {
+          if (a.id !== agent.id) return a;
+          const nextRules = a.rules.filter((r) => r.id !== rule.id);
+          return {
+            ...a,
+            rules: nextRules,
+            active_rules_count: nextRules.filter((r) => r.is_active).length,
+          };
+        })
+      );
+      onToast("ok", "Kural silindi.");
+    } catch {
+      onToast("err", "Kural silinirken hata oluştu.");
+    } finally {
+      setBusyRuleKey(null);
+    }
+  };
+
+  return (
+    <section>
+      {/* Üst Durum & Sağlayıcı Telemetri Şeridi */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] px-6 py-4">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] uppercase tracking-wider">
+          <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+            <Bot className="h-4 w-4 text-[var(--accent)]" />
+            <span>AJAN KADROSU ({agents.length})</span>
+          </span>
+          <span className="text-[var(--text-muted)]">•</span>
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                geminiConfigured ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            Gemini Direct
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                openrouterConfigured ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+            />
+            OpenRouter {openrouterConfigured ? "Aktif" : "(Fallback: Gemini)"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={loadingGemini || !geminiConfigured}
+            onClick={() => void refreshGeminiModels()}
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${loadingGemini ? "animate-spin" : ""}`} />
+            <span>Gemini Modellerini Yenile</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadRoster()}
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--text-primary)] cursor-pointer"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+            <span>Kadroyu Yenile</span>
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2.5 border-b border-[var(--grid-line)] bg-red-500/10 px-6 py-3.5 text-xs text-red-700 dark:text-red-300">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && agents.length === 0 ? (
+        <div className="flex items-center justify-center gap-2 py-20 font-mono text-xs text-[var(--text-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+          <span>Ajan kadrosu ve kurallar yükleniyor...</span>
+        </div>
+      ) : agents.length === 0 ? (
+        <div className="px-6 py-16 text-center">
+          <p className="font-display text-lg font-bold">
+            Supabase `agents` tablosunda henüz ajan kaydı yok
+          </p>
+          <p className="mt-1.5 max-w-lg mx-auto text-sm text-[var(--text-secondary)]">
+            9 editoryal ajanı (Kaan, Arda, Defne, Mert, Selin, Tarık, İpek, Ece, Bora)
+            Supabase `agents` tablosuna eklediğinizde kartlar burada otomatik listelenir.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2">
+          {agents.map((agent, idx) => {
+            const draft = drafts[agent.id] ?? {
+              provider: agent.provider,
+              model_id: agent.model_id,
+              useCustomModel: false,
+              fallback_model_id: agent.fallback_model_id,
+              system_prompt: agent.system_prompt,
+              is_active: agent.is_active,
+            };
+            const isSaving = savingAgentId === agent.id;
+            const promptExpanded = Boolean(expandedPromptIds[agent.id]);
+
+            const isDirty =
+              draft.provider !== agent.provider ||
+              draft.model_id !== agent.model_id ||
+              draft.fallback_model_id !== agent.fallback_model_id ||
+              draft.system_prompt !== agent.system_prompt ||
+              draft.is_active !== agent.is_active;
+
+            const modelOptions =
+              draft.provider === "openrouter"
+                ? OPENROUTER_POPULAR_MODELS.map((m) => ({ id: m.id as string, label: m.label }))
+                : geminiModels.map((m) => ({ id: m.id, label: m.id }));
+
+            return (
+              <article
+                key={agent.id}
+                className={`flex flex-col justify-between border-b border-[var(--grid-line)] p-6 sm:p-7 ${
+                  idx % 2 === 1 ? "lg:border-l border-[var(--grid-line)]" : ""
+                } ${!draft.is_active ? "opacity-75" : ""}`}
+              >
+                <div className="space-y-5">
+                  {/* Kart Başlığı: Ajan Kimliği + Aktif/Pasif Anahtarı */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--grid-line)] pb-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+                        <span className="font-bold text-[var(--accent)]">
+                          @{agent.slug}
+                        </span>
+                        {agent.desk && (
+                          <>
+                            <span className="text-[var(--text-muted)]">•</span>
+                            <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                              {agent.desk}
+                            </span>
+                          </>
+                        )}
+                        <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
+                          {agent.active_rules_count} Aktif Kural
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                        {agent.name}
+                      </h3>
+                      <p className="text-xs text-[var(--text-secondary)]">{agent.role}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleQuickToggleActive(agent)}
+                        className={`rounded-[2px] border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          draft.is_active
+                            ? "border-emerald-600/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
+                            : "border-[var(--grid-line)] bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {draft.is_active ? "Aktif" : "Pasif"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void handleSaveAgent(agent)}
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+                          isDirty
+                            ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]"
+                            : "bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white"
+                        }`}
+                      >
+                        {isSaving ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Save className="h-3 w-3" />
+                        )}
+                        <span>{isDirty ? "Kaydet*" : "Kaydet"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sağlayıcı Seçici: Gemini Direct | OpenRouter */}
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                      Model Sağlayıcısı
+                    </label>
+                    <div className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDefault = geminiModels[0]?.id ?? "";
+                          updateDraft(agent.id, {
+                            provider: "gemini",
+                            model_id: draft.model_id.includes("/")
+                              ? nextDefault
+                              : draft.model_id || nextDefault,
+                            useCustomModel: false,
+                          });
+                        }}
+                        className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          draft.provider === "gemini"
+                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        Gemini Direct
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDefault = OPENROUTER_POPULAR_MODELS[0].id;
+                          updateDraft(agent.id, {
+                            provider: "openrouter",
+                            model_id: draft.model_id.includes("/")
+                              ? draft.model_id
+                              : nextDefault,
+                            useCustomModel: false,
+                          });
+                        }}
+                        className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          draft.provider === "openrouter"
+                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        OpenRouter
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Ana Model + Yedek Model */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        <Cpu className="h-3 w-3 text-[var(--accent)]" />
+                        <span>Birincil Model</span>
+                      </label>
+                      <select
+                        value={
+                          draft.useCustomModel
+                            ? CUSTOM_SENTINEL
+                            : modelOptions.some((o) => o.id === draft.model_id)
+                              ? draft.model_id
+                              : CUSTOM_SENTINEL
+                        }
+                        onChange={(e) => {
+                          if (e.target.value === CUSTOM_SENTINEL) {
+                            updateDraft(agent.id, { useCustomModel: true });
+                          } else {
+                            updateDraft(agent.id, {
+                              model_id: e.target.value,
+                              useCustomModel: false,
+                            });
+                          }
+                        }}
+                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                      >
+                        {modelOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_SENTINEL}>Özel model ID gir...</option>
+                      </select>
+
+                      {(draft.useCustomModel ||
+                        !modelOptions.some((o) => o.id === draft.model_id)) && (
+                        <input
+                          type="text"
+                          value={draft.model_id}
+                          onChange={(e) =>
+                            updateDraft(agent.id, {
+                              model_id: e.target.value,
+                              useCustomModel: true,
+                            })
+                          }
+                          placeholder={
+                            draft.provider === "openrouter"
+                              ? "örn: anthropic/claude-sonnet-4"
+                              : "örn: gemini-2.5-flash"
+                          }
+                          className="mt-1.5 w-full rounded-[2px] border border-[var(--accent)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs focus:outline-none"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Yedek Model (Fallback)
+                      </label>
+                      <input
+                        type="text"
+                        value={draft.fallback_model_id}
+                        onChange={(e) =>
+                          updateDraft(agent.id, { fallback_model_id: e.target.value })
+                        }
+                        placeholder="Örn: gemini-2.5-flash"
+                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Sistem Promptu (Açılır / Kapanır Editör) */}
+                  <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPromptIds((prev) => ({
+                          ...prev,
+                          [agent.id]: !prev[agent.id],
+                        }))
+                      }
+                      className="flex w-full items-center justify-between px-3.5 py-2.5 text-left font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      <span>
+                        Sistem Promptu ({draft.system_prompt.length} karakter)
+                      </span>
+                      {promptExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      )}
+                    </button>
+
+                    {promptExpanded && (
+                      <div className="border-t border-[var(--grid-line)] p-3">
+                        <textarea
+                          rows={6}
+                          value={draft.system_prompt}
+                          onChange={(e) =>
+                            updateDraft(agent.id, { system_prompt: e.target.value })
+                          }
+                          placeholder="Ajanın rolünü, tonunu ve görev sınırlarını tanımlayın..."
+                          className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-2.5 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* GERİ BİLDİRİM DEFTERİ (KURALLAR) */}
+                  <div className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                        <BookOpen className="h-3.5 w-3.5" />
+                        <span>Geri Bildirim Defteri (Kurallar)</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {agent.active_rules_count}/{agent.rules.length} aktif
+                      </span>
+                    </div>
+
+                    {/* Tek Satırda Yeni Kural Ekle */}
+                    <div className="mt-3 flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newRuleInputs[agent.id] ?? ""}
+                        onChange={(e) =>
+                          setNewRuleInputs((prev) => ({
+                            ...prev,
+                            [agent.id]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleAddRule(agent);
+                          }
+                        }}
+                        placeholder="Yeni editoryal kural ekle (Enter)..."
+                        className="flex-1 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyRuleKey === `add-${agent.id}`}
+                        onClick={() => void handleAddRule(agent)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[2px] bg-[var(--text-primary)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {busyRuleKey === `add-${agent.id}` ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Plus className="h-3 w-3" />
+                        )}
+                        <span>Ekle</span>
+                      </button>
+                    </div>
+
+                    {/* Mevcut Kurallar */}
+                    {agent.rules.length === 0 ? (
+                      <p className="mt-3 font-mono text-[10.5px] text-[var(--text-muted)]">
+                        Henüz kural eklenmedi. Eklenen aktif kurallar otomatik olarak sistem
+                        promptuna dahil edilir.
+                      </p>
+                    ) : (
+                      <ul className="mt-3 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)]">
+                        {agent.rules.map((rule) => (
+                          <li
+                            key={rule.id}
+                            className="flex items-start justify-between gap-2.5 py-2.5"
+                          >
+                            <p
+                              className={`text-xs leading-relaxed ${
+                                rule.is_active
+                                  ? "text-[var(--text-primary)]"
+                                  : "text-[var(--text-muted)] line-through"
+                              }`}
+                            >
+                              {rule.rule_text}
+                            </p>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busyRuleKey === `toggle-${rule.id}`}
+                                onClick={() => void handleToggleRule(agent, rule)}
+                                className={`border px-2 py-0.5 font-mono text-[9.5px] font-semibold uppercase cursor-pointer ${
+                                  rule.is_active
+                                    ? "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                    : "border-[var(--grid-line)] text-[var(--text-muted)]"
+                                }`}
+                              >
+                                {rule.is_active ? "Açık" : "Kapalı"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyRuleKey === `del-${rule.id}`}
+                                onClick={() => void handleDeleteRule(agent, rule)}
+                                className="border border-[var(--grid-line)] p-1 text-[var(--text-muted)] hover:border-red-500 hover:text-red-600 cursor-pointer"
+                                aria-label="Kuralı sil"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -13,6 +13,11 @@ export const metadata: Metadata = {
   },
 };
 
+function hasRuntimeEnv(key: string): boolean {
+  const env = process.env as Record<string, string | undefined>;
+  return Boolean(env[key]?.trim());
+}
+
 export default async function AdminPage() {
   const authenticated = await isAdminAuthenticated();
 
@@ -21,7 +26,8 @@ export default async function AdminPage() {
       initialAuthenticated={authenticated}
       adminConfigured={Boolean(getAdminPassword())}
       supabaseAdminConfigured={isSupabaseAdminConfigured()}
-      geminiConfigured={Boolean(process.env.GEMINI_API_KEY?.trim())}
+      geminiConfigured={hasRuntimeEnv("GEMINI_API_KEY")}
+      openrouterConfigured={hasRuntimeEnv("OPENROUTER_API_KEY")}
     />
   );
 }

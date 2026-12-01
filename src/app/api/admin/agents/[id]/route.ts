@@ -1,0 +1,87 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import { safeAdminUpdate } from "@/lib/admin-db";
+
+interface RouteContext {
+  params: Promise<{ id: string }>;
+}
+
+interface UpdateAgentBody {
+  provider?: unknown;
+  model_id?: unknown;
+  fallback_model_id?: unknown;
+  system_prompt?: unknown;
+  is_active?: unknown;
+}
+
+export async function PATCH(request: Request, context: RouteContext) {
+  const unauthorized = await requireAdmin();
+  if (unauthorized) return unauthorized;
+
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return NextResponse.json(
+      { error: "Supabase admin bağlantısı yapılandırılmamış." },
+      { status: 503 }
+    );
+  }
+
+  const { id } = await context.params;
+  const agentId = id?.trim();
+  if (!agentId) {
+    return NextResponse.json({ error: "Ajan ID zorunludur." }, { status: 400 });
+  }
+
+  let body: UpdateAgentBody;
+  try {
+    body = (await request.json()) as UpdateAgentBody;
+  } catch {
+    return NextResponse.json({ error: "Geçersiz JSON verisi." }, { status: 400 });
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (body.provider === "gemini" || body.provider === "openrouter") {
+    updatePayload.provider = body.provider;
+  }
+  if (typeof body.model_id === "string") {
+    updatePayload.model_id = body.model_id.trim();
+  }
+  if (typeof body.fallback_model_id === "string") {
+    updatePayload.fallback_model_id = body.fallback_model_id.trim() || null;
+  }
+  if (typeof body.system_prompt === "string") {
+    updatePayload.system_prompt = body.system_prompt;
+  }
+  if (typeof body.is_active === "boolean") {
+    updatePayload.is_active = body.is_active;
+  }
+
+  try {
+    const { data, error } = await safeAdminUpdate(
+      supabase,
+      "agents",
+      agentId,
+      updatePayload
+    );
+
+    if (error) {
+      console.error(`[/api/admin/agents/${agentId} PATCH] Supabase hatası:`, error);
+      return NextResponse.json(
+        { error: error.message || "Ajan güncellenemedi." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ agent: data });
+  } catch (err) {
+    console.error(`[/api/admin/agents/${agentId} PATCH] Beklenmeyen hata:`, err);
+    return NextResponse.json(
+      { error: "Ajan güncellenirken beklenmeyen hata oluştu." },
+      { status: 500 }
+    );
+  }
+}

@@ -1,0 +1,94 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+
+interface NormalizedRule {
+  id: string;
+  agent_id: string;
+  rule_text: string;
+  is_active: boolean;
+  created_at: string | null;
+}
+
+export async function GET() {
+  const unauthorized = await requireAdmin();
+  if (unauthorized) return unauthorized;
+
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return NextResponse.json(
+      {
+        error:
+          "SUPABASE_SERVICE_ROLE_KEY veya NEXT_PUBLIC_SUPABASE_URL tanımlı değil.",
+        agents: [],
+      },
+      { status: 503 }
+    );
+  }
+
+  try {
+    const [agentsRes, rulesRes] = await Promise.all([
+      supabase.from("agents").select("*").order("created_at", { ascending: true }),
+      supabase.from("agent_rules").select("*").order("created_at", { ascending: false }),
+    ]);
+
+    if (agentsRes.error) {
+      console.error("[/api/admin/agents GET] agents hatası:", agentsRes.error);
+      return NextResponse.json(
+        { error: agentsRes.error.message || "Ajan kadrosu yüklenemedi.", agents: [] },
+        { status: 500 }
+      );
+    }
+
+    if (rulesRes.error) {
+      console.warn("[/api/admin/agents GET] agent_rules uyarısı:", rulesRes.error.message);
+    }
+
+    const rulesByAgent = new Map<string, NormalizedRule[]>();
+    for (const raw of (rulesRes.data ?? []) as Record<string, unknown>[]) {
+      const agentId = String(raw.agent_id ?? "");
+      if (!agentId) continue;
+      const ruleText = String(raw.rule_text ?? raw.content ?? raw.rule ?? "").trim();
+      const normalized: NormalizedRule = {
+        id: String(raw.id ?? ""),
+        agent_id: agentId,
+        rule_text: ruleText,
+        is_active: raw.is_active !== false,
+        created_at: typeof raw.created_at === "string" ? raw.created_at : null,
+      };
+      const existing = rulesByAgent.get(agentId) ?? [];
+      existing.push(normalized);
+      rulesByAgent.set(agentId, existing);
+    }
+
+    const agents = ((agentsRes.data ?? []) as Record<string, unknown>[]).map((raw) => {
+      const id = String(raw.id ?? "");
+      const rules = rulesByAgent.get(id) ?? [];
+      const activeRulesCount = rules.filter((r) => r.is_active).length;
+
+      return {
+        id,
+        slug: String(raw.slug ?? ""),
+        name: String(raw.name ?? "İsimsiz Ajan"),
+        role: String(raw.role ?? raw.title ?? raw.desk ?? "Editoryal Ajan"),
+        desk: String(raw.desk ?? raw.department ?? ""),
+        provider: raw.provider === "openrouter" ? "openrouter" : "gemini",
+        model_id: String(raw.model_id ?? ""),
+        fallback_model_id:
+          typeof raw.fallback_model_id === "string" ? raw.fallback_model_id : "",
+        system_prompt: String(raw.system_prompt ?? ""),
+        is_active: raw.is_active !== false,
+        active_rules_count: activeRulesCount,
+        rules,
+      };
+    });
+
+    return NextResponse.json({ agents });
+  } catch (err) {
+    console.error("[/api/admin/agents GET] Beklenmeyen hata:", err);
+    return NextResponse.json(
+      { error: "Ajan kadrosu alınırken beklenmeyen hata oluştu.", agents: [] },
+      { status: 500 }
+    );
+  }
+}

@@ -71,3 +71,42 @@ create policy "Herkes yayinlanan araclari okuyabilir"
 create policy "Herkes bultene abone olabilir"
   on public.subscribers for insert
   with check (true);
+
+-- Faz 1: Hibrit AI Ajan Kadrosu, Geri Bildirim Kuralları ve Kaynaklar
+
+create table if not exists public.agents (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique not null,
+  name text not null,
+  role text,
+  desk text,
+  provider text not null default 'gemini', -- 'gemini' | 'openrouter'
+  model_id text not null default 'gemini-2.5-flash',
+  fallback_model_id text,
+  system_prompt text not null default '',
+  is_active boolean not null default true,
+  updated_at timestamptz default now(),
+  created_at timestamptz default now()
+);
+
+create table if not exists public.agent_rules (
+  id uuid primary key default gen_random_uuid(),
+  agent_id uuid not null references public.agents(id) on delete cascade,
+  rule_text text not null,
+  is_active boolean not null default true,
+  created_at timestamptz default now()
+);
+
+create table if not exists public.sources (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  url text unique not null,
+  desk text not null default 'Modeller & Kod',
+  source_type text not null default 'rss',
+  is_active boolean not null default true,
+  created_at timestamptz default now()
+);
+
+alter table public.agents enable row level security;
+alter table public.agent_rules enable row level security;
+alter table public.sources enable row level security;
