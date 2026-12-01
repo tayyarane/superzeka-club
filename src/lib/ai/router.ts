@@ -14,6 +14,7 @@ export interface RunAgentLLMOptions {
   fallbackSystemPrompt?: string;
 }
 
+const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const LLM_FETCH_TIMEOUT_MS = 40_000;
 const TOTAL_FALLBACK_BUDGET_MS = 75_000;
 
@@ -54,7 +55,7 @@ interface OpenRouterResponse {
 interface GeminiResponse {
   candidates?: Array<{
     content?: {
-      parts?: Array<{ text?: string }>;
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
   }>;
   error?: {
@@ -219,7 +220,7 @@ async function callOpenRouter(params: {
       body: JSON.stringify({
         model: params.model,
         temperature: params.temperature,
-        ...(params.maxOutputTokens ? { max_tokens: params.maxOutputTokens } : {}),
+        max_tokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
         ...(params.jsonMode ? { response_format: { type: "json_object" } } : {}),
         messages: [
           { role: "system", content: params.systemPrompt },
@@ -315,10 +316,8 @@ async function callGeminiDirect(params: {
     try {
       const generationConfig: Record<string, unknown> = {
         temperature: params.temperature,
+        maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       };
-      if (params.maxOutputTokens) {
-        generationConfig.maxOutputTokens = params.maxOutputTokens;
-      }
       if (params.jsonMode) {
         generationConfig.responseMimeType = "application/json";
         if (params.responseSchema) {
@@ -360,7 +359,17 @@ async function callGeminiDirect(params: {
         return { ok: false, error: errMsg };
       }
 
-      const text = payload.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      const parts = payload.candidates?.[0]?.content?.parts ?? [];
+      const text =
+        parts
+          .filter((p) => !p.thought && typeof p.text === "string")
+          .map((p) => p.text)
+          .join("")
+          .trim() ||
+        parts
+          .map((p) => p.text ?? "")
+          .join("")
+          .trim();
       if (!text) {
         lastError = `Gemini "${model}" boş yanıt döndürdü.`;
         if (i < chain.length - 1) continue;
@@ -397,7 +406,7 @@ export async function runAgentLLM(
     userPrompt,
     jsonMode = false,
     temperature = 0.45,
-    maxOutputTokens,
+    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
     responseSchema,
     fallbackSystemPrompt,
   } = options;

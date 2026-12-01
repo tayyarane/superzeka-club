@@ -59,12 +59,19 @@ const BEAT_TO_COVER: Record<BeatKey, string> = {
 };
 
 function stripJsonFences(raw: string): string {
-  return raw
+  const cleaned = raw
     .trim()
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  return cleaned;
 }
 
 const MAX_FACT_CHECK_ITEMS = 10;
@@ -268,13 +275,14 @@ async function executeFactCheck(
   const candidateListText = candidates
     .map(
       (item, idx) =>
-        `${idx + 1}. ${item.title} | ${item.source_name} | ${item.url}\n   ${item.summary || "—"}`
+        `[${idx}] ${item.title} (${item.source_name})\n    ${item.summary || "—"}`
     )
     .join("\n");
 
-  const userPrompt = `${candidates.length} aday haberi filtrele: boş hype/PR/clickbait'i ele; gerçek ürün, model, araştırma veya somut değeri olan en güçlü en fazla 6 haberi tut.
-Sadece kısa JSON dön:
-{"verified":[{"title":"Kısa başlık","url":"Birebir URL","source_name":"Kaynak","summary":"1 kısa cümle","primary_signal":"En fazla 8 kelimelik somut değer"}],"rejected_count":0}
+  const userPrompt = `Aşağıdaki ${candidates.length} aday haberi (index 0..${candidates.length - 1}) doğrula.
+Boş hype, PR şişirmesi veya clickbait olanları ele; gerçek model, ürün, araştırma veya somut değeri olan en fazla 6 haberi onayla.
+Haberin başlığını, özetini veya URL'ini JSON'da TEKRAR YAZMA; sadece index ve çok kısa gerekçe dön:
+{"approved":[{"index":0,"reason":"kısa gerekçe"}]}
 
 ADAYLAR:
 ${candidateListText}`;
@@ -284,22 +292,60 @@ ${candidateListText}`;
     userPrompt,
     jsonMode: true,
     temperature: 0.2,
-    maxOutputTokens: 2048,
     fallbackSystemPrompt:
-      "Sen Arda, SüperZeka.club doğrulama uzmanısın. Hype'ı eler, yalnızca somut kaynaklı haberleri kısa JSON ile geçirirsin.",
+      "Sen Arda, SüperZeka.club doğrulama uzmanısın. Boş hype'ı eler, yalnızca somut kaynaklı haberlerin index'lerini kısa JSON olarak dönersin.",
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as {
-    verified?: VerifiedItem[];
-    rejected_count?: number;
+    approved?: Array<Record<string, unknown>>;
+    verified?: Array<Record<string, unknown>>;
     notes?: string;
   };
 
-  const verified = Array.isArray(parsed.verified)
-    ? parsed.verified.filter(
-        (v) => v && typeof v.title === "string" && typeof v.url === "string"
-      )
-    : [];
+  const rawApproved = Array.isArray(parsed.approved)
+    ? parsed.approved
+    : Array.isArray(parsed.verified)
+      ? parsed.verified
+      : [];
+
+  const seenIndices = new Set<number>();
+  const verified: VerifiedItem[] = [];
+
+  for (const entry of rawApproved) {
+    if (!entry || typeof entry !== "object") continue;
+    const rawIndex =
+      typeof entry.index === "number"
+        ? entry.index
+        : typeof entry.index === "string" && entry.index.trim() !== ""
+          ? Number(entry.index)
+          : NaN;
+
+    if (
+      !Number.isInteger(rawIndex) ||
+      rawIndex < 0 ||
+      rawIndex >= candidates.length ||
+      seenIndices.has(rawIndex)
+    ) {
+      continue;
+    }
+
+    seenIndices.add(rawIndex);
+    const original = candidates[rawIndex];
+    const reason =
+      typeof entry.reason === "string" && entry.reason.trim()
+        ? truncateText(entry.reason, 180)
+        : typeof entry.primary_signal === "string" && entry.primary_signal.trim()
+          ? truncateText(entry.primary_signal, 180)
+          : undefined;
+
+    verified.push({
+      title: original.title,
+      url: original.url,
+      source_name: original.source_name,
+      summary: original.summary,
+      primary_signal: reason,
+    });
+  }
 
   let nextJobsCreated = 0;
   let nextJobId: string | null = null;
@@ -324,7 +370,7 @@ ${candidateListText}`;
       appliedRulesCount: llm.appliedRulesCount,
       inputCount: candidates.length,
       verifiedCount: verified.length,
-      rejectedCount: parsed.rejected_count ?? candidates.length - verified.length,
+      rejectedCount: candidates.length - verified.length,
       notes: parsed.notes ?? "",
       nextJobId,
     },
@@ -353,14 +399,14 @@ async function executeEditorSelect(
   const listText = verifiedItems
     .map(
       (item, idx) =>
-        `${idx + 1}. ${truncateText(item.title, MAX_CANDIDATE_TITLE_CHARS)} | ${item.source_name} | ${item.url}\n   ${truncateText(item.summary, 200)}${item.primary_signal ? ` [${truncateText(item.primary_signal, 80)}]` : ""}`
+        `[${idx}] ${truncateText(item.title, MAX_CANDIDATE_TITLE_CHARS)} (${item.source_name})\n    ${truncateText(item.summary, 200)}${item.primary_signal ? ` | Arda: ${truncateText(item.primary_signal, 100)}` : ""}`
     )
     .join("\n");
 
-  const userPrompt = `${verifiedItems.length} doğrulanmış haberden en yüksek etkili 2 veya 3 haberi seç (en fazla 3).
-beat: "models_code"|"media_prod"|"science_edu"|"econ_tools", section: "nabiz"|"atolye", audience: "herkes"|"genc"|"teknik".
-Sadece kısa JSON dön:
-{"selected":[{"title":"Kısa başlık","url":"Birebir URL","source_name":"Kaynak","summary":"1 kısa cümle","beat":"models_code","section":"nabiz","audience":"teknik","editorial_angle":"1 kısa cümle açı"}],"editor_note":"1 kısa cümle"}
+  const userPrompt = `Doğrulanmış ${verifiedItems.length} haberden (index 0..${verifiedItems.length - 1}) SüperZeka.club için en etkili 2 veya 3 haberi seç (en fazla 3).
+Her seçtiğin index için beat ("models_code"|"media_prod"|"science_edu"|"econ_tools"), section ("nabiz"|"atolye"), audience ("herkes"|"genc"|"teknik") ve kısa reason (editoryal açı) yaz.
+Haberin başlığını, özetini veya URL'ini JSON'da TEKRAR YAZMA; sadece şu JSON formatını dön:
+{"approved":[{"index":0,"beat":"models_code","section":"nabiz","audience":"teknik","reason":"kısa gerekçe ve editoryal açı"}]}
 
 HABERLER:
 ${listText}`;
@@ -370,32 +416,66 @@ ${listText}`;
     userPrompt,
     jsonMode: true,
     temperature: 0.3,
-    maxOutputTokens: 2048,
     fallbackSystemPrompt:
-      "Sen Kaan, SüperZeka.club GYM'sin. En etkili 2-3 haberi seçer, masa/bölüm/kitle atayıp kısa JSON dönersin.",
+      "Sen Kaan, SüperZeka.club GYM'sin. En etkili 2-3 haberin index'ini seçer, masa/bölüm/kitle atayıp kısa JSON dönersin.",
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as {
+    approved?: Array<Record<string, unknown>>;
     selected?: Array<Record<string, unknown>>;
     editor_note?: string;
   };
 
-  const rawSelected = Array.isArray(parsed.selected) ? parsed.selected.slice(0, 3) : [];
+  const rawApproved = Array.isArray(parsed.approved)
+    ? parsed.approved
+    : Array.isArray(parsed.selected)
+      ? parsed.selected
+      : [];
+
+  const seenIndices = new Set<number>();
   const createdJobIds: string[] = [];
 
-  for (const item of rawSelected) {
+  for (const item of rawApproved) {
+    if (createdJobIds.length >= 3) break;
+    if (!item || typeof item !== "object") continue;
+
+    const rawIndex =
+      typeof item.index === "number"
+        ? item.index
+        : typeof item.index === "string" && item.index.trim() !== ""
+          ? Number(item.index)
+          : NaN;
+
+    if (
+      !Number.isInteger(rawIndex) ||
+      rawIndex < 0 ||
+      rawIndex >= verifiedItems.length ||
+      seenIndices.has(rawIndex)
+    ) {
+      continue;
+    }
+
+    seenIndices.add(rawIndex);
+    const original = verifiedItems[rawIndex];
+    const reasonText =
+      typeof item.reason === "string" && item.reason.trim()
+        ? item.reason.trim()
+        : typeof item.editorial_angle === "string"
+          ? item.editorial_angle.trim()
+          : "";
+
     const story: SelectedStory = {
-      title: String(item.title ?? "").trim(),
-      url: String(item.url ?? "").trim(),
-      source_name: String(item.source_name ?? "Global Kaynak").trim(),
-      summary: String(item.summary ?? "").trim(),
+      title: original.title,
+      url: original.url,
+      source_name: original.source_name || "Global Kaynak",
+      summary: original.summary || original.title,
       beat: normalizeBeat(item.beat),
       section: item.section === "atolye" ? "atolye" : "nabiz",
       audience:
         item.audience === "genc" || item.audience === "teknik"
           ? item.audience
           : "herkes",
-      editorial_angle: String(item.editorial_angle ?? "").trim(),
+      editorial_angle: reasonText,
     };
 
     if (!story.title) continue;
