@@ -15,19 +15,22 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import { slugifyTr } from "@/lib/slugify";
+import { AdminAgentDesk } from "@/components/AdminAgentDesk";
 
 interface AdminDashboardProps {
   initialAuthenticated: boolean;
   adminConfigured: boolean;
   supabaseAdminConfigured: boolean;
+  geminiConfigured: boolean;
 }
 
-type AdminTab = "articles" | "tools" | "subscribers";
+type AdminTab = "articles" | "tools" | "subscribers" | "agent";
 
 interface RawArticle {
   id: string;
@@ -132,6 +135,7 @@ export function AdminDashboard({
   initialAuthenticated,
   adminConfigured,
   supabaseAdminConfigured,
+  geminiConfigured,
 }: AdminDashboardProps) {
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
   const [password, setPassword] = useState("");
@@ -693,30 +697,36 @@ export function AdminDashboard({
           </div>
         </div>
 
-        {/* 3 Ana Sekme Çubuğu */}
+        {/* 4 Ana Sekme Çubuğu */}
         <div
-          className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+          className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0"
           role="tablist"
         >
           {(
             [
               {
                 id: "articles",
-                label: "Yazılar (Nabız & Atölye)",
-                count: articles.length,
+                label: "Yazılar",
+                badge: String(articles.length),
                 icon: FileText,
               },
               {
                 id: "tools",
                 label: "Dizin (Araçlar)",
-                count: tools.length,
+                badge: String(tools.length),
                 icon: Compass,
               },
               {
                 id: "subscribers",
                 label: "Kulüp Üyeleri",
-                count: subscribersTotal,
+                badge: String(subscribersTotal),
                 icon: Users,
+              },
+              {
+                id: "agent",
+                label: "Ajan Masası",
+                badge: "AI",
+                icon: Sparkles,
               },
             ] as const
           ).map((tab) => {
@@ -729,18 +739,24 @@ export function AdminDashboard({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex items-center justify-between px-6 py-4 text-left transition-colors cursor-pointer ${
+                className={`relative flex items-center justify-between px-5 py-4 text-left transition-colors cursor-pointer ${
                   active
                     ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <span className="inline-flex items-center gap-2.5 font-mono text-xs font-semibold uppercase tracking-wider">
+                <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider">
                   <Icon className={`h-4 w-4 ${active ? "text-[var(--accent)]" : ""}`} />
                   <span>{tab.label}</span>
                 </span>
-                <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[11px] font-bold">
-                  {tab.count}
+                <span
+                  className={`border px-2 py-0.5 font-mono text-[10.5px] font-bold ${
+                    tab.id === "agent"
+                      ? "border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--grid-line)] bg-[var(--bg-canvas)]"
+                  }`}
+                >
+                  {tab.badge}
                 </span>
                 {active && (
                   <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--accent)]" />
@@ -1592,6 +1608,17 @@ export function AdminDashboard({
             </div>
           )}
         </section>
+      )}
+
+      {/* =================================================================== */}
+      {/* SEKME 4: AJAN MASASI (GEMINI 2.5 FLASH)                             */}
+      {/* =================================================================== */}
+      {activeTab === "agent" && (
+        <AdminAgentDesk
+          geminiConfigured={geminiConfigured}
+          onSaved={loadAllData}
+          onToast={showToast}
+        />
       )}
     </div>
   );

@@ -1,0 +1,356 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
+import { slugifyTr } from "@/lib/slugify";
+
+const GEMINI_ENDPOINT =
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+
+const VALID_TOOL_CATEGORIES = [
+  "Sohbet",
+  "Kod",
+  "Görsel",
+  "Ses & Video",
+  "Üretkenlik",
+] as const;
+
+const VALID_PRICING = ["Ücretsiz", "Freemium", "Ücretli"] as const;
+
+interface GenerateRequestBody {
+  mode?: "article" | "tool";
+  // mode: "article"
+  topicOrSource?: string;
+  section?: "nabiz" | "atolye";
+  audience?: "herkes" | "genc" | "teknik";
+  sourceUrl?: string;
+  // mode: "tool"
+  toolNameOrUrl?: string;
+}
+
+interface GeminiResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+function stripJsonFences(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+}
+
+function getAudienceDirective(audience: "herkes" | "genc" | "teknik"): string {
+  switch (audience) {
+    case "genc":
+      return "Hedef kitle: Lise/üniversite öğrencileri ve genç üreticiler. Somut proje fikirleri, ücretsiz araçlar ve hafta sonunda uygulanabilir adımlar öne çıksın.";
+    case "teknik":
+      return "Hedef kitle: Yazılım geliştiriciler, mühendisler ve teknik kurucular. Mimari detaylar, gecikme/maliyet analizi, API veya iş akışı netliği öne çıksın.";
+    default:
+      return "Hedef kitle: Herkes (teknik bilgisi olmayan okurlar dahil). Jargondan arındırılmış, sıcak, günlük hayatta hemen işe yarayan, somut örnekli anlatım kullan.";
+  }
+}
+
+function getSectionDirective(section: "nabiz" | "atolye"): string {
+  if (section === "atolye") {
+    return "Bölüm: ATÖLYE (Pratik Rehber). Yazıyı adım adım uygulanabilir, başlıklar ve numaralı adımlar içeren, okurun hemen kopyalayıp deneyebileceği bir örnek istemle zenginleştirilmiş temiz Markdown rehber olarak yaz.";
+  }
+  return "Bölüm: NABIZ (Haber & Analiz). Ne olduğunu ilk paragrafta netçe ver, neden önemli olduğunu ve Türkiye/günlük hayat veya geliştirici üzerindeki somut etkisini temiz Markdown alt başlıklarıyla aktar.";
+}
+
+export async function POST(request: Request) {
+  const unauthorized = await requireAdmin();
+  if (unauthorized) return unauthorized;
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        error:
+          "Sunucuda GEMINI_API_KEY ortam değişkeni tanımlı değil. Cloudflare Workers veya .env.local ayarlarına Gemini API anahtarınızı ekleyin.",
+      },
+      { status: 503 }
+    );
+  }
+
+  let body: GenerateRequestBody;
+  try {
+    body = (await request.json()) as GenerateRequestBody;
+  } catch {
+    return NextResponse.json({ error: "Geçersiz JSON isteği." }, { status: 400 });
+  }
+
+  const mode = body.mode === "tool" ? "tool" : "article";
+
+  if (mode === "article") {
+    const topicOrSource =
+      typeof body.topicOrSource === "string" ? body.topicOrSource.trim() : "";
+    if (!topicOrSource) {
+      return NextResponse.json(
+        { error: "Lütfen bir konu, not veya ham haber metni girin." },
+        { status: 400 }
+      );
+    }
+
+    const section: "nabiz" | "atolye" = body.section === "atolye" ? "atolye" : "nabiz";
+    const audience: "herkes" | "genc" | "teknik" =
+      body.audience === "genc" || body.audience === "teknik" ? body.audience : "herkes";
+    const sourceUrl =
+      typeof body.sourceUrl === "string" ? body.sourceUrl.trim() : "";
+
+    const systemInstruction = `Sen SüperZeka.club'ın baş editör yapay zeka ajanısın.
+YAZIM İLKELERİN:
+- Sıfır gürültü, akıcı, somut, abartısız ve çeviri kokmayan modern Türkçe kullan.
+- "Hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan" gibi klişe AI kalıplarını ve gereksiz ünlem/emoji kullanımını KESİNLİKLE YASAKLA.
+- ${getSectionDirective(section)}
+- ${getAudienceDirective(audience)}
+- "content" alanı temiz Markdown formatında (## alt başlıklar, maddeler, gerekirse kısa kod/prompt bloğu) ve okunaklı olsun.
+- "slug" alanı yalnızca küçük İngilizce harfler, rakamlar ve tire (-) içersin (Türkçe karakterleri dönüştür).
+- Yalnızca istenen JSON nesnesini döndür.`;
+
+    const userPrompt = `Aşağıdaki konu/kaynak bilgisinden yayına hazır bir SüperZeka.club içeriği üret:
+
+KONU / HAM METİN:
+${topicOrSource}
+
+BÖLÜM: ${section}
+HEDEF KİTLE: ${audience}
+KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
+
+    const responseSchema = {
+      type: "OBJECT",
+      properties: {
+        title: { type: "STRING" },
+        slug: { type: "STRING" },
+        summary: { type: "STRING" },
+        content: { type: "STRING" },
+        source_name: { type: "STRING" },
+        source_url: { type: "STRING" },
+      },
+      required: ["title", "slug", "summary", "content", "source_name", "source_url"],
+    };
+
+    try {
+      const geminiRes = await fetch(GEMINI_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemInstruction }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: userPrompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.45,
+            responseMimeType: "application/json",
+            responseSchema,
+          },
+        }),
+      });
+
+      const payload = (await geminiRes.json()) as GeminiResponse;
+
+      if (!geminiRes.ok || payload.error) {
+        console.error("[/api/admin/agent/generate article] Gemini hatası:", payload.error ?? geminiRes.status);
+        return NextResponse.json(
+          {
+            error:
+              payload.error?.message ||
+              `Gemini API isteği başarısız oldu (HTTP ${geminiRes.status}).`,
+          },
+          { status: 502 }
+        );
+      }
+
+      const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        return NextResponse.json(
+          { error: "Gemini boş yanıt döndürdü. Lütfen tekrar deneyin." },
+          { status: 502 }
+        );
+      }
+
+      const parsed = JSON.parse(stripJsonFences(rawText)) as Record<string, unknown>;
+      const title = typeof parsed.title === "string" ? parsed.title.trim() : "";
+      const slug = slugifyTr(
+        typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : title
+      );
+
+      return NextResponse.json({
+        mode: "article",
+        result: {
+          title,
+          slug: slug || `yazi-${Date.now()}`,
+          summary: typeof parsed.summary === "string" ? parsed.summary.trim() : "",
+          content: typeof parsed.content === "string" ? parsed.content.trim() : "",
+          source_name:
+            typeof parsed.source_name === "string" && parsed.source_name.trim()
+              ? parsed.source_name.trim()
+              : "SüperZeka Ajanı",
+          source_url:
+            typeof parsed.source_url === "string" && parsed.source_url.trim()
+              ? parsed.source_url.trim()
+              : sourceUrl,
+        },
+      });
+    } catch (err) {
+      console.error("[/api/admin/agent/generate article] Beklenmeyen hata:", err);
+      return NextResponse.json(
+        { error: "Ajan içerik üretirken beklenmeyen bir hata oluştu." },
+        { status: 500 }
+      );
+    }
+  }
+
+  // mode === "tool"
+  const toolNameOrUrl =
+    typeof body.toolNameOrUrl === "string" ? body.toolNameOrUrl.trim() : "";
+  if (!toolNameOrUrl) {
+    return NextResponse.json(
+      { error: "Lütfen bir araç adı veya URL girin." },
+      { status: 400 }
+    );
+  }
+
+  const toolSystemInstruction = `Sen SüperZeka.club AI Dizini editör ajanısın.
+Görevin verilen yapay zeka aracı veya modeli için tarafsız, abartısız, somut ve akıcı Türkçe bir dizin kartı JSON'u üretmektir.
+KURALLAR:
+- "category" mutlaka şu 5 değerden biri olmalı: "Sohbet", "Kod", "Görsel", "Ses & Video", "Üretkenlik".
+- "pricing" mutlaka şu 3 değerden biri olmalı: "Ücretsiz", "Freemium", "Ücretli".
+- "turkish_score" 1.0 ile 10.0 arasında gerçekçi bir sayı (ör. 8.8 veya 9.4) olmalı.
+- "description" 1-2 cümlelik net, reklamsız Türkçe özet olsun.
+- "url" geçerli bir https:// adresi olsun.
+- "slug" yalnızca küçük İngilizce harfler, rakamlar ve tire (-) içersin.
+- Yalnızca istenen JSON nesnesini döndür.`;
+
+  const toolSchema = {
+    type: "OBJECT",
+    properties: {
+      name: { type: "STRING" },
+      slug: { type: "STRING" },
+      description: { type: "STRING" },
+      category: { type: "STRING" },
+      pricing: { type: "STRING" },
+      turkish_score: { type: "NUMBER" },
+      url: { type: "STRING" },
+    },
+    required: [
+      "name",
+      "slug",
+      "description",
+      "category",
+      "pricing",
+      "turkish_score",
+      "url",
+    ],
+  };
+
+  try {
+    const geminiRes = await fetch(GEMINI_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: toolSystemInstruction }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `Şu yapay zeka aracı için SüperZeka.club Dizin kartı üret: ${toolNameOrUrl}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json",
+          responseSchema: toolSchema,
+        },
+      }),
+    });
+
+    const payload = (await geminiRes.json()) as GeminiResponse;
+
+    if (!geminiRes.ok || payload.error) {
+      console.error("[/api/admin/agent/generate tool] Gemini hatası:", payload.error ?? geminiRes.status);
+      return NextResponse.json(
+        {
+          error:
+            payload.error?.message ||
+            `Gemini API isteği başarısız oldu (HTTP ${geminiRes.status}).`,
+        },
+        { status: 502 }
+      );
+    }
+
+    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      return NextResponse.json(
+        { error: "Gemini boş yanıt döndürdü. Lütfen tekrar deneyin." },
+        { status: 502 }
+      );
+    }
+
+    const parsed = JSON.parse(stripJsonFences(rawText)) as Record<string, unknown>;
+    const name = typeof parsed.name === "string" ? parsed.name.trim() : toolNameOrUrl;
+    const slug = slugifyTr(
+      typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : name
+    );
+    const rawCat = typeof parsed.category === "string" ? parsed.category.trim() : "Sohbet";
+    const category = (VALID_TOOL_CATEGORIES as readonly string[]).includes(rawCat)
+      ? rawCat
+      : "Sohbet";
+    const rawPricing = typeof parsed.pricing === "string" ? parsed.pricing.trim() : "Freemium";
+    const pricing = (VALID_PRICING as readonly string[]).includes(rawPricing)
+      ? rawPricing
+      : "Freemium";
+    const rawScore = Number(parsed.turkish_score);
+    const turkish_score = Number.isFinite(rawScore)
+      ? Math.min(10, Math.max(1, Math.round(rawScore * 10) / 10))
+      : 8.5;
+
+    let url = typeof parsed.url === "string" ? parsed.url.trim() : "";
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+      url = toolNameOrUrl.startsWith("http") ? toolNameOrUrl : `https://${slug}.com`;
+    }
+
+    return NextResponse.json({
+      mode: "tool",
+      result: {
+        name,
+        slug: slug || `arac-${Date.now()}`,
+        description: typeof parsed.description === "string" ? parsed.description.trim() : "",
+        category,
+        pricing,
+        turkish_score,
+        url,
+      },
+    });
+  } catch (err) {
+    console.error("[/api/admin/agent/generate tool] Beklenmeyen hata:", err);
+    return NextResponse.json(
+      { error: "Araç kartı üretilirken beklenmeyen bir hata oluştu." },
+      { status: 500 }
+    );
+  }
+}

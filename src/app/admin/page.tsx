@@ -21,6 +21,7 @@ export default async function AdminPage() {
       initialAuthenticated={authenticated}
       adminConfigured={Boolean(getAdminPassword())}
       supabaseAdminConfigured={isSupabaseAdminConfigured()}
+      geminiConfigured={Boolean(process.env.GEMINI_API_KEY?.trim())}
     />
   );
 }

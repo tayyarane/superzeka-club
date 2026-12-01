@@ -1,0 +1,794 @@
+"use client";
+
+import { useState } from "react";
+import {
+  AlertCircle,
+  Bot,
+  CheckCircle2,
+  Compass,
+  FileText,
+  Loader2,
+  Save,
+  Send,
+  Sparkles,
+} from "lucide-react";
+import { slugifyTr } from "@/lib/slugify";
+
+interface AdminAgentDeskProps {
+  geminiConfigured: boolean;
+  onSaved: () => Promise<void>;
+  onToast: (kind: "ok" | "err", text: string) => void;
+}
+
+type AgentMode = "article" | "tool";
+
+interface GeneratedArticle {
+  title: string;
+  slug: string;
+  summary: string;
+  content: string;
+  source_name: string;
+  source_url: string;
+  cover_image: string;
+}
+
+interface GeneratedTool {
+  name: string;
+  slug: string;
+  description: string;
+  category: string;
+  pricing: string;
+  turkish_score: string;
+  url: string;
+}
+
+const TOOL_CATEGORIES = ["Sohbet", "Kod", "Görsel", "Ses & Video", "Üretkenlik"];
+const PRICING_OPTIONS = ["Ücretsiz", "Freemium", "Ücretli"];
+const COVER_PRESETS = [
+  { label: "Edge AI", path: "/images/editorial-edge.jpg" },
+  { label: "Ajanlar", path: "/images/editorial-agents.jpg" },
+  { label: "Editorial", path: "/images/editorial-hero.jpg" },
+  { label: "Donanım", path: "/images/editorial-hardware.jpg" },
+];
+
+export function AdminAgentDesk({
+  geminiConfigured,
+  onSaved,
+  onToast,
+}: AdminAgentDeskProps) {
+  const [mode, setMode] = useState<AgentMode>("article");
+
+  // Yazı üretimi girdileri
+  const [topicOrSource, setTopicOrSource] = useState("");
+  const [section, setSection] = useState<"nabiz" | "atolye">("nabiz");
+  const [audience, setAudience] = useState<"herkes" | "genc" | "teknik">("herkes");
+  const [sourceUrl, setSourceUrl] = useState("");
+
+  // Araç üretimi girdisi
+  const [toolNameOrUrl, setToolNameOrUrl] = useState("");
+
+  // Üretim & Kayıt durumları
+  const [generating, setGenerating] = useState(false);
+  const [savingStatus, setSavingStatus] = useState<"draft" | "published" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [lastSavedNote, setLastSavedNote] = useState<string | null>(null);
+
+  // Düzenlenebilir önizleme state'leri
+  const [articleDraft, setArticleDraft] = useState<GeneratedArticle | null>(null);
+  const [toolDraft, setToolDraft] = useState<GeneratedTool | null>(null);
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (generating) return;
+
+    if (mode === "article" && !topicOrSource.trim()) {
+      setError("Lütfen bir konu, not veya ham haber metni girin.");
+      return;
+    }
+    if (mode === "tool" && !toolNameOrUrl.trim()) {
+      setError("Lütfen bir araç adı veya URL girin.");
+      return;
+    }
+
+    setGenerating(true);
+    setError(null);
+    setLastSavedNote(null);
+
+    try {
+      const res = await fetch("/api/admin/agent/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          mode === "article"
+            ? {
+                mode: "article",
+                topicOrSource: topicOrSource.trim(),
+                section,
+                audience,
+                sourceUrl: sourceUrl.trim(),
+              }
+            : {
+                mode: "tool",
+                toolNameOrUrl: toolNameOrUrl.trim(),
+              }
+        ),
+      });
+
+      const json = (await res.json()) as {
+        mode?: AgentMode;
+        result?: Record<string, unknown>;
+        error?: string;
+      };
+
+      if (!res.ok || !json.result) {
+        setError(json.error ?? "Ajan içerik üretemedi. Lütfen tekrar deneyin.");
+        return;
+      }
+
+      if (mode === "article") {
+        const r = json.result;
+        setArticleDraft({
+          title: String(r.title ?? ""),
+          slug: String(r.slug ?? ""),
+          summary: String(r.summary ?? ""),
+          content: String(r.content ?? ""),
+          source_name: String(r.source_name ?? "SüperZeka Ajanı"),
+          source_url: String(r.source_url ?? sourceUrl.trim()),
+          cover_image:
+            section === "atolye"
+              ? "/images/editorial-agents.jpg"
+              : "/images/editorial-edge.jpg",
+        });
+      } else {
+        const r = json.result;
+        setToolDraft({
+          name: String(r.name ?? ""),
+          slug: String(r.slug ?? ""),
+          description: String(r.description ?? ""),
+          category: String(r.category ?? "Sohbet"),
+          pricing: String(r.pricing ?? "Freemium"),
+          turkish_score: String(r.turkish_score ?? "8.5"),
+          url: String(r.url ?? "https://"),
+        });
+      }
+    } catch {
+      setError("Ajan servisine bağlanırken ağ hatası oluştu.");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handlePersistArticle = async (status: "draft" | "published") => {
+    if (!articleDraft || !articleDraft.title.trim() || savingStatus) return;
+    setSavingStatus(status);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/admin/articles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: articleDraft.title.trim(),
+          slug: articleDraft.slug.trim() || slugifyTr(articleDraft.title),
+          section,
+          audience,
+          summary: articleDraft.summary.trim(),
+          content: articleDraft.content.trim(),
+          source_name: articleDraft.source_name.trim(),
+          source_url: articleDraft.source_url.trim(),
+          cover_image: articleDraft.cover_image.trim() || "/images/editorial-edge.jpg",
+          status,
+        }),
+      });
+
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        const msg = json.error ?? "Yazı Supabase'e kaydedilemedi.";
+        setError(msg);
+        onToast("err", msg);
+        return;
+      }
+
+      const successText =
+        status === "published"
+          ? `"${articleDraft.title}" doğrudan yayınlandı.`
+          : `"${articleDraft.title}" taslak olarak kaydedildi.`;
+      setLastSavedNote(successText);
+      onToast("ok", successText);
+      await onSaved();
+    } catch {
+      onToast("err", "Kaydetme sırasında ağ hatası oluştu.");
+    } finally {
+      setSavingStatus(null);
+    }
+  };
+
+  const handlePersistTool = async (status: "draft" | "published") => {
+    if (!toolDraft || !toolDraft.name.trim() || savingStatus) return;
+    setSavingStatus(status);
+    setError(null);
+
+    try {
+      const res = await fetch("/api/admin/tools", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: toolDraft.name.trim(),
+          slug: toolDraft.slug.trim() || slugifyTr(toolDraft.name),
+          tagline: toolDraft.description.trim(),
+          description: toolDraft.description.trim(),
+          category: toolDraft.category,
+          categories: [toolDraft.category],
+          pricing: toolDraft.pricing,
+          turkish_score: Number(toolDraft.turkish_score),
+          url: toolDraft.url.trim(),
+          status,
+        }),
+      });
+
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        const msg = json.error ?? "Araç kartı Supabase'e kaydedilemedi.";
+        setError(msg);
+        onToast("err", msg);
+        return;
+      }
+
+      const successText =
+        status === "published"
+          ? `"${toolDraft.name}" Dizin'de doğrudan yayınlandı.`
+          : `"${toolDraft.name}" taslak araç olarak kaydedildi.`;
+      setLastSavedNote(successText);
+      onToast("ok", successText);
+      await onSaved();
+    } catch {
+      onToast("err", "Araç kaydedilirken ağ hatası oluştu.");
+    } finally {
+      setSavingStatus(null);
+    }
+  };
+
+  return (
+    <section>
+      {/* Üst Alt-Mod Seçici Şeridi */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] px-6 py-4">
+        <div
+          className="inline-grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "article"}
+            onClick={() => {
+              setMode("article");
+              setError(null);
+              setLastSavedNote(null);
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              mode === "article"
+                ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Yazı Üret (Nabız / Atölye)</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "tool"}
+            onClick={() => {
+              setMode("tool");
+              setError(null);
+              setLastSavedNote(null);
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              mode === "tool"
+                ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            <span>Araç Kartı Üret (Dizin)</span>
+          </button>
+        </div>
+
+        <span className="inline-flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              geminiConfigured ? "bg-emerald-500" : "bg-amber-500"
+            }`}
+          />
+          <span>
+            GEMINI 2.5 FLASH • {geminiConfigured ? "API HAZIR" : "GEMINI_API_KEY BEKLENİYOR"}
+          </span>
+        </span>
+      </div>
+
+      {!geminiConfigured && (
+        <div className="flex items-start gap-2.5 border-b border-[var(--grid-line)] bg-amber-500/10 px-6 py-3 text-xs text-amber-800 dark:text-amber-300">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Sunucuda <code className="font-mono">GEMINI_API_KEY</code> tanımlı görünmüyor.
+            Cloudflare Workers ortam değişkenlerine eklediğinizde ajan anında çalışır.
+          </span>
+        </div>
+      )}
+
+      {/* 12 Sütunlu Ajan Çalışma Masası */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        {/* SOL 5 SÜTUN: Ajan Brifing Formu */}
+        <form
+          onSubmit={handleGenerate}
+          className="p-6 sm:p-8 space-y-5 lg:col-span-5 bg-[var(--bg-canvas)]"
+        >
+          <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+            <Bot className="h-4 w-4" />
+            <span>
+              {mode === "article" ? "01 / Editoryal Yazı Brifingi" : "01 / Dizin Araç Brifingi"}
+            </span>
+          </div>
+
+          {error && (
+            <div className="flex items-start gap-2.5 border border-red-500/40 bg-red-500/10 p-3.5 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {mode === "article" ? (
+            <>
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Konu, Not veya Ham Haber Metni *
+                </label>
+                <textarea
+                  rows={7}
+                  required
+                  disabled={generating}
+                  value={topicOrSource}
+                  onChange={(e) => setTopicOrSource(e.target.value)}
+                  placeholder="İngilizce bir haber özeti, kendi ham notların veya işlemek istediğin konu başlığını yapıştır..."
+                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm leading-relaxed focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                    Bölüm
+                  </label>
+                  <select
+                    value={section}
+                    disabled={generating}
+                    onChange={(e) => setSection(e.target.value as "nabiz" | "atolye")}
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    <option value="nabiz">Nabız (Haber)</option>
+                    <option value="atolye">Atölye (Rehber)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                    Hedef Kitle
+                  </label>
+                  <select
+                    value={audience}
+                    disabled={generating}
+                    onChange={(e) =>
+                      setAudience(e.target.value as "herkes" | "genc" | "teknik")
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    <option value="herkes">Herkes İçin</option>
+                    <option value="genc">Genç Üretici</option>
+                    <option value="teknik">Derin Teknik</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Kaynak URL (Opsiyonel)
+                </label>
+                <input
+                  type="url"
+                  disabled={generating}
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+            </>
+          ) : (
+            <div>
+              <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                Araç Adı veya Resmi URL *
+              </label>
+              <input
+                type="text"
+                required
+                disabled={generating}
+                value={toolNameOrUrl}
+                onChange={(e) => setToolNameOrUrl(e.target.value)}
+                placeholder="Örn: Windsurf, NotebookLM veya https://perplexity.ai"
+                className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+              />
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+                Ajan araç için abartısız Türkçe açıklama, kategori, fiyatlandırma, tahmini
+                Türkçe puanı (1–10) ve slug üretir.
+              </p>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={generating}
+            className="flex w-full items-center justify-center gap-2 rounded-[2px] bg-[var(--text-primary)] px-4 py-3 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer disabled:opacity-70"
+          >
+            {generating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Ajan Üretiyor...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" />
+                <span>Ajanı Çalıştır</span>
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* SAĞ 7 SÜTUN: Düzenlenebilir Önizleme & Kaydet/Yayınla */}
+        <div className="p-6 sm:p-8 lg:col-span-7 bg-[var(--bg-surface)]/65">
+          <div className="flex items-center justify-between border-b border-[var(--grid-line)] pb-3.5">
+            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
+              02 / Düzenlenebilir Ajan Çıktısı
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              JSON → EDİTÖR ÖNİZLEME
+            </span>
+          </div>
+
+          {lastSavedNote && (
+            <div className="mt-4 flex items-center gap-2 border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300 animate-content-fade">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{lastSavedNote}</span>
+            </div>
+          )}
+
+          {generating ? (
+            <div className="flex flex-col items-center justify-center py-20 text-center animate-content-fade">
+              <div className="flex h-12 w-12 items-center justify-center border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]">
+                <Loader2 className="h-6 w-6 animate-spin" />
+              </div>
+              <p className="mt-4 font-display text-lg font-bold">
+                SüperZeka Ajanı çalışıyor...
+              </p>
+              <p className="mt-1 max-w-sm font-mono text-[11px] text-[var(--text-muted)]">
+                Gemini 2.5 Flash içeriği sıfır gürültü Türkçe editoryal tonunda yapılandırıyor.
+              </p>
+            </div>
+          ) : mode === "article" ? (
+            articleDraft ? (
+              <div className="mt-5 space-y-4 animate-content-fade">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Başlık
+                    </label>
+                    <input
+                      type="text"
+                      value={articleDraft.title}
+                      onChange={(e) =>
+                        setArticleDraft({ ...articleDraft, title: e.target.value })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-semibold focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Slug
+                    </label>
+                    <input
+                      type="text"
+                      value={articleDraft.slug}
+                      onChange={(e) =>
+                        setArticleDraft({ ...articleDraft, slug: e.target.value })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Özet
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={articleDraft.summary}
+                    onChange={(e) =>
+                      setArticleDraft({ ...articleDraft, summary: e.target.value })
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    İçerik (Markdown)
+                  </label>
+                  <textarea
+                    rows={10}
+                    value={articleDraft.content}
+                    onChange={(e) =>
+                      setArticleDraft({ ...articleDraft, content: e.target.value })
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Kaynak Adı
+                    </label>
+                    <input
+                      type="text"
+                      value={articleDraft.source_name}
+                      onChange={(e) =>
+                        setArticleDraft({ ...articleDraft, source_name: e.target.value })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-xs focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Kaynak URL
+                    </label>
+                    <input
+                      type="text"
+                      value={articleDraft.source_url}
+                      onChange={(e) =>
+                        setArticleDraft({ ...articleDraft, source_url: e.target.value })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Kapak Görseli
+                    </label>
+                    <input
+                      type="text"
+                      value={articleDraft.cover_image}
+                      onChange={(e) =>
+                        setArticleDraft({ ...articleDraft, cover_image: e.target.value })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                    />
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {COVER_PRESETS.map((p) => (
+                        <button
+                          key={p.path}
+                          type="button"
+                          onClick={() =>
+                            setArticleDraft({ ...articleDraft, cover_image: p.path })
+                          }
+                          className="border border-[var(--grid-line)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* İki Kayıt Butonu: Taslak Olarak Kaydet | Doğrudan Yayınla */}
+                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--grid-line)] pt-5">
+                  <button
+                    type="button"
+                    disabled={savingStatus !== null}
+                    onClick={() => void handlePersistArticle("draft")}
+                    className="inline-flex items-center gap-2 rounded-[2px] border border-[var(--text-primary)] bg-[var(--bg-canvas)] px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {savingStatus === "draft" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>Taslak Olarak Kaydet</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={savingStatus !== null}
+                    onClick={() => void handlePersistArticle("published")}
+                    className="inline-flex items-center gap-2 rounded-[2px] bg-[var(--accent)] px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {savingStatus === "published" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>Doğrudan Yayınla</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="py-20 text-center">
+                <Sparkles className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
+                <p className="mt-3 font-display text-base font-bold">
+                  Yazı Önizlemesi Hazır Bekliyor
+                </p>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Soldan bir konu veya ham haber yapıştırıp{" "}
+                  <strong>Ajanı Çalıştır</strong> butonuna basın.
+                </p>
+              </div>
+            )
+          ) : toolDraft ? (
+            <div className="mt-5 space-y-4 animate-content-fade">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Araç Adı
+                  </label>
+                  <input
+                    type="text"
+                    value={toolDraft.name}
+                    onChange={(e) => setToolDraft({ ...toolDraft, name: e.target.value })}
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm font-semibold focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Slug
+                  </label>
+                  <input
+                    type="text"
+                    value={toolDraft.slug}
+                    onChange={(e) => setToolDraft({ ...toolDraft, slug: e.target.value })}
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                  Kısa Açıklama
+                </label>
+                <textarea
+                  rows={3}
+                  value={toolDraft.description}
+                  onChange={(e) =>
+                    setToolDraft({ ...toolDraft, description: e.target.value })
+                  }
+                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Kategori
+                  </label>
+                  <select
+                    value={toolDraft.category}
+                    onChange={(e) =>
+                      setToolDraft({ ...toolDraft, category: e.target.value })
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    {TOOL_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Fiyatlandırma
+                  </label>
+                  <select
+                    value={toolDraft.pricing}
+                    onChange={(e) =>
+                      setToolDraft({ ...toolDraft, pricing: e.target.value })
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  >
+                    {PRICING_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    Türkçe Puanı (1-10)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    step="0.1"
+                    value={toolDraft.turkish_score}
+                    onChange={(e) =>
+                      setToolDraft({ ...toolDraft, turkish_score: e.target.value })
+                    }
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-sm focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                    URL
+                  </label>
+                  <input
+                    type="url"
+                    value={toolDraft.url}
+                    onChange={(e) => setToolDraft({ ...toolDraft, url: e.target.value })}
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--grid-line)] pt-5">
+                <button
+                  type="button"
+                  disabled={savingStatus !== null}
+                  onClick={() => void handlePersistTool("draft")}
+                  className="inline-flex items-center gap-2 rounded-[2px] border border-[var(--text-primary)] bg-[var(--bg-canvas)] px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {savingStatus === "draft" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Taslak Olarak Kaydet</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={savingStatus !== null}
+                  onClick={() => void handlePersistTool("published")}
+                  className="inline-flex items-center gap-2 rounded-[2px] bg-[var(--accent)] px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {savingStatus === "published" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  <span>Doğrudan Yayınla</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="py-20 text-center">
+              <Compass className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
+              <p className="mt-3 font-display text-base font-bold">
+                Araç Kartı Önizlemesi Hazır Bekliyor
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Soldan bir araç adı veya URL girip <strong>Ajanı Çalıştır</strong> butonuna
+                basın.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
