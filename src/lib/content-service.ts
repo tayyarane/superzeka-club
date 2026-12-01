@@ -125,12 +125,17 @@ function isWorkshopRow(row: DbRow): boolean {
 
 function buildAgentMeta(row: DbRow, fallbackTitle: string): AgentMeta {
   const meta = asRecord(row.agent_meta ?? row.agentMeta);
-  const sources = asStringArray(
-    meta?.sources ?? row.sources,
-    ["SüperZeka Editoryal Masası", "Global AI Kaynakları"]
-  );
+  const sourceName = asString(row.source_name);
+  const sourceUrl = asString(row.source_url);
+  const fallbackSources = sourceName
+    ? [sourceUrl ? `${sourceName} (${sourceUrl})` : sourceName]
+    : ["SüperZeka Editoryal Masası", "Global AI Kaynakları"];
+  const sources = asStringArray(meta?.sources ?? row.sources, fallbackSources);
   return {
-    compiledBy: asString(meta?.compiledBy ?? meta?.compiled_by ?? row.compiled_by, "SüperZeka Ajanı"),
+    compiledBy: asString(
+      meta?.compiledBy ?? meta?.compiled_by ?? row.compiled_by ?? sourceName,
+      "SüperZeka Ajanı"
+    ),
     sourceCount: asNumber(meta?.sourceCount ?? meta?.source_count ?? row.source_count, sources.length),
     sources,
     verifiedAt: asString(meta?.verifiedAt ?? meta?.verified_at, "Doğrulandı"),
@@ -366,7 +371,7 @@ function mapRowToWorkshopGuide(row: DbRow, index: number): WorkshopGuide {
 function mapRowToAiTool(row: DbRow, index: number): AiTool {
   const id = asString(row.id, `db-tool-${index}`);
   const name = asString(row.name, "AI Aracı");
-  const rawCategories = asStringArray(row.categories, ["Sohbet"]);
+  const rawCategories = asStringArray(row.categories ?? row.category, ["Sohbet"]);
   const categories = rawCategories.filter((c): c is ToolCategory =>
     VALID_TOOL_CATEGORIES.includes(c as ToolCategory)
   );
