@@ -116,7 +116,7 @@ export async function fetchLiveGeminiModels(
   try {
     const res = await fetch(url, {
       method: "GET",
-      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
     });
 
     const payload = (await res.json().catch(() => ({}))) as GeminiModelsApiResponse;

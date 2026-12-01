@@ -67,6 +67,22 @@ function stripJsonFences(raw: string): string {
     .trim();
 }
 
+const MAX_FACT_CHECK_ITEMS = 10;
+const MAX_CANDIDATE_TITLE_CHARS = 140;
+const MAX_CANDIDATE_SUMMARY_CHARS = 250;
+
+function parsePublishedTimestamp(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function truncateText(raw: string | undefined | null, maxLen: number): string {
+  const clean = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 function normalizeUrlForCompare(raw: string): string {
   return raw.trim().toLowerCase().replace(/\/+$/, "");
 }
@@ -176,12 +192,25 @@ async function executeScanSources(supabase: SupabaseClient) {
     (item) => !existingUrls.has(normalizeUrlForCompare(item.url))
   );
 
+  // En taze en fazla 10 haberi kısa başlık + max 250 karakter özetle fact_check'e aktar
+  const freshestCandidates: ScannedFeedItem[] = [...freshItems]
+    .sort(
+      (a, b) =>
+        parsePublishedTimestamp(b.published_at) - parsePublishedTimestamp(a.published_at)
+    )
+    .slice(0, MAX_FACT_CHECK_ITEMS)
+    .map((item) => ({
+      ...item,
+      title: truncateText(item.title, MAX_CANDIDATE_TITLE_CHARS),
+      summary: truncateText(item.summary, MAX_CANDIDATE_SUMMARY_CHARS),
+    }));
+
   let nextJobsCreated = 0;
   let nextJobId: string | null = null;
 
-  if (freshItems.length > 0) {
+  if (freshestCandidates.length > 0) {
     const nextJob = await enqueueJob(supabase, "fact_check", {
-      items: freshItems,
+      items: freshestCandidates,
       scannedSources: scannedCount,
     });
     nextJobId = String(nextJob.id ?? "");
@@ -191,14 +220,15 @@ async function executeScanSources(supabase: SupabaseClient) {
   return {
     result: {
       message:
-        freshItems.length > 0
-          ? `${scannedCount} kaynak tarandı, ${freshItems.length} taze haber Arda (fact_check) kuyruğuna aktarıldı.`
+        freshestCandidates.length > 0
+          ? `${scannedCount} kaynak tarandı, ${freshItems.length} taze haberden en güncel ${freshestCandidates.length} tanesi Arda (fact_check) kuyruğuna aktarıldı.`
           : `${scannedCount} kaynak tarandı ancak yeni/işlenmemiş haber bulunamadı.`,
       scannedSources: scannedCount,
       failedSources: failedCount,
       totalFetched: items.length,
       alreadyCovered: items.length - freshItems.length,
       freshCount: freshItems.length,
+      queuedCount: freshestCandidates.length,
       nextJobId,
     },
     nextJobsCreated,
@@ -212,9 +242,21 @@ async function executeFactCheck(
   supabase: SupabaseClient,
   payload: Record<string, unknown>
 ) {
-  const candidates = Array.isArray(payload.items)
+  const rawCandidates = Array.isArray(payload.items)
     ? (payload.items as ScannedFeedItem[])
     : [];
+
+  const candidates: ScannedFeedItem[] = [...rawCandidates]
+    .sort(
+      (a, b) =>
+        parsePublishedTimestamp(b.published_at) - parsePublishedTimestamp(a.published_at)
+    )
+    .slice(0, MAX_FACT_CHECK_ITEMS)
+    .map((item) => ({
+      ...item,
+      title: truncateText(item.title, MAX_CANDIDATE_TITLE_CHARS),
+      summary: truncateText(item.summary, MAX_CANDIDATE_SUMMARY_CHARS),
+    }));
 
   if (candidates.length === 0) {
     return {
@@ -226,39 +268,25 @@ async function executeFactCheck(
   const candidateListText = candidates
     .map(
       (item, idx) =>
-        `[${idx + 1}] Başlık: ${item.title}\nKaynak: ${item.source_name} (${item.desk})\nURL: ${item.url}\nÖzet: ${item.summary || "—"}`
+        `${idx + 1}. ${item.title} | ${item.source_name} | ${item.url}\n   ${item.summary || "—"}`
     )
-    .join("\n\n");
+    .join("\n");
 
-  const userPrompt = `Aşağıdaki ${candidates.length} aday haberi SüperZeka.club doğrulama filtresinden geçir.
-GÖREVİN:
-- Boş hype, clickbait, PR şişirmesi veya somut birincil kaynağı/değeri olmayan başlıkları ELE.
-- Gerçek model sürümü, araç lansmanı, araştırma raporu, pratik üretkenlik veya önemli sektör gelişmesi barındıran en güçlü adayları TUT (en fazla 8 aday).
-- YALNIZCA şu JSON formatında yanıt ver:
-{
-  "verified": [
-    {
-      "title": "Haberin net başlığı",
-      "url": "Birebir orijinal URL",
-      "source_name": "Kaynak adı",
-      "summary": "1-2 cümlelik kanıta dayalı özet",
-      "primary_signal": "Neden boş hype değil, somut değeri nedir?"
-    }
-  ],
-  "rejected_count": 0,
-  "notes": "Kısa doğrulama özeti"
-}
+  const userPrompt = `${candidates.length} aday haberi filtrele: boş hype/PR/clickbait'i ele; gerçek ürün, model, araştırma veya somut değeri olan en güçlü en fazla 6 haberi tut.
+Sadece kısa JSON dön:
+{"verified":[{"title":"Kısa başlık","url":"Birebir URL","source_name":"Kaynak","summary":"1 kısa cümle","primary_signal":"En fazla 8 kelimelik somut değer"}],"rejected_count":0}
 
-ADAY HABERLER:
+ADAYLAR:
 ${candidateListText}`;
 
   const llm = await runAgentLLM({
     agentSlug: "arda",
     userPrompt,
     jsonMode: true,
-    temperature: 0.25,
+    temperature: 0.2,
+    maxOutputTokens: 2048,
     fallbackSystemPrompt:
-      "Sen Arda, SüperZeka.club'ın doğrulama (fact-check) uzmanısın. Boş yapay zeka hype'ını eler, yalnızca somut kaynaklı ve okura gerçek değer katan haberleri geçirirsin.",
+      "Sen Arda, SüperZeka.club doğrulama uzmanısın. Hype'ı eler, yalnızca somut kaynaklı haberleri kısa JSON ile geçirirsin.",
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as {
@@ -311,9 +339,9 @@ async function executeEditorSelect(
   supabase: SupabaseClient,
   payload: Record<string, unknown>
 ) {
-  const verifiedItems = Array.isArray(payload.items)
-    ? (payload.items as VerifiedItem[])
-    : [];
+  const verifiedItems = (
+    Array.isArray(payload.items) ? (payload.items as VerifiedItem[]) : []
+  ).slice(0, MAX_FACT_CHECK_ITEMS);
 
   if (verifiedItems.length === 0) {
     return {
@@ -325,44 +353,26 @@ async function executeEditorSelect(
   const listText = verifiedItems
     .map(
       (item, idx) =>
-        `[${idx + 1}] Başlık: ${item.title}\nKaynak: ${item.source_name}\nURL: ${item.url}\nÖzet: ${item.summary}\nSinyal: ${item.primary_signal ?? "—"}`
+        `${idx + 1}. ${truncateText(item.title, MAX_CANDIDATE_TITLE_CHARS)} | ${item.source_name} | ${item.url}\n   ${truncateText(item.summary, 200)}${item.primary_signal ? ` [${truncateText(item.primary_signal, 80)}]` : ""}`
     )
-    .join("\n\n");
+    .join("\n");
 
-  const userPrompt = `Doğrulanmış ${verifiedItems.length} haber arasından SüperZeka.club okurları için EN İYİ 2 veya 3 haberi seç (en fazla 3).
-Her seçtiğin haber için:
-- "beat": "models_code" | "media_prod" | "science_edu" | "econ_tools"
-- "section": "nabiz" (haber/gelişme) veya "atolye" (pratik uygulama/rehber)
-- "audience": "herkes" | "genc" | "teknik"
-- "editorial_angle": Muhabire 1-2 cümlelik net editoryal açı notu
+  const userPrompt = `${verifiedItems.length} doğrulanmış haberden en yüksek etkili 2 veya 3 haberi seç (en fazla 3).
+beat: "models_code"|"media_prod"|"science_edu"|"econ_tools", section: "nabiz"|"atolye", audience: "herkes"|"genc"|"teknik".
+Sadece kısa JSON dön:
+{"selected":[{"title":"Kısa başlık","url":"Birebir URL","source_name":"Kaynak","summary":"1 kısa cümle","beat":"models_code","section":"nabiz","audience":"teknik","editorial_angle":"1 kısa cümle açı"}],"editor_note":"1 kısa cümle"}
 
-YALNIZCA şu JSON formatında yanıt ver:
-{
-  "selected": [
-    {
-      "title": "Orijinal başlık",
-      "url": "Orijinal URL",
-      "source_name": "Kaynak adı",
-      "summary": "Özet",
-      "beat": "models_code",
-      "section": "nabiz",
-      "audience": "teknik",
-      "editorial_angle": "Muhabirin odaklanacağı açı"
-    }
-  ],
-  "editor_note": "Kısa GYM seçki notu"
-}
-
-DOĞRULANMIŞ HABERLER:
+HABERLER:
 ${listText}`;
 
   const llm = await runAgentLLM({
     agentSlug: "kaan",
     userPrompt,
     jsonMode: true,
-    temperature: 0.35,
+    temperature: 0.3,
+    maxOutputTokens: 2048,
     fallbackSystemPrompt:
-      "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin (GYM). En yüksek etkili 2-3 haberi seçer, doğru masaya, bölüme ve hedef kitleye atarsın.",
+      "Sen Kaan, SüperZeka.club GYM'sin. En etkili 2-3 haberi seçer, masa/bölüm/kitle atayıp kısa JSON dönersin.",
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as {
