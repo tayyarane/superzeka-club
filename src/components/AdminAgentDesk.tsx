@@ -21,10 +21,14 @@ interface AdminAgentDeskProps {
 }
 
 type AgentMode = "article" | "tool";
+type SectionOption = "auto" | "nabiz" | "atolye";
+type AudienceOption = "auto" | "herkes" | "genc" | "teknik";
 
 interface GeneratedArticle {
   title: string;
   slug: string;
+  section: "nabiz" | "atolye";
+  audience: "herkes" | "genc" | "teknik";
   summary: string;
   content: string;
   source_name: string;
@@ -58,10 +62,10 @@ export function AdminAgentDesk({
 }: AdminAgentDeskProps) {
   const [mode, setMode] = useState<AgentMode>("article");
 
-  // Yazı üretimi girdileri
+  // Yazı üretimi girdileri — varsayılan: Otomatik (Ajan Seçsin)
   const [topicOrSource, setTopicOrSource] = useState("");
-  const [section, setSection] = useState<"nabiz" | "atolye">("nabiz");
-  const [audience, setAudience] = useState<"herkes" | "genc" | "teknik">("herkes");
+  const [section, setSection] = useState<SectionOption>("auto");
+  const [audience, setAudience] = useState<AudienceOption>("auto");
   const [sourceUrl, setSourceUrl] = useState("");
 
   // Araç üretimi girdisi
@@ -127,15 +131,22 @@ export function AdminAgentDesk({
 
       if (mode === "article") {
         const r = json.result;
+        const resolvedSection: "nabiz" | "atolye" =
+          r.section === "atolye" ? "atolye" : "nabiz";
+        const resolvedAudience: "herkes" | "genc" | "teknik" =
+          r.audience === "genc" || r.audience === "teknik" ? r.audience : "herkes";
+
         setArticleDraft({
           title: String(r.title ?? ""),
           slug: String(r.slug ?? ""),
+          section: resolvedSection,
+          audience: resolvedAudience,
           summary: String(r.summary ?? ""),
           content: String(r.content ?? ""),
           source_name: String(r.source_name ?? "SüperZeka Ajanı"),
           source_url: String(r.source_url ?? sourceUrl.trim()),
           cover_image:
-            section === "atolye"
+            resolvedSection === "atolye"
               ? "/images/editorial-agents.jpg"
               : "/images/editorial-edge.jpg",
         });
@@ -170,8 +181,8 @@ export function AdminAgentDesk({
         body: JSON.stringify({
           title: articleDraft.title.trim(),
           slug: articleDraft.slug.trim() || slugifyTr(articleDraft.title),
-          section,
-          audience,
+          section: articleDraft.section,
+          audience: articleDraft.audience,
           summary: articleDraft.summary.trim(),
           content: articleDraft.content.trim(),
           source_name: articleDraft.source_name.trim(),
@@ -302,7 +313,7 @@ export function AdminAgentDesk({
             }`}
           />
           <span>
-            GEMINI 2.5 FLASH • {geminiConfigured ? "API HAZIR" : "GEMINI_API_KEY BEKLENİYOR"}
+            GEMINI 3.8 FLASH • {geminiConfigured ? "API HAZIR" : "GEMINI_API_KEY BEKLENİYOR"}
           </span>
         </span>
       </div>
@@ -355,7 +366,7 @@ export function AdminAgentDesk({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                     Bölüm
@@ -363,9 +374,10 @@ export function AdminAgentDesk({
                   <select
                     value={section}
                     disabled={generating}
-                    onChange={(e) => setSection(e.target.value as "nabiz" | "atolye")}
+                    onChange={(e) => setSection(e.target.value as SectionOption)}
                     className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
                   >
+                    <option value="auto">Otomatik (Ajan Seçsin)</option>
                     <option value="nabiz">Nabız (Haber)</option>
                     <option value="atolye">Atölye (Rehber)</option>
                   </select>
@@ -378,11 +390,10 @@ export function AdminAgentDesk({
                   <select
                     value={audience}
                     disabled={generating}
-                    onChange={(e) =>
-                      setAudience(e.target.value as "herkes" | "genc" | "teknik")
-                    }
+                    onChange={(e) => setAudience(e.target.value as AudienceOption)}
                     className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
                   >
+                    <option value="auto">Otomatik (Ajan Seçsin)</option>
                     <option value="herkes">Herkes İçin</option>
                     <option value="genc">Genç Üretici</option>
                     <option value="teknik">Derin Teknik</option>
@@ -471,12 +482,55 @@ export function AdminAgentDesk({
                 SüperZeka Ajanı çalışıyor...
               </p>
               <p className="mt-1 max-w-sm font-mono text-[11px] text-[var(--text-muted)]">
-                Gemini 2.5 Flash içeriği sıfır gürültü Türkçe editoryal tonunda yapılandırıyor.
+                Gemini 3.8 Flash en uygun bölüm/kitleyi belirleyip içeriği Türkçe editoryal
+                tonda yapılandırıyor.
               </p>
             </div>
           ) : mode === "article" ? (
             articleDraft ? (
               <div className="mt-5 space-y-4 animate-content-fade">
+                {/* Ajanın belirlediği (ve düzenlenebilir) Bölüm + Kitle */}
+                <div className="grid grid-cols-1 gap-3 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block font-mono text-[9.5px] uppercase tracking-wider text-[var(--accent)] mb-1">
+                      Belirlenen Bölüm
+                    </label>
+                    <select
+                      value={articleDraft.section}
+                      onChange={(e) =>
+                        setArticleDraft({
+                          ...articleDraft,
+                          section: e.target.value as "nabiz" | "atolye",
+                        })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-semibold focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="nabiz">Nabız (Haber)</option>
+                      <option value="atolye">Atölye (Rehber)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-mono text-[9.5px] uppercase tracking-wider text-[var(--accent)] mb-1">
+                      Belirlenen Hedef Kitle
+                    </label>
+                    <select
+                      value={articleDraft.audience}
+                      onChange={(e) =>
+                        setArticleDraft({
+                          ...articleDraft,
+                          audience: e.target.value as "herkes" | "genc" | "teknik",
+                        })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-semibold focus:border-[var(--accent)] focus:outline-none"
+                    >
+                      <option value="herkes">Herkes İçin (herkes)</option>
+                      <option value="genc">Genç Üretici (genc)</option>
+                      <option value="teknik">Derin Teknik (teknik)</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
                     <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">

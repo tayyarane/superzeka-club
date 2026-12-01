@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
 
-const GEMINI_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -15,14 +15,15 @@ const VALID_TOOL_CATEGORIES = [
 
 const VALID_PRICING = ["Ücretsiz", "Freemium", "Ücretli"] as const;
 
+type SectionInput = "auto" | "nabiz" | "atolye";
+type AudienceInput = "auto" | "herkes" | "genc" | "teknik";
+
 interface GenerateRequestBody {
   mode?: "article" | "tool";
-  // mode: "article"
   topicOrSource?: string;
-  section?: "nabiz" | "atolye";
-  audience?: "herkes" | "genc" | "teknik";
+  section?: SectionInput;
+  audience?: AudienceInput;
   sourceUrl?: string;
-  // mode: "tool"
   toolNameOrUrl?: string;
 }
 
@@ -48,22 +49,27 @@ function stripJsonFences(raw: string): string {
     .trim();
 }
 
-function getAudienceDirective(audience: "herkes" | "genc" | "teknik"): string {
+function getAudienceDirective(audience: AudienceInput): string {
   switch (audience) {
+    case "herkes":
+      return 'Hedef kitle sabit: "herkes". Teknik bilgisi olmayan okurlar dahil herkes için jargondan arındırılmış, sıcak, günlük hayatta hemen işe yarayan, somut örnekli anlatım kullan.';
     case "genc":
-      return "Hedef kitle: Lise/üniversite öğrencileri ve genç üreticiler. Somut proje fikirleri, ücretsiz araçlar ve hafta sonunda uygulanabilir adımlar öne çıksın.";
+      return 'Hedef kitle sabit: "genc". Lise/üniversite öğrencileri ve genç üreticiler için somut proje fikirleri, ücretsiz araçlar ve hafta sonunda uygulanabilir adımlar öne çıksın.';
     case "teknik":
-      return "Hedef kitle: Yazılım geliştiriciler, mühendisler ve teknik kurucular. Mimari detaylar, gecikme/maliyet analizi, API veya iş akışı netliği öne çıksın.";
+      return 'Hedef kitle sabit: "teknik". Yazılım geliştiriciler, mühendisler ve teknik kurucular için mimari detaylar, gecikme/maliyet analizi, API veya iş akışı netliği öne çıksın.';
     default:
-      return "Hedef kitle: Herkes (teknik bilgisi olmayan okurlar dahil). Jargondan arındırılmış, sıcak, günlük hayatta hemen işe yarayan, somut örnekli anlatım kullan.";
+      return 'Hedef kitle OTOMATİK: Konu ve ham metne bakarak en uygun hedef kitleyi kendin seç ("herkes" = günlük hayat / genel okur, "genc" = öğrenci / genç üretici, "teknik" = geliştirici / derin mimari) ve hem yazıyı o tonda yaz hem de seçtiğin değeri JSON içinde "audience" alanında döndür.';
   }
 }
 
-function getSectionDirective(section: "nabiz" | "atolye"): string {
+function getSectionDirective(section: SectionInput): string {
   if (section === "atolye") {
-    return "Bölüm: ATÖLYE (Pratik Rehber). Yazıyı adım adım uygulanabilir, başlıklar ve numaralı adımlar içeren, okurun hemen kopyalayıp deneyebileceği bir örnek istemle zenginleştirilmiş temiz Markdown rehber olarak yaz.";
+    return 'Bölüm sabit: "atolye" (Pratik Rehber). Yazıyı adım adım uygulanabilir, başlıklar ve numaralı adımlar içeren, okurun hemen kopyalayıp deneyebileceği bir örnek istemle zenginleştirilmiş temiz Markdown rehber olarak yaz.';
   }
-  return "Bölüm: NABIZ (Haber & Analiz). Ne olduğunu ilk paragrafta netçe ver, neden önemli olduğunu ve Türkiye/günlük hayat veya geliştirici üzerindeki somut etkisini temiz Markdown alt başlıklarıyla aktar.";
+  if (section === "nabiz") {
+    return 'Bölüm sabit: "nabiz" (Haber & Analiz). Ne olduğunu ilk paragrafta netçe ver, neden önemli olduğunu ve somut etkisini temiz Markdown alt başlıklarıyla aktar.';
+  }
+  return 'Bölüm OTOMATİK: Konu ve ham metne bakarak bunun bir haber/gelişme ("nabiz") mi yoksa adım adım uygulamalı rehber/taktik ("atolye") mi olduğuna kendin karar ver; seçtiğin değeri JSON içinde "section" alanında döndür ve yazıyı o bölümün formatında kurgula.';
 }
 
 export async function POST(request: Request) {
@@ -100,9 +106,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const section: "nabiz" | "atolye" = body.section === "atolye" ? "atolye" : "nabiz";
-    const audience: "herkes" | "genc" | "teknik" =
-      body.audience === "genc" || body.audience === "teknik" ? body.audience : "herkes";
+    const sectionInput: SectionInput =
+      body.section === "nabiz" || body.section === "atolye" ? body.section : "auto";
+    const audienceInput: AudienceInput =
+      body.audience === "herkes" ||
+      body.audience === "genc" ||
+      body.audience === "teknik"
+        ? body.audience
+        : "auto";
     const sourceUrl =
       typeof body.sourceUrl === "string" ? body.sourceUrl.trim() : "";
 
@@ -110,8 +121,10 @@ export async function POST(request: Request) {
 YAZIM İLKELERİN:
 - Sıfır gürültü, akıcı, somut, abartısız ve çeviri kokmayan modern Türkçe kullan.
 - "Hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan" gibi klişe AI kalıplarını ve gereksiz ünlem/emoji kullanımını KESİNLİKLE YASAKLA.
-- ${getSectionDirective(section)}
-- ${getAudienceDirective(audience)}
+- ${getSectionDirective(sectionInput)}
+- ${getAudienceDirective(audienceInput)}
+- "section" alanı yalnızca "nabiz" veya "atolye" olmalı.
+- "audience" alanı yalnızca "herkes", "genc" veya "teknik" olmalı.
 - "content" alanı temiz Markdown formatında (## alt başlıklar, maddeler, gerekirse kısa kod/prompt bloğu) ve okunaklı olsun.
 - "slug" alanı yalnızca küçük İngilizce harfler, rakamlar ve tire (-) içersin (Türkçe karakterleri dönüştür).
 - Yalnızca istenen JSON nesnesini döndür.`;
@@ -121,8 +134,8 @@ YAZIM İLKELERİN:
 KONU / HAM METİN:
 ${topicOrSource}
 
-BÖLÜM: ${section}
-HEDEF KİTLE: ${audience}
+BÖLÜM TERCİHİ: ${sectionInput === "auto" ? "Otomatik (sen seç: nabiz veya atolye)" : sectionInput}
+HEDEF KİTLE TERCİHİ: ${audienceInput === "auto" ? "Otomatik (sen seç: herkes, genc veya teknik)" : audienceInput}
 KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
 
     const responseSchema = {
@@ -130,12 +143,23 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
       properties: {
         title: { type: "STRING" },
         slug: { type: "STRING" },
+        section: { type: "STRING", enum: ["nabiz", "atolye"] },
+        audience: { type: "STRING", enum: ["herkes", "genc", "teknik"] },
         summary: { type: "STRING" },
         content: { type: "STRING" },
         source_name: { type: "STRING" },
         source_url: { type: "STRING" },
       },
-      required: ["title", "slug", "summary", "content", "source_name", "source_url"],
+      required: [
+        "title",
+        "slug",
+        "section",
+        "audience",
+        "summary",
+        "content",
+        "source_name",
+        "source_url",
+      ],
     };
 
     try {
@@ -166,7 +190,10 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
       const payload = (await geminiRes.json()) as GeminiResponse;
 
       if (!geminiRes.ok || payload.error) {
-        console.error("[/api/admin/agent/generate article] Gemini hatası:", payload.error ?? geminiRes.status);
+        console.error(
+          "[/api/admin/agent/generate article] Gemini hatası:",
+          payload.error ?? geminiRes.status
+        );
         return NextResponse.json(
           {
             error:
@@ -191,11 +218,28 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
         typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : title
       );
 
+      const resolvedSection: "nabiz" | "atolye" =
+        sectionInput !== "auto"
+          ? sectionInput
+          : parsed.section === "atolye"
+            ? "atolye"
+            : "nabiz";
+
+      const resolvedAudience: "herkes" | "genc" | "teknik" =
+        audienceInput !== "auto"
+          ? audienceInput
+          : parsed.audience === "genc" || parsed.audience === "teknik"
+            ? parsed.audience
+            : "herkes";
+
       return NextResponse.json({
         mode: "article",
+        model: GEMINI_MODEL,
         result: {
           title,
           slug: slug || `yazi-${Date.now()}`,
+          section: resolvedSection,
+          audience: resolvedAudience,
           summary: typeof parsed.summary === "string" ? parsed.summary.trim() : "",
           content: typeof parsed.content === "string" ? parsed.content.trim() : "",
           source_name:
@@ -292,7 +336,10 @@ KURALLAR:
     const payload = (await geminiRes.json()) as GeminiResponse;
 
     if (!geminiRes.ok || payload.error) {
-      console.error("[/api/admin/agent/generate tool] Gemini hatası:", payload.error ?? geminiRes.status);
+      console.error(
+        "[/api/admin/agent/generate tool] Gemini hatası:",
+        payload.error ?? geminiRes.status
+      );
       return NextResponse.json(
         {
           error:
@@ -336,6 +383,7 @@ KURALLAR:
 
     return NextResponse.json({
       mode: "tool",
+      model: GEMINI_MODEL,
       result: {
         name,
         slug: slug || `arac-${Date.now()}`,
