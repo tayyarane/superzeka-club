@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
 
-const GEMINI_MODEL = "gemini-3.8-flash";
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const DEFAULT_MODEL = "gemini-3.8-flash";
+const FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-2.5-pro",
+] as const;
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -20,6 +25,7 @@ type AudienceInput = "auto" | "herkes" | "genc" | "teknik";
 
 interface GenerateRequestBody {
   mode?: "article" | "tool";
+  model?: string;
   topicOrSource?: string;
   section?: SectionInput;
   audience?: AudienceInput;
@@ -40,6 +46,29 @@ interface GeminiResponse {
   };
 }
 
+function buildModelChain(requested?: string): string[] {
+  const cleaned = typeof requested === "string" ? requested.trim() : "";
+  const combined = cleaned
+    ? [cleaned, ...FALLBACK_MODELS]
+    : [DEFAULT_MODEL, ...FALLBACK_MODELS];
+  return Array.from(new Set(combined));
+}
+
+function shouldFallback(httpStatus: number, errorMessage: string): boolean {
+  if (httpStatus === 429 || httpStatus === 503 || httpStatus === 404) {
+    return true;
+  }
+  const lower = errorMessage.toLowerCase();
+  return (
+    lower.includes("high demand") ||
+    lower.includes("no longer available") ||
+    lower.includes("not found") ||
+    lower.includes("overloaded") ||
+    lower.includes("unavailable") ||
+    lower.includes("resource exhausted")
+  );
+}
+
 function stripJsonFences(raw: string): string {
   return raw
     .trim()
@@ -47,6 +76,99 @@ function stripJsonFences(raw: string): string {
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+}
+
+async function callGeminiWithFallback(params: {
+  apiKey: string;
+  requestedModel?: string;
+  systemInstruction: string;
+  userPrompt: string;
+  responseSchema: Record<string, unknown>;
+  temperature: number;
+}): Promise<
+  | { ok: true; text: string; usedModel: string }
+  | { ok: false; status: number; error: string }
+> {
+  const chain = buildModelChain(params.requestedModel);
+  let lastError = "Gemini API yanıt vermedi.";
+  let lastStatus = 502;
+
+  for (let i = 0; i < chain.length; i += 1) {
+    const model = chain[i];
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": params.apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: params.systemInstruction }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: params.userPrompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: params.temperature,
+            responseMimeType: "application/json",
+            responseSchema: params.responseSchema,
+          },
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as GeminiResponse;
+      const errMsg =
+        payload.error?.message || `Gemini API hatası (HTTP ${res.status})`;
+
+      if (!res.ok || payload.error) {
+        lastError = errMsg;
+        lastStatus = res.status >= 400 && res.status < 600 ? res.status : 502;
+        console.warn(
+          `[/api/admin/agent/generate] Model "${model}" başarısız (HTTP ${res.status}): ${errMsg}`
+        );
+
+        const hasNext = i < chain.length - 1;
+        if (hasNext && shouldFallback(res.status, errMsg)) {
+          continue;
+        }
+
+        return {
+          ok: false,
+          status: lastStatus === 401 || lastStatus === 403 ? lastStatus : 502,
+          error: errMsg,
+        };
+      }
+
+      const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        lastError = `Model "${model}" boş yanıt döndürdü.`;
+        if (i < chain.length - 1) continue;
+        return { ok: false, status: 502, error: lastError };
+      }
+
+      return { ok: true, text, usedModel: model };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Ağ bağlantı hatası";
+      lastError = msg;
+      console.warn(
+        `[/api/admin/agent/generate] Model "${model}" ağ hatası: ${msg}`
+      );
+      if (i < chain.length - 1) continue;
+      return { ok: false, status: 502, error: lastError };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 502,
+    error: `Tüm yedek modeller denendi (${chain.join(" → ")}), son hata: ${lastError}`,
+  };
 }
 
 function getAudienceDirective(audience: AudienceInput): string {
@@ -95,6 +217,10 @@ export async function POST(request: Request) {
   }
 
   const mode = body.mode === "tool" ? "tool" : "article";
+  const requestedModel =
+    typeof body.model === "string" && body.model.trim().length > 0
+      ? body.model.trim()
+      : DEFAULT_MODEL;
 
   if (mode === "article") {
     const topicOrSource =
@@ -162,57 +288,21 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
       ],
     };
 
+    const call = await callGeminiWithFallback({
+      apiKey,
+      requestedModel,
+      systemInstruction,
+      userPrompt,
+      responseSchema,
+      temperature: 0.45,
+    });
+
+    if (!call.ok) {
+      return NextResponse.json({ error: call.error }, { status: call.status });
+    }
+
     try {
-      const geminiRes = await fetch(GEMINI_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemInstruction }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: userPrompt }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.45,
-            responseMimeType: "application/json",
-            responseSchema,
-          },
-        }),
-      });
-
-      const payload = (await geminiRes.json()) as GeminiResponse;
-
-      if (!geminiRes.ok || payload.error) {
-        console.error(
-          "[/api/admin/agent/generate article] Gemini hatası:",
-          payload.error ?? geminiRes.status
-        );
-        return NextResponse.json(
-          {
-            error:
-              payload.error?.message ||
-              `Gemini API isteği başarısız oldu (HTTP ${geminiRes.status}).`,
-          },
-          { status: 502 }
-        );
-      }
-
-      const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        return NextResponse.json(
-          { error: "Gemini boş yanıt döndürdü. Lütfen tekrar deneyin." },
-          { status: 502 }
-        );
-      }
-
-      const parsed = JSON.parse(stripJsonFences(rawText)) as Record<string, unknown>;
+      const parsed = JSON.parse(stripJsonFences(call.text)) as Record<string, unknown>;
       const title = typeof parsed.title === "string" ? parsed.title.trim() : "";
       const slug = slugifyTr(
         typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : title
@@ -234,7 +324,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
 
       return NextResponse.json({
         mode: "article",
-        model: GEMINI_MODEL,
+        usedModel: call.usedModel,
         result: {
           title,
           slug: slug || `yazi-${Date.now()}`,
@@ -253,10 +343,10 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
         },
       });
     } catch (err) {
-      console.error("[/api/admin/agent/generate article] Beklenmeyen hata:", err);
+      console.error("[/api/admin/agent/generate article] JSON parse hatası:", err);
       return NextResponse.json(
-        { error: "Ajan içerik üretirken beklenmeyen bir hata oluştu." },
-        { status: 500 }
+        { error: "Model geçerli JSON üretemedi. Lütfen tekrar deneyin." },
+        { status: 502 }
       );
     }
   }
@@ -304,61 +394,21 @@ KURALLAR:
     ],
   };
 
+  const call = await callGeminiWithFallback({
+    apiKey,
+    requestedModel,
+    systemInstruction: toolSystemInstruction,
+    userPrompt: `Şu yapay zeka aracı için SüperZeka.club Dizin kartı üret: ${toolNameOrUrl}`,
+    responseSchema: toolSchema,
+    temperature: 0.3,
+  });
+
+  if (!call.ok) {
+    return NextResponse.json({ error: call.error }, { status: call.status });
+  }
+
   try {
-    const geminiRes = await fetch(GEMINI_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: toolSystemInstruction }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: `Şu yapay zeka aracı için SüperZeka.club Dizin kartı üret: ${toolNameOrUrl}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: "application/json",
-          responseSchema: toolSchema,
-        },
-      }),
-    });
-
-    const payload = (await geminiRes.json()) as GeminiResponse;
-
-    if (!geminiRes.ok || payload.error) {
-      console.error(
-        "[/api/admin/agent/generate tool] Gemini hatası:",
-        payload.error ?? geminiRes.status
-      );
-      return NextResponse.json(
-        {
-          error:
-            payload.error?.message ||
-            `Gemini API isteği başarısız oldu (HTTP ${geminiRes.status}).`,
-        },
-        { status: 502 }
-      );
-    }
-
-    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return NextResponse.json(
-        { error: "Gemini boş yanıt döndürdü. Lütfen tekrar deneyin." },
-        { status: 502 }
-      );
-    }
-
-    const parsed = JSON.parse(stripJsonFences(rawText)) as Record<string, unknown>;
+    const parsed = JSON.parse(stripJsonFences(call.text)) as Record<string, unknown>;
     const name = typeof parsed.name === "string" ? parsed.name.trim() : toolNameOrUrl;
     const slug = slugifyTr(
       typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : name
@@ -383,7 +433,7 @@ KURALLAR:
 
     return NextResponse.json({
       mode: "tool",
-      model: GEMINI_MODEL,
+      usedModel: call.usedModel,
       result: {
         name,
         slug: slug || `arac-${Date.now()}`,
@@ -395,10 +445,10 @@ KURALLAR:
       },
     });
   } catch (err) {
-    console.error("[/api/admin/agent/generate tool] Beklenmeyen hata:", err);
+    console.error("[/api/admin/agent/generate tool] JSON parse hatası:", err);
     return NextResponse.json(
-      { error: "Araç kartı üretilirken beklenmeyen bir hata oluştu." },
-      { status: 500 }
+      { error: "Model geçerli JSON üretemedi. Lütfen tekrar deneyin." },
+      { status: 502 }
     );
   }
 }
