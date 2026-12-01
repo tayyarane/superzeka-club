@@ -275,11 +275,48 @@ export function ModeReader({
                   </div>
                 </div>
 
-                {/* Paragraflar */}
+                {/* Paragraflar (Markdown alt başlık ve maddeleri destekler) */}
                 <div className="space-y-5 text-[16px] leading-[1.85] text-[var(--text-primary)]/92">
-                  {simple.paragraphs.map((paragraph, index) => (
-                    <p key={index}>{paragraph}</p>
-                  ))}
+                  {simple.paragraphs.map((block, index) => {
+                    const trimmed = block.trim();
+                    if (trimmed.startsWith("### ")) {
+                      return (
+                        <h3
+                          key={index}
+                          className="pt-2 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
+                        >
+                          {trimmed.replace(/^###\s+/, "")}
+                        </h3>
+                      );
+                    }
+                    if (trimmed.startsWith("## ")) {
+                      return (
+                        <h2
+                          key={index}
+                          className="pt-3 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]"
+                        >
+                          {trimmed.replace(/^##\s+/, "")}
+                        </h2>
+                      );
+                    }
+                    if (
+                      trimmed
+                        .split("\n")
+                        .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
+                    ) {
+                      return (
+                        <ul key={index} className="space-y-2 pl-1">
+                          {trimmed.split("\n").map((line, li) => (
+                            <li key={li} className="flex items-start gap-2.5 text-[15.5px]">
+                              <span className="mt-2.5 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
+                              <span>{line.trim().replace(/^([-*]|\d+\.)\s+/, "")}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    }
+                    return <p key={index}>{trimmed}</p>;
+                  })}
                 </div>
 
                 {/* 30 Saniyede Nasıl Denersin? */}

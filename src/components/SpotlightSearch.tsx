@@ -7,15 +7,12 @@ import {
   ArrowRight,
   Compass,
   Flame,
+  Loader2,
   Radio,
   Search,
   Wrench,
   X,
 } from "lucide-react";
-import { newsArticles } from "@/data/nabiz";
-import { workshopGuides } from "@/data/atolye";
-import { aiTools } from "@/data/dizin";
-import { clubPrompts } from "@/data/kulup";
 
 interface SpotlightSearchProps {
   open: boolean;
@@ -36,51 +33,45 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [records, setRecords] = useState<SearchRecord[]>([]);
+  const [loading, setLoading] = useState(false);
 
-  const allRecords = useMemo<SearchRecord[]>(() => {
-    const news: SearchRecord[] = newsArticles.map((n) => ({
-      id: n.id,
-      group: "Nabız",
-      title: n.title,
-      subtitle: n.subtitle,
-      meta: `${n.category} • ${n.editionCode}`,
-      href: `/nabiz/${n.slug}`,
-    }));
+  // Her açıldığında canlı Supabase verilerini (/api/search) taze çek
+  useEffect(() => {
+    if (!open) return;
 
-    const workshops: SearchRecord[] = workshopGuides.map((w) => ({
-      id: w.id,
-      group: "Atölye",
-      title: w.title,
-      subtitle: w.subtitle,
-      meta: `${w.track} • ${w.duration}`,
-      href: `/atolye/${w.slug}`,
-    }));
+    let cancelled = false;
+    setQuery("");
+    setActiveIndex(0);
+    window.setTimeout(() => inputRef.current?.focus(), 40);
 
-    const tools: SearchRecord[] = aiTools.map((t) => ({
-      id: t.id,
-      group: "Dizin",
-      title: `${t.name} (${t.maker})`,
-      subtitle: t.tagline,
-      meta: `Türkçe ${t.turkishScore.toFixed(1)}/10 • ${t.pricing}`,
-      href: "/dizin",
-    }));
+    const fetchLiveIndex = async () => {
+      setLoading(true);
+      try {
+        const res = await fetch("/api/search", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as { records?: SearchRecord[] };
+        if (!cancelled && Array.isArray(json.records)) {
+          setRecords(json.records);
+        }
+      } catch {
+        // sessizce koru
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
 
-    const prompts: SearchRecord[] = clubPrompts.map((p) => ({
-      id: p.id,
-      group: "Kulüp Prompt",
-      title: p.title,
-      subtitle: p.description,
-      meta: `${p.category} • ${p.saves} kayıt`,
-      href: "/kulup",
-    }));
+    void fetchLiveIndex();
 
-    return [...news, ...workshops, ...tools, ...prompts];
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const results = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr-TR");
-    if (!q) return allRecords.slice(0, 8);
-    return allRecords
+    if (!q) return records.slice(0, 8);
+    return records
       .filter(
         (r) =>
           r.title.toLocaleLowerCase("tr-TR").includes(q) ||
@@ -89,15 +80,7 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
           r.meta.toLocaleLowerCase("tr-TR").includes(q)
       )
       .slice(0, 10);
-  }, [allRecords, query]);
-
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActiveIndex(0);
-      window.setTimeout(() => inputRef.current?.focus(), 40);
-    }
-  }, [open]);
+  }, [records, query]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -161,13 +144,17 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
           >
             {/* Arama Girişi */}
             <div className="flex items-center gap-3 border-b border-[var(--grid-line)] px-4 py-3.5">
-              <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              {loading ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+              ) : (
+                <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              )}
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Haber, atölye, AI modeli veya Türkçe prompt ara..."
+                placeholder="Yayındaki haber, atölye, AI modeli veya prompt ara..."
                 className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
               />
               {query && (
@@ -191,7 +178,7 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
                 <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mr-1">
                   Hızlı:
                 </span>
-                {["4B Yerel", "Bütçe", "Claude", "Türkiye", "Sözleşme"].map((term) => (
+                {["Nabız", "Atölye", "Dizin", "Claude", "Türkiye"].map((term) => (
                   <button
                     key={term}
                     type="button"
@@ -206,13 +193,18 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
 
             {/* Sonuç Listesi */}
             <div className="max-h-[55vh] overflow-y-auto divide-y divide-[var(--grid-line)]">
-              {results.length === 0 ? (
+              {loading && records.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 px-6 py-12 font-mono text-xs text-[var(--text-muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>Canlı içerikler taranıyor...</span>
+                </div>
+              ) : results.length === 0 ? (
                 <div className="px-6 py-12 text-center">
                   <p className="font-display text-sm font-bold text-[var(--text-primary)]">
                     &ldquo;{query}&rdquo; için eşleşme bulunamadı
                   </p>
                   <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                    Başka bir anahtar kelime (ör. yerel, bütçe, Claude, Türkiye) dene.
+                    Başka bir anahtar kelime (ör. Nabız, Atölye, Claude, Türkiye) dene.
                   </p>
                 </div>
               ) : (
@@ -268,7 +260,7 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
                 <span>↵ Aç</span>
                 <span>ESC Kapat</span>
               </div>
-              <span>SÜPERZEKA SPOTLIGHT • {results.length} SONUÇ</span>
+              <span>CANLI SPOTLIGHT • {results.length} SONUÇ</span>
             </div>
           </motion.div>
         </motion.div>

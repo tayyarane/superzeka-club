@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
@@ -239,6 +240,7 @@ export async function POST(request: Request) {
       );
     }
 
+    revalidatePath("/", "layout");
     return NextResponse.json({ article: data }, { status: 201 });
   } catch (err) {
     console.error("[/api/admin/articles POST] Beklenmeyen hata:", err);
@@ -302,6 +304,7 @@ export async function PATCH(request: Request) {
       );
     }
 
+    revalidatePath("/", "layout");
     return NextResponse.json({ article: data });
   } catch (err) {
     console.error("[/api/admin/articles PATCH] Beklenmeyen hata:", err);
@@ -348,6 +351,7 @@ export async function DELETE(request: Request) {
       );
     }
 
+    revalidatePath("/", "layout");
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error("[/api/admin/articles DELETE] Beklenmeyen hata:", err);
