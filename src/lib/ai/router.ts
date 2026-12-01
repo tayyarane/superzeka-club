@@ -10,7 +10,6 @@ export interface RunAgentLLMOptions {
   jsonMode?: boolean;
   temperature?: number;
   maxOutputTokens?: number;
-  disableThinking?: boolean;
   responseSchema?: Record<string, unknown>;
   fallbackSystemPrompt?: string;
 }
@@ -90,19 +89,6 @@ function isTimeoutError(err: unknown): boolean {
     lower.includes("timed out") ||
     lower.includes("timeout") ||
     lower.includes("aborted")
-  );
-}
-
-function isThinkingConfigUnsupportedError(httpStatus: number, message: string): boolean {
-  if (httpStatus !== 400 && httpStatus !== 422) return false;
-  const lower = message.toLowerCase();
-  return (
-    lower.includes("thinking") ||
-    lower.includes("thinkingconfig") ||
-    lower.includes("thinkingbudget") ||
-    lower.includes("budget 0") ||
-    lower.includes("unknown name") ||
-    lower.includes("cannot find field")
   );
 }
 
@@ -300,7 +286,6 @@ async function callSingleGeminiModel(params: {
   jsonMode: boolean;
   temperature: number;
   maxOutputTokens?: number;
-  disableThinking?: boolean;
   responseSchema?: Record<string, unknown>;
   timeoutMs: number;
 }): Promise<
@@ -310,15 +295,9 @@ async function callSingleGeminiModel(params: {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     params.model
   )}:generateContent`;
-  const attemptStartedAt = Date.now();
   const timeoutSec = Math.round(params.timeoutMs / 1000);
 
-  const runRequest = async (includeThinkingZero: boolean) => {
-    const remainingMs = Math.max(
-      5_000,
-      params.timeoutMs - (Date.now() - attemptStartedAt)
-    );
-
+  try {
     const generationConfig: Record<string, unknown> = {
       temperature: params.temperature,
       maxOutputTokens: params.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
@@ -329,13 +308,10 @@ async function callSingleGeminiModel(params: {
         generationConfig.responseSchema = params.responseSchema;
       }
     }
-    if (includeThinkingZero) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
 
     const res = await fetch(endpoint, {
       method: "POST",
-      signal: AbortSignal.timeout(remainingMs),
+      signal: AbortSignal.timeout(params.timeoutMs),
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": params.apiKey,
@@ -355,27 +331,6 @@ async function callSingleGeminiModel(params: {
     });
 
     const payload = (await res.json().catch(() => ({}))) as GeminiResponse;
-    return { res, payload };
-  };
-
-  try {
-    let { res, payload } = await runRequest(Boolean(params.disableThinking));
-
-    // Model thinkingConfig: { thinkingBudget: 0 } desteklemiyorsa bu alanı kaldırıp tekrar dene
-    if (
-      params.disableThinking &&
-      (!res.ok || payload.error) &&
-      isThinkingConfigUnsupportedError(
-        res.status,
-        payload.error?.message || ""
-      )
-    ) {
-      console.warn(
-        `[ai/router] Gemini "${params.model}" thinkingConfig desteklemedi (${payload.error?.message ?? res.status}); thinkingConfig kaldırılıp tekrar deneniyor.`
-      );
-      ({ res, payload } = await runRequest(false));
-    }
-
     const errMsg =
       payload.error?.message || `Gemini API hatası (HTTP ${res.status})`;
 
@@ -433,7 +388,6 @@ async function callGeminiDirectChain(params: {
   jsonMode: boolean;
   temperature: number;
   maxOutputTokens?: number;
-  disableThinking?: boolean;
   responseSchema?: Record<string, unknown>;
   startedAt: number;
   isFirstAttempt?: boolean;
@@ -479,7 +433,6 @@ async function callGeminiDirectChain(params: {
       jsonMode: params.jsonMode,
       temperature: params.temperature,
       maxOutputTokens: params.maxOutputTokens,
-      disableThinking: params.disableThinking,
       responseSchema: params.responseSchema,
       timeoutMs,
     });
@@ -513,7 +466,6 @@ export async function runAgentLLM(
     jsonMode = false,
     temperature = 0.45,
     maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
-    disableThinking = false,
     responseSchema,
     fallbackSystemPrompt,
   } = options;
@@ -622,7 +574,6 @@ export async function runAgentLLM(
         jsonMode,
         temperature,
         maxOutputTokens,
-        disableThinking,
         responseSchema,
         timeoutMs: PRIMARY_FETCH_TIMEOUT_MS,
       });
@@ -684,7 +635,6 @@ export async function runAgentLLM(
             jsonMode,
             temperature,
             maxOutputTokens,
-            disableThinking,
             responseSchema,
             timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
           });
@@ -725,7 +675,6 @@ export async function runAgentLLM(
       jsonMode,
       temperature,
       maxOutputTokens,
-      disableThinking,
       responseSchema,
       timeoutMs: FALLBACK_FETCH_TIMEOUT_MS,
     });
@@ -755,7 +704,6 @@ export async function runAgentLLM(
       jsonMode,
       temperature,
       maxOutputTokens,
-      disableThinking,
       responseSchema,
       startedAt,
       isFirstAttempt: triedGeminiModels.size === 0 && !fellBackFromOpenRouter,
