@@ -129,6 +129,37 @@ const TECHNICAL_COMPLETION_RESPONSE_SCHEMA: Record<string, unknown> = {
   ],
 };
 
+const ECE_DISTRIBUTION_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    x_thread: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+    linkedin_post: { type: "STRING" },
+    newsletter_spot: { type: "STRING" },
+  },
+  required: ["x_thread", "linkedin_post", "newsletter_spot"],
+};
+
+function getDeepAnalysisDirective(beat: BeatKey): {
+  modeLabel: string;
+  guidance: string;
+} {
+  if (beat === "economy_eco") {
+    return {
+      modeLabel: "Pazar, Rekabet ve Strateji Derin Analizi",
+      guidance:
+        "Bu bir Ekonomi / Girişim / Politika / Ekosistem haberidir. Derin Analiz katmanında mutlaka pazar etkisi, rekabet dengesi (rakip şirketlere etkisi), iş modeli/fiyatlama dinamikleri, yatırım/değerleme veya regülasyon arka planı ve orta-uzun vadeli stratejik sonuçları somut verilerle çözümle.",
+    };
+  }
+  return {
+    modeLabel: "Mimari ve Teknik Derin Analiz",
+    guidance:
+      "Bu bir Model / Donanım / Bilim / Üretim Altyapısı haberidir. Derin Analiz katmanında mutlaka mimari detaylar, model/algoritma yaklaşımı, eğitim/çıkarım mekanizması, gecikme/bellek/maliyet/donanım kısıtları ve geliştirici/üretim ortamına somut teknik etkileri derinlemesine çözümle.",
+  };
+}
+
 function normalizeCompareText(raw: string): string {
   return raw.replace(/\s+/g, " ").trim().toLocaleLowerCase("tr-TR");
 }
@@ -705,12 +736,13 @@ async function executeWriteArticle(
     `${title}\n${story.summary ?? ""}\n${story.editorial_angle ?? ""}`
   );
   const memoryContext = formatBeatMemoryContext(memoryMatches);
+  const deepDirective = getDeepAnalysisDirective(beat);
 
   const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için sıfır gürültü, akıcı, somut ve çeviri kokmayan Türkçe ile yaz.
 Klişe AI ifadelerini ("hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan") ve genel geçer şablon cümleleri KESİNLİKLE KULLANMA.
 
 ZORUNLU ÇİFT KATMAN KURALI:
-Her makalede hedef kitle veya bölüm ne olursa olsun HEM **Sade Anlatım** HEM DE **Derin Teknik** katmanlarının İKİSİ BİRDEN eksiksiz, doyurucu ve birbirinden tamamen farklı derinlikte üretilmek ZORUNDADIR.
+Her makalede hedef kitle veya bölüm ne olursa olsun HEM **Sade Anlatım** HEM DE **Derin Analiz** katmanlarının İKİSİ BİRDEN eksiksiz, doyurucu ve birbirinden tamamen farklı derinlikte üretilmek ZORUNDADIR.
 
 HABER BRİFİNGİ:
 - Ham Başlık: ${title}
@@ -726,16 +758,19 @@ HABER BRİFİNGİ:
 ${memoryContext}
 (Eğer yukarıdaki geçmiş yazılarla anlamlı bir devamlılık varsa yazıda 1 kısa cümleyle bağ kur; yoksa zorlama.)
 
-KATMAN 1 — SADE ANLATIM (Genel okur için anlaşılır, jargonsuz, akıcı anlatım):
+KATMAN 1 — SADE ANLATIM (Genel okur için 450–600 kelimelik gerçek haber makalesi):
 - "summary_simple": Makale başlığının altında görünecek 2 cümlelik akıcı, jargonsuz spot özet.
 - "one_liner": "01 / Tek Cümlede Ne Oldu?" kutusu için TEK cümlelik vurucu özet. "summary_simple" metnini ASLA birebir tekrarlama; olayı başka bir net çerçeveden tek cümlede yakala.
 - "daily_impact": "Günlük Hayatta Ne İşe Yarar?" için bu habere özel somut, gerçekçi 2-3 cümle.
-- "content": Sade Anlatım ana gövdesi. Genel okurun keyifle okuyacağı, günlük benzetmeler ve somut örneklerle desteklenmiş, temiz Markdown formatında (## alt başlıklar + en az 3-4 akıcı paragraf) metin.
+- "content": Kuru 3 paragraflık özet DEĞİL, **450–600 kelime** bandında, temiz Markdown (## alt başlıklarla 4-6 doyurucu paragraf) formatında gerçek bir haber makalesi yaz.
+  * KESİN JARGON YASAĞI: "deterministik", "olasılıksal", "stokastik", "kuantizasyon", "tensör", "parametre ağırlığı", "çıkarım katmanı", "tokenizasyon", "latency", "inference", "benchmark" gibi teknik kelimeleri Sade Anlatım'da KULLANMA (bunların yeri Derin Analiz!).
+  * Şu 3 soruyu sıradan bir okurun anlayacağı canlı, somut günlük hayat örnekleriyle eksiksiz yanıtla: (1) Tam olarak ne oldu? (2) Bu teknoloji/gelişme arka planda sade bir benzetmeyle nasıl çalışıyor? (3) Sıradan bir insanın işini, okulunu, bütçesini veya günlük hayatını nasıl etkileyecek?
 
-KATMAN 2 — DERİN TEKNİK (Mühendisler ve ileri seviye üreticiler için ZORUNLU teknik derinlik):
-- "technical_summary": Derin Teknik sekmesinin üst özet kutusu için 3-4 cümlelik (en az 180 karakter) gerçek mimari ve mühendislik özeti. "summary_simple" metnini KESİNLİKLE tekrarlama.
-- "technical_content": Derin Teknik sekmesinin ana gövdesi. Temiz Markdown formatında (## Mimari & Algoritma, ## Sistem ve Üretim Etkileri gibi alt başlıklarla) en az 2-3 detaylı paragraf (en az 400 karakter): mimari detaylar, model/algoritma yaklaşımı, bağlam/gecikme/maliyet/donanım veya entegrasyon dengeleri ve teknik kısıtlar.
-- "technical_bullets": Derin Teknik sekmesi için bu habere özel 3-4 somut mühendislik maddesi (dizi; her madde en az 1 tam cümle ve somut teknik bilgi içermeli).
+KATMAN 2 — DERİN ANALİZ (${deepDirective.modeLabel} — ZORUNLU):
+- Kategori Yönergesi: ${deepDirective.guidance}
+- "technical_summary": Derin Analiz sekmesinin üst özet kutusu için 3-4 cümlelik (en az 180 karakter) yoğun, kanıta dayalı analiz özeti. "summary_simple" metnini KESİNLİKLE tekrarlama.
+- "technical_content": Derin Analiz sekmesinin ana gövdesi. Temiz Markdown formatında (## alt başlıklarla en az 2-3 detaylı paragraf, en az 400 karakter) yukarıdaki kategori yönergesine tam uyumlu derin çözümleme.
+- "technical_bullets": Derin Analiz sekmesi için bu habere özel 3-4 somut bulgu/analiz maddesi (dizi; her madde en az 1 tam cümle ve somut bilgi içermeli).
 - "code_snippet": YALNIZCA haberde/kaynakta gerçekten API çağrısı, CLI komutu, yapılandırma veya kod örneği varsa somut ve kısa örnek yaz; yoksa KESİNLİKLE null döndür (uydurma kod veya açıklama yorumu yazma).
 - "verdict": "SüperZeka Kararı" için bu habere özel 2-3 cümlelik dürüst, net editoryal değerlendirme (kim ne zaman dikkate almalı, gerçek teknik/stratejik etki nedir?).
 
@@ -751,13 +786,13 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
   "summary_simple": "2 cümlelik keskin Sade Anlatım spot özeti",
   "one_liner": "Spot özeti tekrarlamayan tek cümlelik vurucu özet",
   "daily_impact": "Bu habere özel 2-3 cümlelik günlük hayat etkisi",
-  "content": "## Alt Başlık\\n\\nGenel okur için temiz Markdown formatında akıcı içerik...",
-  "technical_summary": "Derin Teknik sekmesi için 3-4 cümlelik mimari ve mühendislik özeti",
-  "technical_content": "## Mimari ve Algoritma Analizi\\n\\nMühendisler için detaylı teknik çözümleme...\\n\\n## Üretim ve Ölçekleme Etkileri\\n\\nGecikme, maliyet, entegrasyon ve teknik kısıtlar...",
+  "content": "## Ne Oldu?\\n\\n450-600 kelimelik, sıfır jargonlu, günlük örnekli gerçek haber makalesi...\\n\\n## Nasıl Çalışıyor?\\n\\n...\\n\\n## Günlük Hayata ve İşe Etkisi\\n\\n...",
+  "technical_summary": "Derin Analiz sekmesi için 3-4 cümlelik yoğun analiz özeti",
+  "technical_content": "## ${beat === "economy_eco" ? "Pazar Etkisi ve Rekabet Analizi" : "Mimari ve Teknik Çözümleme"}\\n\\n...\\n\\n## ${beat === "economy_eco" ? "Stratejik Arka Plan ve Uzun Vadeli Etki" : "Sistem, Maliyet ve Üretim Etkileri"}\\n\\n...",
   "technical_bullets": [
-    "Somut teknik/mimari madde 1",
-    "Somut teknik/mimari madde 2",
-    "Somut teknik/mimari madde 3"
+    "Somut derin analiz maddesi 1",
+    "Somut derin analiz maddesi 2",
+    "Somut derin analiz maddesi 3"
   ],
   "code_snippet": null,
   "verdict": "Bu habere özel SüperZeka Kararı",
@@ -772,7 +807,7 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     jsonMode: true,
     responseSchema: WRITE_ARTICLE_RESPONSE_SCHEMA,
     temperature: 0.45,
-    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} (${beat}) masası muhabiri ${authorName}'sin. Her makalede hem Sade Anlatım hem de Derin Teknik (mimari, model/algoritma ve teknik etki analizi) katmanlarını eksiksiz, somut ve abartısız Türkçe ile yazarsın.`,
+    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} (${beat}) masası muhabiri ${authorName}'sin. Her makalede hem 450-600 kelimelik jargonsuz Sade Anlatım haberini hem de kategoriye özel Derin Analiz katmanını eksiksiz, somut ve abartısız Türkçe ile yazarsın.`,
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as Record<string, unknown>;
@@ -850,8 +885,11 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
       )}); otomatik tamamlama adımı çalıştırılıyor...`
     );
 
-    const completionPrompt = `Aşağıdaki SüperZeka.club makalesinin Sade Anlatım katmanı hazır, ancak **Derin Teknik** katmanı eksik veya yetersiz kaldı.
-Eksik kalan alanları (${techCheck.missingReasons.join(", ")}) mühendisler ve teknik üreticiler için sıfır klişe, derin, somut Türkçe ile TAMAMLA.
+    const completionPrompt = `Aşağıdaki SüperZeka.club makalesinin Sade Anlatım katmanı hazır, ancak **Derin Analiz** (${deepDirective.modeLabel}) katmanı eksik veya yetersiz kaldı.
+Eksik kalan alanları (${techCheck.missingReasons.join(", ")}) sıfır klişe, derin ve somut Türkçe ile TAMAMLA.
+
+KATEGORİ YÖNERGESİ:
+${deepDirective.guidance}
 
 HABER BRİFİNGİ:
 - Başlık: ${finalTitle}
@@ -863,17 +901,17 @@ HABER BRİFİNGİ:
 SADE ANLATIM METNİ:
 ${finalContent.slice(0, 2600)}
 
-ZORUNLU DERİN TEKNİK KURALLARI:
-- "technical_summary": En az 3-4 cümle (en az 180 karakter) mimari ve mühendislik özeti. Sade özeti tekrarlama.
-- "technical_content": En az 2-3 detaylı paragraf (en az 400 karakter), temiz Markdown (## Mimari & Algoritma Analizi, ## Teknik Etkiler & Üretim Kısıtları gibi alt başlıklarla): model/algoritma mimarisi, hesaplama/bellek/gecikme/maliyet dengesi, entegrasyon ve sistem etkileri.
-- "technical_bullets": Habere özel 3-4 somut mühendislik maddesi (her biri en az 1 tam cümle).
+ZORUNLU DERİN ANALİZ KURALLARI:
+- "technical_summary": En az 3-4 cümle (en az 180 karakter) yoğun analiz özeti. Sade özeti tekrarlama.
+- "technical_content": En az 2-3 detaylı paragraf (en az 400 karakter), temiz Markdown (## alt başlıklarla) kategori yönergesine uygun derin analiz.
+- "technical_bullets": Habere özel 3-4 somut bulgu/analiz maddesi (her biri en az 1 tam cümle).
 - "code_snippet": Yalnızca haberde gerçek API/CLI/kod örneği varsa doldur, yoksa KESİNLİKLE null dön.
 - "verdict": Habere özel 2-3 cümlelik (en az 80 karakter) net ve dürüst SüperZeka Kararı.
 
 YALNIZCA şu JSON formatında yanıt ver:
 {
   "technical_summary": "...",
-  "technical_content": "## Mimari ve Algoritma Analizi\\n\\n...\\n\\n## Teknik Etkiler ve Üretim Değerlendirmesi\\n\\n...",
+  "technical_content": "## ${beat === "economy_eco" ? "Pazar Etkisi ve Rekabet Analizi" : "Mimari ve Teknik Çözümleme"}\\n\\n...\\n\\n## ${beat === "economy_eco" ? "Stratejik Arka Plan" : "Sistem ve Üretim Etkileri"}\\n\\n...",
   "technical_bullets": ["Madde 1", "Madde 2", "Madde 3"],
   "code_snippet": null,
   "verdict": "..."
@@ -1225,9 +1263,30 @@ async function executeGenerateCoverImage(
     // Cron veya non-request ortamında revalidatePath başarısız olursa yoksay
   }
 
+  // Kapak görseli kaydedildikten sonra akışı otomatik olarak Ece'ye (dağıtım & sosyal medya) pasla
+  let eceJobId: string | null = null;
+  try {
+    const eceJob = await enqueueJob(supabase, "generate_distribution", {
+      article_id: articleId,
+      slug,
+      title,
+      summary: summary || title,
+      beat,
+      desk_label: deskLabel,
+    });
+    eceJobId = String(eceJob.id ?? "");
+  } catch (eceQueueErr) {
+    console.warn(
+      `[/api/admin/pipeline/tick] generate_distribution kuyruğa eklenemedi (${articleId}):`,
+      eceQueueErr
+    );
+  }
+
   return {
     result: {
-      message: `${generated.agentName} "${title}" için 16:9 kapak görseli üretti ve kaydetti.`,
+      message: `${generated.agentName} "${title}" için 16:9 kapak görseli üretti ve kaydetti${
+        eceJobId ? "; akış Ece'ye (sosyal dağıtım) aktarıldı." : "."
+      }`,
       agent: generated.agentName,
       usedProvider: generated.usedProvider,
       usedModel: generated.usedModel,
@@ -1236,6 +1295,169 @@ async function executeGenerateCoverImage(
       bucket: uploaded.bucket,
       storagePath: uploaded.path,
       coverImageUrl: uploaded.publicUrl,
+      eceJobId,
+    },
+    nextJobsCreated: eceJobId ? 1 : 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// ADIM 6: generate_distribution (Ece — X Flood, LinkedIn & Bülten Spotu)
+// ---------------------------------------------------------------------------
+async function executeGenerateDistribution(
+  supabase: SupabaseClient,
+  payload: Record<string, unknown>
+) {
+  const articleId =
+    typeof payload.article_id === "string" ? payload.article_id.trim() : "";
+  if (!articleId) {
+    throw new Error("generate_distribution işinde article_id eksik.");
+  }
+
+  const { data: articleRow, error: fetchErr } = await supabase
+    .from("articles")
+    .select("*")
+    .eq("id", articleId)
+    .maybeSingle();
+
+  if (fetchErr || !articleRow) {
+    throw new Error(
+      `Dağıtım paketi üretilecek makale bulunamadı (id: ${articleId}).`
+    );
+  }
+
+  const rec = articleRow as Record<string, unknown>;
+  const title =
+    typeof rec.title === "string" && rec.title.trim()
+      ? rec.title.trim()
+      : typeof payload.title === "string"
+        ? payload.title.trim()
+        : "";
+  const slug =
+    typeof rec.slug === "string" && rec.slug.trim()
+      ? rec.slug.trim()
+      : typeof payload.slug === "string"
+        ? payload.slug.trim()
+        : "";
+  const section = rec.section === "atolye" ? "atolye" : "nabiz";
+  const articleUrl = slug
+    ? `https://superzeka.club/${section}/${slug}`
+    : "https://superzeka.club";
+  const summarySimple = String(
+    rec.summary_simple ?? rec.summary ?? rec.subtitle ?? payload.summary ?? title
+  ).trim();
+  const simpleBody = String(rec.simple_content ?? rec.content ?? "").trim();
+  const deepSummary = String(
+    rec.technical_summary ?? rec.technical_content ?? ""
+  ).trim();
+  const verdict = String(rec.verdict ?? "").trim();
+
+  const userPrompt = `Aşağıdaki SüperZeka.club makalesi için yayın sonrası çok kanallı dağıtım paketini üret.
+Klişe AI ifadelerini ("hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici") ve abartılı emoji yağmurunu KULLANMA.
+
+MAKALE BİLGİLERİ:
+- Başlık: ${title}
+- Bağlantı: ${articleUrl}
+- Sade Özet: ${summarySimple}
+- Sade Metin Özü: ${simpleBody.slice(0, 1800)}
+- Derin Analiz Özeti: ${deepSummary.slice(0, 800) || "—"}
+- SüperZeka Kararı: ${verdict || "—"}
+
+ÜRETİLECEK 3 ÇIKTI (TAMAMI TÜRKÇE):
+1. "x_thread": 3 veya 4 tweet'ten oluşan vurucu X (Twitter) akışı (string dizisi).
+   - 1. tweet: Merak uyandıran net kanca (şablon olmayan, habere özel).
+   - 2. ve 3. tweet: Somut bilgi, neden önemli olduğu ve günlük/sektörel etki.
+   - Son tweet: Keskin kapanış + "${articleUrl}" bağlantısı.
+   - Her tweet 270 karakteri geçmesin, tırnak işareti içine alma.
+2. "linkedin_post": Profesyonel ama sıcak, akıcı ve içgörü odaklı 1 LinkedIn paylaşım metni (kısa paragraflar, 1 somut çıkarım, sonunda "${articleUrl}" bağlantısı).
+3. "newsletter_spot": Haftalık SüperZeka.club bülteni için TAM 2 cümlelik keskin, okuma isteği uyandıran bülten spotu.
+
+YALNIZCA şu JSON formatında yanıt ver:
+{
+  "x_thread": ["Tweet 1", "Tweet 2", "Tweet 3", "Tweet 4"],
+  "linkedin_post": "LinkedIn paylaşım metni...",
+  "newsletter_spot": "Cümle 1. Cümle 2."
+}`;
+
+  const llm = await runAgentLLM({
+    agentSlug: "ece",
+    userPrompt,
+    jsonMode: true,
+    responseSchema: ECE_DISTRIBUTION_RESPONSE_SCHEMA,
+    temperature: 0.5,
+    fallbackSystemPrompt:
+      "Sen Ece, SüperZeka.club Dağıtım ve Sosyal Medya Editörüsün. Abartısız, akıcı, merak uyandıran ve paylaşmaya değer Türkçe X akışları, LinkedIn paylaşımları ve bülten spotları yazarsın.",
+  });
+
+  const parsed = JSON.parse(stripJsonFences(llm.text)) as Record<string, unknown>;
+
+  const xThread = Array.isArray(parsed.x_thread)
+    ? parsed.x_thread
+        .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => stripSurroundingQuotes(t))
+        .slice(0, 5)
+    : [];
+
+  const linkedinPost =
+    typeof parsed.linkedin_post === "string"
+      ? stripSurroundingQuotes(parsed.linkedin_post)
+      : "";
+
+  const newsletterSpot =
+    typeof parsed.newsletter_spot === "string"
+      ? stripSurroundingQuotes(parsed.newsletter_spot)
+      : "";
+
+  if (xThread.length === 0 && !linkedinPost && !newsletterSpot) {
+    throw new Error("Ece geçerli bir dağıtım paketi üretemedi.");
+  }
+
+  const distributionPayload = {
+    x_thread: xThread,
+    linkedin_post: linkedinPost,
+    newsletter_spot: newsletterSpot,
+    generated_by: llm.agentName || "Ece",
+    generated_at: new Date().toISOString(),
+    used_model: `${llm.usedProvider}/${llm.usedModel}`,
+  };
+
+  const existingMeta =
+    rec.agent_meta && typeof rec.agent_meta === "object" && !Array.isArray(rec.agent_meta)
+      ? (rec.agent_meta as Record<string, unknown>)
+      : {};
+
+  const existingXSummary =
+    typeof rec.x_summary === "string" && rec.x_summary.trim()
+      ? rec.x_summary.trim()
+      : typeof existingMeta.xSummary === "string" && existingMeta.xSummary.trim()
+        ? existingMeta.xSummary.trim()
+        : "";
+
+  const nextXSummary = existingXSummary || xThread[0] || "";
+
+  const { error: updateErr } = await safeAdminUpdate(supabase, "articles", articleId, {
+    distribution: distributionPayload,
+    ...(nextXSummary ? { x_summary: nextXSummary } : {}),
+    agent_meta: {
+      ...existingMeta,
+      ...(nextXSummary ? { xSummary: nextXSummary } : {}),
+      distribution: distributionPayload,
+    },
+  });
+
+  if (updateErr) {
+    throw new Error(`Ece dağıtım paketi kaydedilemedi: ${updateErr.message}`);
+  }
+
+  return {
+    result: {
+      message: `${llm.agentName || "Ece"} "${title}" için ${xThread.length} tweet'lik X akışı, LinkedIn metni ve bülten spotu hazırladı.`,
+      agent: llm.agentName || "Ece",
+      usedProvider: llm.usedProvider,
+      usedModel: llm.usedModel,
+      appliedRulesCount: llm.appliedRulesCount,
+      articleId,
+      tweetCount: xThread.length,
     },
     nextJobsCreated: 0,
   };
@@ -1312,6 +1534,9 @@ async function handleTick(request: Request) {
         break;
       case "generate_cover_image":
         outcome = await executeGenerateCoverImage(supabase, payload);
+        break;
+      case "generate_distribution":
+        outcome = await executeGenerateDistribution(supabase, payload);
         break;
       default:
         throw new Error(`Desteklenmeyen iş türü: ${jobType}`);

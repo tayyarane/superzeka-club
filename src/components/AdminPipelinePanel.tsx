@@ -44,6 +44,7 @@ const JOB_LABELS: Record<string, string> = {
   editor_select: "03 / Seçki (Kaan GYM)",
   write_article: "04 / Yazı Üret (Muhabir + Hafıza)",
   generate_cover_image: "05 / Kapak Görseli (İpek)",
+  generate_distribution: "06 / Sosyal Dağıtım (Ece)",
 };
 
 function formatTime(raw: string | null): string {
@@ -77,7 +78,62 @@ export function AdminPipelinePanel({
   const [liveStatusLine, setLiveStatusLine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Tam Otonom Cron Anahtarı (Her 2 saatte bir: 0 */2 * * *)
+  const [cronEnabled, setCronEnabled] = useState<boolean>(true);
+  const [cronLastRunAt, setCronLastRunAt] = useState<string | null>(null);
+  const [togglingCron, setTogglingCron] = useState<boolean>(false);
+
   const stopAutoRef = useRef(false);
+
+  const loadCronStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/pipeline/cron", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        enabled?: boolean;
+        last_run_at?: string | null;
+      };
+      if (typeof json.enabled === "boolean") {
+        setCronEnabled(json.enabled);
+      }
+      setCronLastRunAt(json.last_run_at ?? null);
+    } catch {
+      // Sessizce mevcut durumu koru
+    }
+  }, []);
+
+  const handleToggleCron = async () => {
+    if (togglingCron) return;
+    const nextEnabled = !cronEnabled;
+    setTogglingCron(true);
+    try {
+      const res = await fetch("/api/admin/pipeline/cron", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        enabled?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast("err", json.error ?? "Otonom Cron durumu değiştirilemedi.");
+        return;
+      }
+      const confirmed = typeof json.enabled === "boolean" ? json.enabled : nextEnabled;
+      setCronEnabled(confirmed);
+      onToast(
+        "ok",
+        confirmed
+          ? "Otonom Cron AKTİF edildi (her 2 saatte bir otomatik çalışır)."
+          : "Otonom Cron DURAKLATILDI."
+      );
+    } catch {
+      onToast("err", "Cron durumu güncellenirken ağ hatası oluştu.");
+    } finally {
+      setTogglingCron(false);
+    }
+  };
 
   const loadJobs = useCallback(async () => {
     try {
@@ -105,7 +161,8 @@ export function AdminPipelinePanel({
 
   useEffect(() => {
     void loadJobs();
-  }, [loadJobs]);
+    void loadCronStatus();
+  }, [loadJobs, loadCronStatus]);
 
   useEffect(() => {
     return () => {
@@ -183,7 +240,8 @@ export function AdminPipelinePanel({
 
       if (
         json.jobType === "write_article" ||
-        json.jobType === "generate_cover_image"
+        json.jobType === "generate_cover_image" ||
+        json.jobType === "generate_distribution"
       ) {
         await onArticleCreated();
       }
@@ -237,7 +295,7 @@ export function AdminPipelinePanel({
       }
 
       let stepsExecuted = 0;
-      const MAX_AUTO_STEPS = 20;
+      const MAX_AUTO_STEPS = 25;
 
       while (!stopAutoRef.current && pendingNow > 0 && stepsExecuted < MAX_AUTO_STEPS) {
         stepsExecuted += 1;
@@ -270,12 +328,42 @@ export function AdminPipelinePanel({
             <span>OTONOM HABER MERKEZİ • KUYRUK + PGVECTOR HAFIZA</span>
           </div>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Cloudflare Workers dostu adım-adım boru hattı: Kaynak Tara → Arda Doğrula → Kaan
-            Seç → Masa Muhabiri + All-Time Hafıza → İpek 16:9 Kapak Üret.
+            Tam otonom boru hattı (2 saatlik cron): Kaynak Tara → Arda Doğrula → Kaan Seç →
+            Muhabir Yaz → İpek 16:9 Kapak → Ece Sosyal Dağıtım.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={togglingCron}
+            onClick={() => void handleToggleCron()}
+            title={
+              cronLastRunAt
+                ? `Zamanlama: Her 2 saatte bir (0 */2 * * *) • Son çalışma: ${formatTime(
+                    cronLastRunAt
+                  )}`
+                : "Zamanlama: Her 2 saatte bir (0 */2 * * *)"
+            }
+            className={`inline-flex items-center gap-2 rounded-[2px] border px-3 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+              cronEnabled
+                ? "border-emerald-600/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20"
+                : "border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+            }`}
+          >
+            {togglingCron ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  cronEnabled ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+                }`}
+              />
+            )}
+            <span>
+              Otonom Cron: {cronEnabled ? "AKTİF" : "DURAKLATILDI"}
+            </span>
+          </button>
           <button
             type="button"
             disabled={starting || autoRunning}

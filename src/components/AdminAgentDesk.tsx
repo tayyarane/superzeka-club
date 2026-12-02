@@ -791,11 +791,11 @@ export function AdminAgentDesk({
 
                 <div className="space-y-3 border border-[var(--grid-line)] bg-[var(--bg-subtle)]/50 p-4">
                   <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
-                    Derin Teknik Katmanı
+                    Derin Analiz Katmanı
                   </p>
                   <div>
                     <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                      Mimari & Mühendislik Özeti
+                      Derin Analiz Özeti
                     </label>
                     <textarea
                       rows={2}
@@ -811,7 +811,7 @@ export function AdminAgentDesk({
                   </div>
                   <div>
                     <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                      Derin Teknik Analiz (Markdown)
+                      Derin Analiz Gövdesi (Markdown)
                     </label>
                     <textarea
                       rows={6}

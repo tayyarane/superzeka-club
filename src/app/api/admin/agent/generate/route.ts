@@ -249,15 +249,18 @@ export async function POST(request: Request) {
 YAZIM İLKELERİN:
 - Sıfır gürültü, akıcı, somut, abartısız ve çeviri kokmayan modern Türkçe kullan.
 - "Hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan" gibi klişe AI kalıplarını ve gereksiz ünlem/emoji kullanımını KESİNLİKLE YASAKLA.
-- ZORUNLU ÇİFT KATMAN: Her makalede HEM **Sade Anlatım** (genel okur için anlaşılır, akıcı metin: summary_simple, one_liner, daily_impact, content) HEM DE **Derin Teknik** (mimari detaylar, model/algoritma analizi ve teknik etkiler: technical_summary, technical_content, technical_bullets, code_snippet, verdict) katmanlarını eksiksiz ve birbirinden farklı derinlikte üret.
+- ZORUNLU ÇİFT KATMAN: Her makalede HEM **Sade Anlatım** HEM DE **Derin Analiz** katmanlarını eksiksiz ve birbirinden tamamen farklı derinlikte üret.
+- SADE ANLATIM ("content"): Kuru 3 paragraflık özet yerine **450–600 kelime** bandında gerçek bir haber makalesi yaz. Teknik jargonu ("deterministik", "olasılıksal", "stokastik", "kuantizasyon", "tensör", "çıkarım katmanı", "latency", "inference") KESİNLİKLE kullanma; ne olduğunu, nasıl çalıştığını ve sıradan birinin işini/hayatını nasıl etkileyeceğini günlük hayattan somut örneklerle anlat (temiz Markdown, ## alt başlıklar).
+- DERİN ANALİZ ("technical_summary", "technical_content", "technical_bullets", "code_snippet", "verdict"): Kategoriye göre dinamik yaklaş:
+  * Model / Donanım / Bilim / Yazılım konularında mimari ve teknik detayları (algoritma, bellek/gecikme/maliyet, donanım/API etkileri) yaz.
+  * Ekonomi / Girişim / Politika / Ekosistem konularında pazar etkisi, rekabet analizi, iş modeli/fiyatlama ve stratejik arka planı yaz.
 - ${getSectionDirective(sectionInput)}
 - ${getAudienceDirective(audienceInput)}
 - "section" alanı yalnızca "nabiz" veya "atolye" olmalı.
 - "audience" alanı yalnızca "herkes", "genc" veya "teknik" olmalı.
-- "content" alanı Sade Anlatım için temiz Markdown (## alt başlıklar + en az 3 paragraf) olsun.
-- "technical_summary" en az 3-4 cümlelik (≥180 karakter) gerçek mimari/mühendislik özeti olsun; "summary_simple" metnini tekrarlama.
-- "technical_content" Derin Teknik sekmesi için en az 2-3 detaylı paragraf (≥400 karakter, temiz Markdown ## alt başlıklarla) olsun: mimari detaylar, model/algoritma analizi, gecikme/maliyet/ölçekleme ve teknik etkiler.
-- "technical_bullets" habere özel 3-4 somut mühendislik maddesi olsun.
+- "technical_summary" en az 3-4 cümlelik (≥180 karakter) derin analiz özeti olsun; "summary_simple" metnini tekrarlama.
+- "technical_content" Derin Analiz sekmesi için en az 2-3 detaylı paragraf (≥400 karakter, temiz Markdown ## alt başlıklarla) olsun.
+- "technical_bullets" habere özel 3-4 somut analiz maddesi olsun.
 - "code_snippet" yalnızca gerçekten API/CLI/kod örneği varsa doldurulsun, yoksa null olsun.
 - "slug" alanı yalnızca küçük İngilizce harfler, rakamlar ve tire (-) içersin (Türkçe karakterleri dönüştür).
 - Yalnızca istenen JSON nesnesini döndür.`;

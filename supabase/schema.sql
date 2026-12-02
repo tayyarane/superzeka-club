@@ -23,6 +23,7 @@ create table if not exists public.articles (
   simple jsonb,
   technical jsonb,
   spark jsonb,
+  distribution jsonb,
   status text not null default 'draft', -- 'draft' | 'published'
   published_at timestamptz default now(),
   created_at timestamptz default now()
@@ -140,7 +141,7 @@ alter table public.articles
 
 create table if not exists public.pipeline_jobs (
   id uuid primary key default gen_random_uuid(),
-  job_type text not null, -- 'scan_sources' | 'fact_check' | 'editor_select' | 'write_article'
+  job_type text not null, -- 'scan_sources' | 'fact_check' | 'editor_select' | 'write_article' | 'generate_cover_image' | 'generate_distribution'
   status text not null default 'pending', -- 'pending' | 'processing' | 'completed' | 'failed'
   payload jsonb default '{}'::jsonb,
   result jsonb,
@@ -151,6 +152,14 @@ create table if not exists public.pipeline_jobs (
 );
 
 alter table public.pipeline_jobs enable row level security;
+
+create table if not exists public.site_settings (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz default now()
+);
+
+alter table public.site_settings enable row level security;
 
 create or replace function public.match_articles_by_beat(
   query_embedding vector(768),

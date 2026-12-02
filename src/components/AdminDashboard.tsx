@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { slugifyTr } from "@/lib/slugify";
+import { CopyButton } from "@/components/CopyButton";
 import { AdminAgentDesk } from "@/components/AdminAgentDesk";
 import { AdminAgentsRoster } from "@/components/AdminAgentsRoster";
 import { AdminSourcesTab } from "@/components/AdminSourcesTab";
@@ -43,6 +44,15 @@ type AdminTab =
   | "roster"
   | "sources";
 
+interface ArticleDistribution {
+  x_thread?: string[];
+  linkedin_post?: string;
+  newsletter_spot?: string;
+  generated_by?: string;
+  generated_at?: string;
+  used_model?: string;
+}
+
 interface RawArticle {
   id: string;
   title?: string;
@@ -59,7 +69,12 @@ interface RawArticle {
   simple?: { tldr?: string; paragraphs?: string[] } | null;
   source_name?: string | null;
   source_url?: string | null;
-  agent_meta?: { compiledBy?: string; sources?: string[] } | null;
+  agent_meta?: {
+    compiledBy?: string;
+    sources?: string[];
+    distribution?: ArticleDistribution | null;
+  } | null;
+  distribution?: ArticleDistribution | null;
   cover_image?: string | null;
   cover_image_url?: string | null;
   status?: string;
@@ -189,6 +204,7 @@ export function AdminDashboard({
   const [artSourceUrl, setArtSourceUrl] = useState("");
   const [artCoverImage, setArtCoverImage] = useState("/images/editorial-edge.jpg");
   const [artStatus, setArtStatus] = useState<"draft" | "published">("draft");
+  const [artDistribution, setArtDistribution] = useState<ArticleDistribution | null>(null);
   const [savingArticle, setSavingArticle] = useState(false);
 
   // Araç Formu State
@@ -305,6 +321,7 @@ export function AdminDashboard({
     setArtSourceUrl("");
     setArtCoverImage("/images/editorial-edge.jpg");
     setArtStatus("draft");
+    setArtDistribution(null);
     setArticleFormOpen(true);
   };
 
@@ -328,6 +345,7 @@ export function AdminDashboard({
       a.cover_image_url ?? a.cover_image ?? "/images/editorial-edge.jpg"
     );
     setArtStatus(a.status === "published" ? "published" : "draft");
+    setArtDistribution(a.distribution ?? a.agent_meta?.distribution ?? null);
     setArticleFormOpen(true);
   };
 
@@ -1107,6 +1125,104 @@ export function AdminDashboard({
                 </div>
               </div>
 
+              {/* Ece — Sosyal Medya & Bülten Dağıtım Kutusu */}
+              {artDistribution &&
+                ((artDistribution.x_thread && artDistribution.x_thread.length > 0) ||
+                  artDistribution.linkedin_post ||
+                  artDistribution.newsletter_spot) && (
+                  <div className="space-y-4 border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--grid-line)] pb-3">
+                      <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>
+                          {artDistribution.generated_by || "Ece"} • Sosyal Medya & Bülten Dağıtım
+                          Kutusu
+                        </span>
+                      </div>
+                      {artDistribution.used_model && (
+                        <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
+                          {artDistribution.used_model}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* X (Twitter) 3-4 Tweet Akışı */}
+                    {artDistribution.x_thread && artDistribution.x_thread.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                            X (Twitter) Akışı ({artDistribution.x_thread.length} Tweet)
+                          </span>
+                          <CopyButton
+                            text={artDistribution.x_thread
+                              .map((t, idx) => `${idx + 1}/${artDistribution.x_thread!.length} ${t}`)
+                              .join("\n\n")}
+                            label="Tüm Akışı Kopyala"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          {artDistribution.x_thread.map((tweet, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-start justify-between gap-3 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="font-mono text-[9.5px] font-bold text-[var(--accent)]">
+                                  TWEET {idx + 1}/{artDistribution.x_thread!.length}
+                                </span>
+                                <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-primary)]">
+                                  {tweet}
+                                </p>
+                              </div>
+                              <CopyButton text={tweet} label="Kopyala" className="shrink-0" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* LinkedIn Paylaşımı */}
+                    {artDistribution.linkedin_post && (
+                      <div className="space-y-2 border-t border-[var(--grid-line)] pt-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                            LinkedIn Paylaşım Metni
+                          </span>
+                          <CopyButton
+                            text={artDistribution.linkedin_post}
+                            label="LinkedIn'i Kopyala"
+                          />
+                        </div>
+                        <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-3.5">
+                          <p className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-primary)]">
+                            {artDistribution.linkedin_post}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Bülten Spotu */}
+                    {artDistribution.newsletter_spot && (
+                      <div className="space-y-2 border-t border-[var(--grid-line)] pt-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                            Bülten Spotu (2 Cümle)
+                          </span>
+                          <CopyButton
+                            text={artDistribution.newsletter_spot}
+                            label="Spotu Kopyala"
+                          />
+                        </div>
+                        <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-3.5">
+                          <p className="text-xs leading-relaxed text-[var(--text-primary)]">
+                            {artDistribution.newsletter_spot}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
               <div className="flex items-center justify-end gap-2.5 border-t border-[var(--grid-line)] pt-4">
                 <button
                   type="button"
@@ -1181,6 +1297,11 @@ export function AdminDashboard({
                           {article.cover_image_url && (
                             <span className="border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)]">
                               İpek Kapak
+                            </span>
+                          )}
+                          {(article.distribution || article.agent_meta?.distribution) && (
+                            <span className="border border-sky-600/35 bg-sky-500/10 px-2 py-0.5 font-semibold text-sky-700 dark:text-sky-400">
+                              Ece Dağıtım
                             </span>
                           )}
                           <span className="text-[var(--text-muted)]">

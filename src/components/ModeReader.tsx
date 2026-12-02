@@ -97,32 +97,6 @@ export function ModeReader({
   technical,
   spark,
 }: ModeReaderProps) {
-  const [mode, setMode] = useState<ReadingMode>("simple");
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("mod") === "teknik") {
-      setMode("technical");
-    }
-  }, []);
-
-  const cleanSparkQuestion = stripSurroundingQuotes(spark.question || "");
-  const cleanXSummary = stripSurroundingQuotes(agentMeta.xSummary || "");
-  const shareText = cleanXSummary ? `${cleanXSummary}\n\n— SüperZeka.club` : "";
-  const xIntentUrl = shareText
-    ? `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`
-    : "";
-
-  const cleanOneLiner = stripSurroundingQuotes(simple.tldr || "");
-  const hasOneLiner =
-    cleanOneLiner.length > 0 &&
-    normalizeCompare(cleanOneLiner) !== normalizeCompare(subtitle);
-  const hasDailyImpact = Boolean(simple.dailyImpact && simple.dailyImpact.trim().length > 0);
-  const hasTryIn30Seconds = Boolean(
-    simple.tryIn30Seconds && simple.tryIn30Seconds.steps.length > 0
-  );
-  const hasKeyTakeaways = Boolean(simple.keyTakeaways && simple.keyTakeaways.length > 0);
-
   const hasTechSummary = Boolean(
     technical.executiveSummary && technical.executiveSummary.trim().length > 0
   );
@@ -154,6 +128,39 @@ export function ModeReader({
     hasCostAnalysis ||
     hasCodeSnippet ||
     hasVerdict;
+
+  const [mode, setMode] = useState<ReadingMode>("simple");
+
+  useEffect(() => {
+    if (!hasAnyTechnicalContent) {
+      setMode("simple");
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const modParam = params.get("mod");
+    if (modParam === "teknik" || modParam === "analiz") {
+      setMode("technical");
+    }
+  }, [hasAnyTechnicalContent]);
+
+  const effectiveMode: ReadingMode = hasAnyTechnicalContent ? mode : "simple";
+
+  const cleanSparkQuestion = stripSurroundingQuotes(spark.question || "");
+  const cleanXSummary = stripSurroundingQuotes(agentMeta.xSummary || "");
+  const shareText = cleanXSummary ? `${cleanXSummary}\n\n— SüperZeka.club` : "";
+  const xIntentUrl = shareText
+    ? `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}`
+    : "";
+
+  const cleanOneLiner = stripSurroundingQuotes(simple.tldr || "");
+  const hasOneLiner =
+    cleanOneLiner.length > 0 &&
+    normalizeCompare(cleanOneLiner) !== normalizeCompare(subtitle);
+  const hasDailyImpact = Boolean(simple.dailyImpact && simple.dailyImpact.trim().length > 0);
+  const hasTryIn30Seconds = Boolean(
+    simple.tryIn30Seconds && simple.tryIn30Seconds.steps.length > 0
+  );
+  const hasKeyTakeaways = Boolean(simple.keyTakeaways && simple.keyTakeaways.length > 0);
 
   const authorSecondaryLabel = author?.desk || author?.role || "";
   const showDistinctRole = Boolean(
@@ -301,86 +308,88 @@ export function ModeReader({
         </div>
       </header>
 
-      {/* İMZA ÖZELLİK: Yapışkan Canlı [ Sade Anlatım | Derin Teknik ] Anahtarı */}
-      <div className="sticky top-[60px] z-30 border-b border-[var(--grid-line)] bg-[var(--bg-canvas)]/94 backdrop-blur-md">
-        <div className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
-            <span className="h-2 w-2 bg-[var(--accent)]" />
-            <span>CANLI OKUMA MODU</span>
-          </div>
+      {/* İMZA ÖZELLİK: Yapışkan Canlı [ Sade Anlatım | Derin Analiz ] Anahtarı (Derin Analiz boşsa gizlenir) */}
+      {hasAnyTechnicalContent && (
+        <div className="sticky top-[60px] z-30 border-b border-[var(--grid-line)] bg-[var(--bg-canvas)]/94 backdrop-blur-md">
+          <div className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+            <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
+              <span className="h-2 w-2 bg-[var(--accent)]" />
+              <span>CANLI OKUMA MODU</span>
+            </div>
 
-          <div
-            role="tablist"
-            aria-label="Okuma derinliği seçici"
-            className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 sm:inline-grid"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "simple"}
-              onClick={() => setMode("simple")}
-              className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                mode === "simple"
-                  ? "text-[var(--bg-canvas)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
+            <div
+              role="tablist"
+              aria-label="Okuma derinliği seçici"
+              className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 sm:inline-grid"
             >
-              {mode === "simple" && (
-                <motion.span
-                  layoutId="readerModeIndicator"
-                  transition={{ type: "spring", stiffness: 480, damping: 36 }}
-                  className="absolute inset-0 bg-[var(--text-primary)]"
-                />
-              )}
-              <BookOpen
-                className={`relative z-10 h-3.5 w-3.5 ${
-                  mode === "simple" ? "text-[var(--accent)]" : ""
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === "simple"}
+                onClick={() => setMode("simple")}
+                className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  effectiveMode === "simple"
+                    ? "text-[var(--bg-canvas)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
-              />
-              <span className="relative z-10">Sade Anlatım</span>
-            </button>
+              >
+                {effectiveMode === "simple" && (
+                  <motion.span
+                    layoutId="readerModeIndicator"
+                    transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                    className="absolute inset-0 bg-[var(--text-primary)]"
+                  />
+                )}
+                <BookOpen
+                  className={`relative z-10 h-3.5 w-3.5 ${
+                    effectiveMode === "simple" ? "text-[var(--accent)]" : ""
+                  }`}
+                />
+                <span className="relative z-10">Sade Anlatım</span>
+              </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "technical"}
-              onClick={() => setMode("technical")}
-              className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                mode === "technical"
-                  ? "text-[var(--bg-canvas)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {mode === "technical" && (
-                <motion.span
-                  layoutId="readerModeIndicator"
-                  transition={{ type: "spring", stiffness: 480, damping: 36 }}
-                  className="absolute inset-0 bg-[var(--text-primary)]"
-                />
-              )}
-              <Terminal
-                className={`relative z-10 h-3.5 w-3.5 ${
-                  mode === "technical" ? "text-[var(--accent)]" : ""
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === "technical"}
+                onClick={() => setMode("technical")}
+                className={`relative inline-flex items-center justify-center gap-2 px-4 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  effectiveMode === "technical"
+                    ? "text-[var(--bg-canvas)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
-              />
-              <span className="relative z-10">Derin Teknik</span>
-            </button>
+              >
+                {effectiveMode === "technical" && (
+                  <motion.span
+                    layoutId="readerModeIndicator"
+                    transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                    className="absolute inset-0 bg-[var(--text-primary)]"
+                  />
+                )}
+                <Terminal
+                  className={`relative z-10 h-3.5 w-3.5 ${
+                    effectiveMode === "technical" ? "text-[var(--accent)]" : ""
+                  }`}
+                />
+                <span className="relative z-10">Derin Analiz</span>
+              </button>
+            </div>
+
+            <span className="hidden lg:inline font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+              {effectiveMode === "simple"
+                ? "Jargonsuz hikaye + günlük etki"
+                : "Mimari, pazar & stratejik arka plan"}
+            </span>
           </div>
-
-          <span className="hidden lg:inline font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
-            {mode === "simple"
-              ? "Tek cümlede özet + günlük etki"
-              : "Mimari + teknik analiz"}
-          </span>
         </div>
-      </div>
+      )}
 
       {/* Ana 12 Sütunlu Swiss Okuma Gövdesi */}
       <div className="grid grid-cols-1 lg:grid-cols-12 lg:divide-x divide-[var(--grid-line)]">
         {/* Sol 8 Sütun: İçerik */}
         <div className="p-6 sm:p-10 lg:col-span-8">
           <AnimatePresence mode="wait">
-            {mode === "simple" ? (
+            {effectiveMode === "simple" ? (
               <motion.div
                 key="simple"
                 initial={{ opacity: 0, y: 10 }}
@@ -525,15 +534,15 @@ export function ModeReader({
                   </div>
                 )}
 
-                {/* Derin Teknik Geçiş Şeridi */}
+                {/* Derin Analiz Geçiş Şeridi */}
                 {hasAnyTechnicalContent && (
                   <div className="flex flex-wrap items-center justify-between gap-4 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-4">
                     <div>
                       <p className="font-display text-sm font-bold">
-                        Kaputun altına bakmak ister misin?
+                        Perde arkasına inmek ister misin?
                       </p>
                       <p className="text-xs text-[var(--text-secondary)]">
-                        Mimari detaylar, teknik maddeler ve SüperZeka Kararına anında geç.
+                        Mimari detaylar, pazar/strateji arka planı ve SüperZeka Kararına geç.
                       </p>
                     </div>
                     <button
@@ -545,7 +554,7 @@ export function ModeReader({
                       className="inline-flex items-center gap-1.5 rounded-[2px] bg-[var(--text-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
                     >
                       <Terminal className="h-3.5 w-3.5" />
-                      <span>Derin Teknik</span>
+                      <span>Derin Analiz</span>
                     </button>
                   </div>
                 )}
@@ -559,170 +568,157 @@ export function ModeReader({
                 transition={{ duration: 0.22 }}
                 className="space-y-8"
               >
-                {!hasAnyTechnicalContent ? (
+                {/* Derin Analiz Özeti */}
+                {hasTechSummary && (
                   <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
-                    <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                      Derin Teknik Katmanı
-                    </p>
-                    <p className="mt-2 text-sm text-[var(--text-secondary)]">
-                      Bu içerik için henüz derin teknik değerlendirme eklenmedi.
+                    <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                      <Cpu className="h-3.5 w-3.5" />
+                      <span>Derin Analiz Özeti</span>
+                    </div>
+                    <p className="mt-3 text-base font-medium leading-relaxed text-[var(--text-primary)]">
+                      {technical.executiveSummary}
                     </p>
                   </div>
-                ) : (
-                  <>
-                    {/* Mimari Özet */}
-                    {hasTechSummary && (
-                      <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
-                        <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                          <Cpu className="h-3.5 w-3.5" />
-                          <span>Mimari & Mühendislik Özeti</span>
-                        </div>
-                        <p className="mt-3 text-base font-medium leading-relaxed text-[var(--text-primary)]">
-                          {technical.executiveSummary}
-                        </p>
-                      </div>
-                    )}
+                )}
 
-                    {/* Derin Teknik Analiz Gövdesi (Mimari, Model/Algoritma ve Teknik Etkiler) */}
-                    {hasTechDeepAnalysis && (
-                      <div className="space-y-4 text-[15.5px] leading-[1.82] text-[var(--text-primary)]/92">
-                        {techDeepParagraphs.map((block, index) => {
-                          const trimmed = block.trim();
-                          if (trimmed.startsWith("### ")) {
-                            return (
-                              <h3
-                                key={index}
-                                className="pt-2 font-display text-base font-bold tracking-tight text-[var(--text-primary)]"
-                              >
-                                {trimmed.replace(/^###\s+/, "")}
-                              </h3>
-                            );
-                          }
-                          if (trimmed.startsWith("## ")) {
-                            return (
-                              <h2
-                                key={index}
-                                className="pt-3 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
-                              >
-                                {trimmed.replace(/^##\s+/, "")}
-                              </h2>
-                            );
-                          }
-                          if (
-                            trimmed
-                              .split("\n")
-                              .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
-                          ) {
-                            return (
-                              <ul key={index} className="space-y-2 pl-1">
-                                {trimmed.split("\n").map((line, li) => (
-                                  <li key={li} className="flex items-start gap-2.5 text-sm">
-                                    <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
-                                    <span>
-                                      {line.trim().replace(/^([-*]|\d+\.)\s+/, "")}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            );
-                          }
-                          return <p key={index}>{trimmed}</p>;
-                        })}
-                      </div>
-                    )}
-
-                    {/* Teknik Metrik Izgarası (Yalnızca gerçek metrik varsa) */}
-                    {hasTechSpecs && (
-                      <div className="grid grid-cols-1 border border-[var(--grid-line)] divide-y divide-[var(--grid-line)] sm:grid-cols-2 sm:divide-y-0">
-                        {technical.specs.map((spec, idx) => (
-                          <div
-                            key={spec.label}
-                            className={`bg-[var(--bg-surface)] p-4 ${
-                              idx % 2 === 1 ? "sm:border-l border-[var(--grid-line)]" : ""
-                            } ${idx >= 2 ? "sm:border-t border-[var(--grid-line)]" : ""}`}
+                {/* Derin Analiz Gövdesi (Mimari, Pazar veya Stratejik Çözümleme) */}
+                {hasTechDeepAnalysis && (
+                  <div className="space-y-4 text-[15.5px] leading-[1.82] text-[var(--text-primary)]/92">
+                    {techDeepParagraphs.map((block, index) => {
+                      const trimmed = block.trim();
+                      if (trimmed.startsWith("### ")) {
+                        return (
+                          <h3
+                            key={index}
+                            className="pt-2 font-display text-base font-bold tracking-tight text-[var(--text-primary)]"
                           >
-                            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                              {spec.label}
-                            </p>
-                            <p className="mt-1.5 font-mono text-sm font-bold text-[var(--text-primary)]">
-                              {spec.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Mimari Notlar / Teknik Maddeler */}
-                    {hasTechBullets && (
-                      <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
-                        <div className="flex items-center gap-2">
-                          <Layers className="h-4 w-4 text-[var(--accent)]" />
-                          <h2 className="font-display text-base font-bold tracking-tight">
-                            Sistem & Mimari Detayları
+                            {trimmed.replace(/^###\s+/, "")}
+                          </h3>
+                        );
+                      }
+                      if (trimmed.startsWith("## ")) {
+                        return (
+                          <h2
+                            key={index}
+                            className="pt-3 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
+                          >
+                            {trimmed.replace(/^##\s+/, "")}
                           </h2>
-                        </div>
-                        <ul className="mt-4 space-y-3">
-                          {technical.architectureNotes.map((note, idx) => (
-                            <li
-                              key={idx}
-                              className="flex items-start gap-3 text-sm leading-relaxed text-[var(--text-secondary)]"
-                            >
-                              <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
-                              <span>{note}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+                        );
+                      }
+                      if (
+                        trimmed
+                          .split("\n")
+                          .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
+                      ) {
+                        return (
+                          <ul key={index} className="space-y-2 pl-1">
+                            {trimmed.split("\n").map((line, li) => (
+                              <li key={li} className="flex items-start gap-2.5 text-sm">
+                                <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
+                                <span>
+                                  {line.trim().replace(/^([-*]|\d+\.)\s+/, "")}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        );
+                      }
+                      return <p key={index}>{trimmed}</p>;
+                    })}
+                  </div>
+                )}
 
-                    {/* API & Maliyet Analizi (Yalnızca gerçek veri varsa) */}
-                    {hasCostAnalysis && (
-                      <div className="border border-[var(--grid-line)] bg-[var(--bg-subtle)]/65 p-6">
-                        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
-                          API & Maliyet Ekonomisi
+                {/* Teknik / Stratejik Metrik Izgarası */}
+                {hasTechSpecs && (
+                  <div className="grid grid-cols-1 border border-[var(--grid-line)] divide-y divide-[var(--grid-line)] sm:grid-cols-2 sm:divide-y-0">
+                    {technical.specs.map((spec, idx) => (
+                      <div
+                        key={spec.label}
+                        className={`bg-[var(--bg-surface)] p-4 ${
+                          idx % 2 === 1 ? "sm:border-l border-[var(--grid-line)]" : ""
+                        } ${idx >= 2 ? "sm:border-t border-[var(--grid-line)]" : ""}`}
+                      >
+                        <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                          {spec.label}
                         </p>
-                        <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
-                          {technical.costAndApiAnalysis}
+                        <p className="mt-1.5 font-mono text-sm font-bold text-[var(--text-primary)]">
+                          {spec.value}
                         </p>
                       </div>
-                    )}
+                    ))}
+                  </div>
+                )}
 
-                    {/* Kod / Şema Bloğu (Yalnızca gerçek code_snippet varsa render edilir) */}
-                    {hasCodeSnippet && technical.codeOrPromptExample && (
-                      <div className="overflow-hidden border border-white/12 bg-[#09090C] text-[#F4F3EF]">
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] text-zinc-400">
-                              {technical.codeOrPromptExample.label}
-                            </span>
-                            <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
-                              {technical.codeOrPromptExample.language}
-                            </span>
-                          </div>
-                          <CopyButton
-                            text={technical.codeOrPromptExample.snippet}
-                            label="Kodu Kopyala"
-                            className="!bg-white/10 !text-zinc-100 !border-white/15 hover:!bg-[#FF4500] hover:!border-[#FF4500]"
-                          />
-                        </div>
-                        <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-zinc-200">
-                          <code>{technical.codeOrPromptExample.snippet}</code>
-                        </pre>
-                      </div>
-                    )}
+                {/* Öne Çıkan Analiz Maddeleri */}
+                {hasTechBullets && (
+                  <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-4 w-4 text-[var(--accent)]" />
+                      <h2 className="font-display text-base font-bold tracking-tight">
+                        Kritik Bulgular & Arka Plan
+                      </h2>
+                    </div>
+                    <ul className="mt-4 space-y-3">
+                      {technical.architectureNotes.map((note, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-3 text-sm leading-relaxed text-[var(--text-secondary)]"
+                        >
+                          <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
+                          <span>{note}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
-                    {/* SüperZeka Kararı (Yalnızca gerçek veri varsa) */}
-                    {hasVerdict && (
-                      <div className="border border-[var(--grid-line)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-surface)] p-5">
-                        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                          SüperZeka Kararı
-                        </p>
-                        <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">
-                          {technical.builderVerdict}
-                        </p>
+                {/* API & Maliyet Analizi */}
+                {hasCostAnalysis && (
+                  <div className="border border-[var(--grid-line)] bg-[var(--bg-subtle)]/65 p-6">
+                    <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                      API & Maliyet Ekonomisi
+                    </p>
+                    <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-primary)]">
+                      {technical.costAndApiAnalysis}
+                    </p>
+                  </div>
+                )}
+
+                {/* Kod / Şema Bloğu */}
+                {hasCodeSnippet && technical.codeOrPromptExample && (
+                  <div className="overflow-hidden border border-white/12 bg-[#09090C] text-[#F4F3EF]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-[11px] text-zinc-400">
+                          {technical.codeOrPromptExample.label}
+                        </span>
+                        <span className="border border-white/15 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
+                          {technical.codeOrPromptExample.language}
+                        </span>
                       </div>
-                    )}
-                  </>
+                      <CopyButton
+                        text={technical.codeOrPromptExample.snippet}
+                        label="Kodu Kopyala"
+                        className="!bg-white/10 !text-zinc-100 !border-white/15 hover:!bg-[#FF4500] hover:!border-[#FF4500]"
+                      />
+                    </div>
+                    <pre className="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-zinc-200">
+                      <code>{technical.codeOrPromptExample.snippet}</code>
+                    </pre>
+                  </div>
+                )}
+
+                {/* SüperZeka Kararı */}
+                {hasVerdict && (
+                  <div className="border border-[var(--grid-line)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-surface)] p-5">
+                    <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                      SüperZeka Kararı
+                    </p>
+                    <p className="mt-2 text-sm leading-relaxed text-[var(--text-primary)]">
+                      {technical.builderVerdict}
+                    </p>
+                  </div>
                 )}
               </motion.div>
             )}

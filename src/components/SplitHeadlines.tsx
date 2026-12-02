@@ -125,11 +125,11 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                     <Link
-                      href={`/nabiz/${activeArticle.slug}?mod=teknik`}
+                      href={`/nabiz/${activeArticle.slug}?mod=analiz`}
                       className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
                     >
                       <Terminal className="h-3.5 w-3.5" />
-                      <span>Derin Teknik</span>
+                      <span>Derin Analiz</span>
                     </Link>
                   </div>
                 </motion.div>

@@ -41,7 +41,7 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
             Her başlık SüperZeka Ajanı tarafından çoklu kaynaktan doğrulanır; detay sayfasında{" "}
             <span className="font-semibold text-[var(--text-primary)]">Sade Anlatım</span> ve{" "}
-            <span className="font-semibold text-[var(--text-primary)]">Derin Teknik</span> olarak
+            <span className="font-semibold text-[var(--text-primary)]">Derin Analiz</span> olarak
             iki katmanda sunulur.
           </p>
         </div>
@@ -129,7 +129,7 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
             </div>
 
             <div className="flex items-center justify-between border-t border-[var(--grid-line)] px-6 py-3.5 sm:px-8 font-mono text-[10.5px]">
-              <span className="text-[var(--text-muted)]">[ SADE | DERİN TEKNİK ]</span>
+              <span className="text-[var(--text-muted)]">[ SADE | DERİN ANALİZ ]</span>
               <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                 <span>Oku</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
