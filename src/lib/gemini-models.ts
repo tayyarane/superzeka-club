@@ -21,6 +21,11 @@ interface GeminiModelsApiResponse {
 const MODELS_CACHE_TTL_MS = 60_000;
 let cachedModels: { apiKey: string; fetchedAt: number; models: LiveGeminiModel[] } | null =
   null;
+let cachedImageModels: {
+  apiKey: string;
+  fetchedAt: number;
+  models: LiveGeminiModel[];
+} | null = null;
 
 const NON_TEXT_SPECIALIST_REGEX =
   /(tts|audio|image|imagen|veo|live|robotics|computer-use|embedding|aqa|bisociative)/i;
@@ -202,4 +207,87 @@ export async function buildLiveFallbackChain(
   }
 
   return cleanedRequested ? [cleanedRequested] : [];
+}
+
+/**
+ * Gemini API üzerindeki aktif görsel üretim modellerini (`gemini-*-image*` ve `imagen-*`)
+ * canlı olarak listeler (İpek ajanı için).
+ */
+export async function fetchLiveGeminiImageModels(
+  apiKey: string,
+  options?: { forceRefresh?: boolean }
+): Promise<{ models: LiveGeminiModel[]; error?: string }> {
+  const now = Date.now();
+  if (
+    !options?.forceRefresh &&
+    cachedImageModels &&
+    cachedImageModels.apiKey === apiKey &&
+    now - cachedImageModels.fetchedAt < MODELS_CACHE_TTL_MS
+  ) {
+    return { models: cachedImageModels.models };
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+    apiKey
+  )}&pageSize=200`;
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as GeminiModelsApiResponse;
+    if (!res.ok || payload.error) {
+      return {
+        models: [],
+        error:
+          payload.error?.message ||
+          `Gemini görsel modelleri alınamadı (HTTP ${res.status}).`,
+      };
+    }
+
+    const filtered: LiveGeminiModel[] = (payload.models ?? [])
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods ?? [];
+        const rawName = (m.name ?? "").replace(/^models\//, "").toLowerCase();
+        const isGeminiImage =
+          rawName.includes("gemini") &&
+          rawName.includes("image") &&
+          methods.includes("generateContent");
+        const isImagen =
+          rawName.includes("imagen") &&
+          (methods.includes("predict") || methods.includes("generateImages"));
+        return isGeminiImage || isImagen;
+      })
+      .map((m) => {
+        const id = (m.name ?? "").replace(/^models\//, "").trim();
+        const displayName = (m.displayName ?? id).trim();
+        return { id, displayName };
+      })
+      .filter((m) => m.id.length > 0);
+
+    const uniqueMap = new Map<string, LiveGeminiModel>();
+    for (const item of filtered) {
+      if (!uniqueMap.has(item.id)) uniqueMap.set(item.id, item);
+    }
+
+    const sorted = Array.from(uniqueMap.values()).sort((a, b) => {
+      const aGem = a.id.toLowerCase().includes("gemini") ? 1 : 0;
+      const bGem = b.id.toLowerCase().includes("gemini") ? 1 : 0;
+      if (aGem !== bGem) return bGem - aGem;
+      return b.id.localeCompare(a.id);
+    });
+
+    cachedImageModels = { apiKey, fetchedAt: now, models: sorted };
+    return { models: sorted };
+  } catch (err) {
+    return {
+      models: [],
+      error:
+        err instanceof Error
+          ? err.message
+          : "Gemini görsel model listesine bağlanılırken hata oluştu.",
+    };
+  }
 }

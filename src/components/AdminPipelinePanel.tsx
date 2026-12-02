@@ -43,6 +43,7 @@ const JOB_LABELS: Record<string, string> = {
   fact_check: "02 / Doğrula (Arda)",
   editor_select: "03 / Seçki (Kaan GYM)",
   write_article: "04 / Yazı Üret (Muhabir + Hafıza)",
+  generate_cover_image: "05 / Kapak Görseli (İpek)",
 };
 
 function formatTime(raw: string | null): string {
@@ -180,7 +181,10 @@ export function AdminPipelinePanel({
           : `${json.jobType} tamamlandı.`;
       setLiveStatusLine(msg);
 
-      if (json.jobType === "write_article") {
+      if (
+        json.jobType === "write_article" ||
+        json.jobType === "generate_cover_image"
+      ) {
         await onArticleCreated();
       }
 
@@ -233,7 +237,7 @@ export function AdminPipelinePanel({
       }
 
       let stepsExecuted = 0;
-      const MAX_AUTO_STEPS = 12;
+      const MAX_AUTO_STEPS = 20;
 
       while (!stopAutoRef.current && pendingNow > 0 && stepsExecuted < MAX_AUTO_STEPS) {
         stepsExecuted += 1;
@@ -267,7 +271,7 @@ export function AdminPipelinePanel({
           </div>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
             Cloudflare Workers dostu adım-adım boru hattı: Kaynak Tara → Arda Doğrula → Kaan
-            Seç → Masa Muhabiri + All-Time Hafıza ile Taslak Yaz.
+            Seç → Masa Muhabiri + All-Time Hafıza → İpek 16:9 Kapak Üret.
           </p>
         </div>
 

@@ -15,6 +15,7 @@ create table if not exists public.articles (
   tools_needed text[] default '{}',
   read_time_minutes integer default 4,
   cover_image text,
+  cover_image_url text,
   cover_caption text,
   tags text[] default '{}',
   is_headline boolean default false,

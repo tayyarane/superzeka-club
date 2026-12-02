@@ -18,6 +18,7 @@ type ArticleInput = {
   source_name?: string;
   source_url?: string;
   cover_image?: string;
+  cover_image_url?: string;
   status?: string;
 };
 
@@ -48,8 +49,11 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
     typeof body.source_name === "string" ? body.source_name.trim() : "";
   const sourceUrl =
     typeof body.source_url === "string" ? body.source_url.trim() : "";
+  const coverImageUrl =
+    typeof body.cover_image_url === "string" ? body.cover_image_url.trim() : "";
   const coverImage =
-    typeof body.cover_image === "string" ? body.cover_image.trim() : "";
+    coverImageUrl ||
+    (typeof body.cover_image === "string" ? body.cover_image.trim() : "");
 
   const slugRaw =
     typeof body.slug === "string" && body.slug.trim().length > 0
@@ -101,6 +105,9 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
     source_name: sourceName || null,
     source_url: sourceUrl || null,
     cover_image: coverImage || "/images/editorial-edge.jpg",
+    ...(coverImage.startsWith("http://") || coverImage.startsWith("https://")
+      ? { cover_image_url: coverImage }
+      : {}),
     status,
     agent_meta: {
       compiledBy: sourceName || "SüperZeka Editörü",

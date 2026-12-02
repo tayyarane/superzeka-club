@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   BookOpen,
@@ -12,6 +12,8 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
+  Square,
   Trash2,
 } from "lucide-react";
 
@@ -29,6 +31,7 @@ export interface AgentItem {
   name: string;
   role: string;
   desk: string;
+  avatar_url?: string;
   provider: "gemini" | "openrouter";
   model_id: string;
   fallback_model_id: string;
@@ -65,6 +68,20 @@ const OPENROUTER_POPULAR_MODELS = [
   { id: "perplexity/sonar-pro", label: "Perplexity • Sonar Pro" },
   { id: "qwen/qwen3-235b-a22b", label: "Qwen • Qwen3 235B" },
 ] as const;
+
+const OPENROUTER_IMAGE_MODELS = [
+  { id: "google/gemini-2.5-flash-image-preview", label: "Google • Gemini 2.5 Flash Image" },
+  { id: "google/gemini-3-pro-image-preview", label: "Google • Gemini 3 Pro Image" },
+  { id: "black-forest-labs/flux.2-pro", label: "Black Forest Labs • FLUX.2 Pro" },
+  { id: "openai/gpt-image-1", label: "OpenAI • GPT Image 1" },
+] as const;
+
+function getAgentInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "SZ";
+  if (parts.length === 1) return parts[0].slice(0, 1).toLocaleUpperCase("tr-TR");
+  return `${parts[0].slice(0, 1)}${parts[parts.length - 1].slice(0, 1)}`.toLocaleUpperCase("tr-TR");
+}
 
 const CUSTOM_SENTINEL = "__custom__";
 
@@ -110,7 +127,13 @@ export function AdminAgentsRoster({
   const [error, setError] = useState<string | null>(null);
 
   const [geminiModels, setGeminiModels] = useState<LiveGeminiModel[]>([]);
+  const [geminiImageModels, setGeminiImageModels] = useState<LiveGeminiModel[]>([]);
   const [loadingGemini, setLoadingGemini] = useState(false);
+
+  // İpek ile toplu eksik avatar üretimi state'leri (tek seferde 1 ajan)
+  const [generatingAvatars, setGeneratingAvatars] = useState(false);
+  const [avatarProgress, setAvatarProgress] = useState<string | null>(null);
+  const stopAvatarLoopRef = useRef(false);
 
   // Kart bazlı düzenleme & genişletme state'leri
   const [drafts, setDrafts] = useState<
@@ -132,13 +155,24 @@ export function AdminAgentsRoster({
   const [busyRuleKey, setBusyRuleKey] = useState<string | null>(null);
 
   const syncDraftsFromAgents = useCallback(
-    (list: AgentItem[], liveGem: LiveGeminiModel[]) => {
+    (
+      list: AgentItem[],
+      liveGem: LiveGeminiModel[],
+      liveGemImg: LiveGeminiModel[]
+    ) => {
       const next: typeof drafts = {};
       for (const a of list) {
+        const isImageAgent = a.slug.toLowerCase() === "ipek";
         const knownList =
           a.provider === "openrouter"
-            ? OPENROUTER_POPULAR_MODELS.map((m) => m.id as string)
-            : liveGem.map((m) => m.id);
+            ? [
+                ...(isImageAgent ? OPENROUTER_IMAGE_MODELS : []),
+                ...OPENROUTER_POPULAR_MODELS,
+              ].map((m) => m.id as string)
+            : [
+                ...(isImageAgent ? liveGemImg : []),
+                ...liveGem,
+              ].map((m) => m.id);
         const isKnown = a.model_id ? knownList.includes(a.model_id) : true;
         next[a.id] = {
           provider: a.provider,
@@ -166,10 +200,16 @@ export function AdminAgentsRoster({
       ]);
 
       let liveGem: LiveGeminiModel[] = [];
+      let liveGemImg: LiveGeminiModel[] = [];
       if (modelsRes && modelsRes.ok) {
-        const mj = (await modelsRes.json()) as { models?: LiveGeminiModel[] };
+        const mj = (await modelsRes.json()) as {
+          models?: LiveGeminiModel[];
+          imageModels?: LiveGeminiModel[];
+        };
         liveGem = mj.models ?? [];
+        liveGemImg = mj.imageModels ?? [];
         setGeminiModels(liveGem);
+        setGeminiImageModels(liveGemImg);
       }
 
       const aj = (await agentsRes.json()) as { agents?: AgentItem[]; error?: string };
@@ -181,7 +221,7 @@ export function AdminAgentsRoster({
       const sorted = sortAgentsByRoster(aj.agents ?? []);
       setAgents(sorted);
       onCountChange?.(sorted.length);
-      syncDraftsFromAgents(sorted, liveGem);
+      syncDraftsFromAgents(sorted, liveGem, liveGemImg);
     } catch {
       setError("Ajan kadrosu alınırken ağ hatası oluştu.");
     } finally {
@@ -191,6 +231,9 @@ export function AdminAgentsRoster({
 
   useEffect(() => {
     void loadRoster();
+    return () => {
+      stopAvatarLoopRef.current = true;
+    };
   }, [loadRoster]);
 
   const refreshGeminiModels = async () => {
@@ -200,13 +243,106 @@ export function AdminAgentsRoster({
       const res = await fetch("/api/admin/agent/models?refresh=1", {
         cache: "no-store",
       });
-      const json = (await res.json()) as { models?: LiveGeminiModel[] };
+      const json = (await res.json()) as {
+        models?: LiveGeminiModel[];
+        imageModels?: LiveGeminiModel[];
+      };
       if (res.ok && json.models) {
         setGeminiModels(json.models);
+        setGeminiImageModels(json.imageModels ?? []);
         onToast("ok", `${json.models.length} canlı Gemini modeli yenilendi.`);
       }
     } finally {
       setLoadingGemini(false);
+    }
+  };
+
+  const missingAvatarAgents = agents.filter(
+    (a) => !(typeof a.avatar_url === "string" && a.avatar_url.trim().length > 0)
+  );
+
+  const handleGenerateMissingAvatars = async () => {
+    if (generatingAvatars) {
+      stopAvatarLoopRef.current = true;
+      setAvatarProgress("Mevcut ajan tamamlandıktan sonra durduruluyor...");
+      return;
+    }
+
+    const targets = agents.filter(
+      (a) => !(typeof a.avatar_url === "string" && a.avatar_url.trim().length > 0)
+    );
+    if (targets.length === 0) {
+      onToast("ok", "Tüm ajanların avatarı zaten üretilmiş.");
+      return;
+    }
+
+    stopAvatarLoopRef.current = false;
+    setGeneratingAvatars(true);
+    setError(null);
+
+    let generatedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (stopAvatarLoopRef.current) break;
+        const target = targets[i];
+        setAvatarProgress(
+          `İpek çiziyor: ${target.name} (${i + 1}/${targets.length})...`
+        );
+
+        try {
+          const res = await fetch("/api/admin/agents/generate-avatars", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agentId: target.id }),
+          });
+          const json = (await res.json().catch(() => ({}))) as {
+            status?: string;
+            agent?: { id: string; avatar_url: string };
+            error?: string;
+          };
+
+          if (!res.ok || !json.agent?.avatar_url) {
+            failedCount += 1;
+            const errMsg = json.error ?? `${target.name} için avatar üretilemedi.`;
+            setError(errMsg);
+            onToast("err", errMsg);
+            continue;
+          }
+
+          const newAvatarUrl = json.agent.avatar_url;
+          generatedCount += 1;
+          setAgents((prev) =>
+            prev.map((a) =>
+              a.id === target.id ? { ...a, avatar_url: newAvatarUrl } : a
+            )
+          );
+        } catch {
+          failedCount += 1;
+          onToast("err", `${target.name} avatar isteğinde ağ hatası oluştu.`);
+        }
+      }
+
+      if (stopAvatarLoopRef.current) {
+        onToast(
+          "ok",
+          `Avatar üretimi durduruldu (${generatedCount} üretildi${
+            failedCount > 0 ? `, ${failedCount} hatalı` : ""
+          }).`
+        );
+      } else if (generatedCount > 0) {
+        onToast(
+          "ok",
+          `İpek ${generatedCount} ekip avatarını üretti${
+            failedCount > 0 ? ` (${failedCount} hatalı)` : ""
+          }.`
+        );
+      }
+    } finally {
+      setGeneratingAvatars(false);
+      setAvatarProgress(null);
+      stopAvatarLoopRef.current = false;
     }
   };
 
@@ -434,7 +570,35 @@ export function AdminAgentsRoster({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!generatingAvatars && missingAvatarAgents.length === 0}
+            onClick={() => void handleGenerateMissingAvatars()}
+            className={`inline-flex items-center gap-1.5 rounded-[2px] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 ${
+              generatingAvatars
+                ? "bg-red-600 text-white hover:bg-red-700"
+                : "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]"
+            }`}
+          >
+            {generatingAvatars ? (
+              <>
+                <Square className="h-3 w-3 fill-current" />
+                <span>Durdur</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3 w-3" />
+                <span>
+                  Eksik Avatarları Üret (İpek)
+                  {missingAvatarAgents.length > 0
+                    ? ` • ${missingAvatarAgents.length}`
+                    : ""}
+                </span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             disabled={loadingGemini || !geminiConfigured}
@@ -447,15 +611,22 @@ export function AdminAgentsRoster({
 
           <button
             type="button"
-            disabled={loading}
+            disabled={loading || generatingAvatars}
             onClick={() => void loadRoster()}
-            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--text-primary)] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--text-primary)] cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
             <span>Kadroyu Yenile</span>
           </button>
         </div>
       </div>
+
+      {avatarProgress && (
+        <div className="flex items-center gap-2 border-b border-[var(--grid-line)] bg-[var(--accent-soft)] px-6 py-2.5 font-mono text-xs text-[var(--accent)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+          <span>{avatarProgress}</span>
+        </div>
+      )}
 
       {error && (
         <div className="flex items-start gap-2.5 border-b border-[var(--grid-line)] bg-red-500/10 px-6 py-3.5 text-xs text-red-700 dark:text-red-300">
@@ -500,10 +671,36 @@ export function AdminAgentsRoster({
               draft.system_prompt !== agent.system_prompt ||
               draft.is_active !== agent.is_active;
 
+            const isImageAgent = agent.slug.toLowerCase() === "ipek";
             const modelOptions =
               draft.provider === "openrouter"
-                ? OPENROUTER_POPULAR_MODELS.map((m) => ({ id: m.id as string, label: m.label }))
-                : geminiModels.map((m) => ({ id: m.id, label: m.id }));
+                ? [
+                    ...(isImageAgent
+                      ? OPENROUTER_IMAGE_MODELS.map((m) => ({
+                          id: m.id as string,
+                          label: `🎨 ${m.label}`,
+                        }))
+                      : []),
+                    ...OPENROUTER_POPULAR_MODELS.map((m) => ({
+                      id: m.id as string,
+                      label: m.label,
+                    })),
+                  ]
+                : [
+                    ...(isImageAgent
+                      ? geminiImageModels.map((m) => ({
+                          id: m.id,
+                          label: `🎨 ${m.id}`,
+                        }))
+                      : []),
+                    ...geminiModels
+                      .filter(
+                        (m) =>
+                          !isImageAgent ||
+                          !geminiImageModels.some((img) => img.id === m.id)
+                      )
+                      .map((m) => ({ id: m.id, label: m.id })),
+                  ];
 
             return (
               <article
@@ -513,29 +710,46 @@ export function AdminAgentsRoster({
                 } ${!draft.is_active ? "opacity-75" : ""}`}
               >
                 <div className="space-y-5">
-                  {/* Kart Başlığı: Ajan Kimliği + Aktif/Pasif Anahtarı */}
+                  {/* Kart Başlığı: Ajan Avatar + Kimlik + Aktif/Pasif Anahtarı */}
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--grid-line)] pb-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
-                        <span className="font-bold text-[var(--accent)]">
-                          @{agent.slug}
+                    <div className="flex items-start gap-3.5">
+                      {agent.avatar_url ? (
+                        <img
+                          src={agent.avatar_url}
+                          alt={agent.name}
+                          className="h-12 w-12 shrink-0 rounded-full border border-[var(--grid-line-strong)] object-cover"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/40 bg-[var(--text-primary)] font-display text-sm font-bold tracking-wider text-[var(--bg-canvas)]"
+                        >
+                          {getAgentInitials(agent.name)}
                         </span>
-                        {agent.desk && (
-                          <>
-                            <span className="text-[var(--text-muted)]">•</span>
-                            <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)]">
-                              {agent.desk}
-                            </span>
-                          </>
-                        )}
-                        <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
-                          {agent.active_rules_count} Aktif Kural
-                        </span>
+                      )}
+
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+                          <span className="font-bold text-[var(--accent)]">
+                            @{agent.slug}
+                          </span>
+                          {agent.desk && (
+                            <>
+                              <span className="text-[var(--text-muted)]">•</span>
+                              <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                                {agent.desk}
+                              </span>
+                            </>
+                          )}
+                          <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
+                            {agent.active_rules_count} Aktif Kural
+                          </span>
+                        </div>
+                        <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                          {agent.name}
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">{agent.role}</p>
                       </div>
-                      <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                        {agent.name}
-                      </h3>
-                      <p className="text-xs text-[var(--text-secondary)]">{agent.role}</p>
                     </div>
 
                     <div className="flex items-center gap-2">

@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
 import { runAgentLLM } from "@/lib/ai/router";
+import {
+  buildArticleCoverPrompt,
+  extensionForMimeType,
+  generateImageWithIpek,
+  uploadImageToSupabaseStorage,
+} from "@/lib/ai/image-gen";
 import {
   createEmbedding,
   formatBeatMemoryContext,
@@ -819,9 +826,35 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     throw new Error(`Taslak yazı kaydedilemedi: ${insertErr?.message ?? "Bilinmeyen hata"}`);
   }
 
+  const createdArticleId = String((createdArticle as Record<string, unknown>).id ?? "");
+
+  // Makale taslağı kaydedildikten sonra İpek için otomatik 16:9 kapak görseli işi kuyruğa eklenir
+  let coverJobId: string | null = null;
+  if (createdArticleId) {
+    try {
+      const coverJob = await enqueueJob(supabase, "generate_cover_image", {
+        article_id: createdArticleId,
+        slug: uniqueSlug,
+        title: finalTitle,
+        summary: summarySimple,
+        beat,
+        desk_label: beatInfo.deskLabel,
+      });
+      coverJobId = String(coverJob.id ?? "");
+    } catch (coverQueueErr) {
+      // Kuyruğa ekleme hatası makale taslağını bozmasın; sadece logla
+      console.warn(
+        `[/api/admin/pipeline/tick] generate_cover_image kuyruğa eklenemedi (${createdArticleId}):`,
+        coverQueueErr
+      );
+    }
+  }
+
   return {
     result: {
-      message: `${effectiveAuthorName} (${beatInfo.deskLabel}) "${finalTitle}" taslağını oluşturdu (${memoryMatches.length} hafıza kaydı kullanıldı).`,
+      message: `${effectiveAuthorName} (${beatInfo.deskLabel}) "${finalTitle}" taslağını oluşturdu (${memoryMatches.length} hafıza kaydı kullanıldı)${
+        coverJobId ? " ve İpek için kapak görseli kuyruğa eklendi." : "."
+      }`,
       reporter: reporterSlug,
       agentName: effectiveAuthorName,
       beat,
@@ -831,9 +864,111 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
       embeddingGenerated: Boolean(embedding),
       usedProvider: llm.usedProvider,
       usedModel: llm.usedModel,
-      articleId: String((createdArticle as Record<string, unknown>).id ?? ""),
+      articleId: createdArticleId,
       articleTitle: finalTitle,
       articleSlug: uniqueSlug,
+      coverJobId,
+    },
+    nextJobsCreated: coverJobId ? 1 : 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// ADIM 5: generate_cover_image (İpek — 16:9 Editoryal Kapak Görseli)
+// Hata veya timeout durumunda makale taslağına dokunulmaz, yalnız iş `failed` olur.
+// ---------------------------------------------------------------------------
+async function executeGenerateCoverImage(
+  supabase: SupabaseClient,
+  payload: Record<string, unknown>
+) {
+  const articleId =
+    typeof payload.article_id === "string" ? payload.article_id.trim() : "";
+  if (!articleId) {
+    throw new Error("generate_cover_image işinde article_id eksik.");
+  }
+
+  let title = typeof payload.title === "string" ? payload.title.trim() : "";
+  let summary = typeof payload.summary === "string" ? payload.summary.trim() : "";
+  let slug = typeof payload.slug === "string" ? payload.slug.trim() : "";
+  let beat = typeof payload.beat === "string" ? payload.beat.trim() : "";
+  let deskLabel =
+    typeof payload.desk_label === "string" ? payload.desk_label.trim() : "";
+
+  if (!title || !slug) {
+    const { data: articleRow } = await supabase
+      .from("articles")
+      .select("*")
+      .eq("id", articleId)
+      .maybeSingle();
+
+    if (!articleRow) {
+      throw new Error(`Kapak üretilecek makale bulunamadı (id: ${articleId}).`);
+    }
+
+    const rec = articleRow as Record<string, unknown>;
+    if (!title && typeof rec.title === "string") title = rec.title.trim();
+    if (!slug && typeof rec.slug === "string") slug = rec.slug.trim();
+    if (!summary) {
+      const candidate = rec.summary_simple ?? rec.summary ?? rec.subtitle;
+      if (typeof candidate === "string") summary = candidate.trim();
+    }
+    if (!beat && typeof rec.beat === "string") beat = rec.beat.trim();
+  }
+
+  if (!title) {
+    throw new Error(`Makale başlığı boş olduğu için kapak görseli üretilemedi (${articleId}).`);
+  }
+
+  const prompt = buildArticleCoverPrompt({
+    title,
+    summary: summary || title,
+    beat,
+    deskLabel,
+  });
+
+  const generated = await generateImageWithIpek({
+    prompt,
+    aspectRatio: "16:9",
+  });
+
+  const safeSlug = slugifyTr(slug || title).slice(0, 64) || articleId.slice(0, 12);
+  const ext = extensionForMimeType(generated.mimeType);
+  const storagePath = `covers/${safeSlug}-${Date.now()}.${ext}`;
+
+  const uploaded = await uploadImageToSupabaseStorage(supabase, {
+    path: storagePath,
+    bytes: generated.bytes,
+    mimeType: generated.mimeType,
+  });
+
+  const { error: updateErr } = await safeAdminUpdate(supabase, "articles", articleId, {
+    cover_image_url: uploaded.publicUrl,
+    cover_image: uploaded.publicUrl,
+  });
+
+  if (updateErr) {
+    throw new Error(
+      `Kapak görseli yüklendi ancak makale kaydı güncellenemedi: ${updateErr.message}`
+    );
+  }
+
+  try {
+    revalidatePath("/", "layout");
+  } catch {
+    // Cron veya non-request ortamında revalidatePath başarısız olursa yoksay
+  }
+
+  return {
+    result: {
+      message: `${generated.agentName} "${title}" için 16:9 kapak görseli üretti ve kaydetti.`,
+      agent: generated.agentName,
+      usedProvider: generated.usedProvider,
+      usedModel: generated.usedModel,
+      appliedRulesCount: generated.appliedRulesCount,
+      articleId,
+      bucket: uploaded.bucket,
+      storagePath: uploaded.path,
+      coverImageUrl: uploaded.publicUrl,
     },
     nextJobsCreated: 0,
   };
@@ -907,6 +1042,9 @@ async function handleTick(request: Request) {
         break;
       case "write_article":
         outcome = await executeWriteArticle(supabase, payload);
+        break;
+      case "generate_cover_image":
+        outcome = await executeGenerateCoverImage(supabase, payload);
         break;
       default:
         throw new Error(`Desteklenmeyen iş türü: ${jobType}`);

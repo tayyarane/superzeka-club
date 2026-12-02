@@ -61,6 +61,7 @@ interface RawArticle {
   source_url?: string | null;
   agent_meta?: { compiledBy?: string; sources?: string[] } | null;
   cover_image?: string | null;
+  cover_image_url?: string | null;
   status?: string;
   published_at?: string | null;
   created_at?: string | null;
@@ -323,7 +324,9 @@ export function AdminDashboard({
     setArtContent(extractArticleContent(a));
     setArtSourceName(a.source_name ?? a.agent_meta?.compiledBy ?? "");
     setArtSourceUrl(a.source_url ?? "");
-    setArtCoverImage(a.cover_image ?? "/images/editorial-edge.jpg");
+    setArtCoverImage(
+      a.cover_image_url ?? a.cover_image ?? "/images/editorial-edge.jpg"
+    );
     setArtStatus(a.status === "published" ? "published" : "draft");
     setArticleFormOpen(true);
   };
@@ -350,6 +353,9 @@ export function AdminDashboard({
           source_name: artSourceName,
           source_url: artSourceUrl,
           cover_image: artCoverImage,
+          ...(artCoverImage.startsWith("http://") || artCoverImage.startsWith("https://")
+            ? { cover_image_url: artCoverImage }
+            : {}),
           status: artStatus,
         }),
       });
@@ -1142,54 +1148,70 @@ export function AdminDashboard({
                 const sec = inferArticleSection(article);
                 const aud = inferArticleAudience(article);
                 const busy = busyId === article.id;
+                const coverPreview =
+                  article.cover_image_url || article.cover_image || null;
 
                 return (
                   <div
                     key={article.id}
                     className="arch-cell flex flex-col gap-4 px-6 py-5 lg:flex-row lg:items-center lg:justify-between"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
-                        <span
-                          className={`border px-2 py-0.5 font-semibold ${
-                            isPublished
-                              ? "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                              : "border-[var(--grid-line)] bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                          }`}
-                        >
-                          {isPublished ? "Yayında" : "Taslak"}
-                        </span>
-                        <span className="border border-[var(--grid-line)] px-2 py-0.5 text-[var(--text-primary)]">
-                          {sec === "atolye" ? "Atölye" : "Nabız"}
-                        </span>
-                        <span className="text-[var(--text-muted)]">
-                          Kitle: {aud}
-                        </span>
-                        <span className="text-[var(--text-muted)]">•</span>
-                        <span className="text-[var(--text-muted)]">
-                          {formatDate(article.published_at ?? article.created_at)}
-                        </span>
-                      </div>
-
-                      <div className="mt-2 flex items-center gap-2">
-                        <h3 className="truncate font-display text-base font-bold text-[var(--text-primary)]">
-                          {article.title || "Başlıksız"}
-                        </h3>
-                        {isPublished && article.slug && (
-                          <Link
-                            href={`/${sec}/${article.slug}`}
-                            target="_blank"
-                            className="shrink-0 text-[var(--text-muted)] hover:text-[var(--accent)]"
-                            title="Canlı sayfada aç"
+                    <div className="flex min-w-0 flex-1 items-start gap-4">
+                      {coverPreview && (
+                        <img
+                          src={coverPreview}
+                          alt={article.title || "Kapak görseli"}
+                          className="hidden sm:block h-14 w-24 shrink-0 border border-[var(--grid-line)] bg-[#070709] object-cover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+                          <span
+                            className={`border px-2 py-0.5 font-semibold ${
+                              isPublished
+                                ? "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                : "border-[var(--grid-line)] bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                            }`}
                           >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </Link>
-                        )}
-                      </div>
+                            {isPublished ? "Yayında" : "Taslak"}
+                          </span>
+                          <span className="border border-[var(--grid-line)] px-2 py-0.5 text-[var(--text-primary)]">
+                            {sec === "atolye" ? "Atölye" : "Nabız"}
+                          </span>
+                          {article.cover_image_url && (
+                            <span className="border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)]">
+                              İpek Kapak
+                            </span>
+                          )}
+                          <span className="text-[var(--text-muted)]">
+                            Kitle: {aud}
+                          </span>
+                          <span className="text-[var(--text-muted)]">•</span>
+                          <span className="text-[var(--text-muted)]">
+                            {formatDate(article.published_at ?? article.created_at)}
+                          </span>
+                        </div>
 
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
-                        /{sec}/{article.slug}
-                      </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <h3 className="truncate font-display text-base font-bold text-[var(--text-primary)]">
+                            {article.title || "Başlıksız"}
+                          </h3>
+                          {isPublished && article.slug && (
+                            <Link
+                              href={`/${sec}/${article.slug}`}
+                              target="_blank"
+                              className="shrink-0 text-[var(--text-muted)] hover:text-[var(--accent)]"
+                              title="Canlı sayfada aç"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </Link>
+                          )}
+                        </div>
+
+                        <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                          /{sec}/{article.slug}
+                        </p>
+                      </div>
                     </div>
 
                     {/* Aksiyonlar */}

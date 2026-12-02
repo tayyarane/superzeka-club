@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import {
+  fetchLiveGeminiImageModels,
   fetchLiveGeminiModels,
   pickDefaultFlashModel,
 } from "@/lib/gemini-models";
@@ -26,20 +27,22 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const forceRefresh = url.searchParams.get("refresh") === "1";
 
-  const { models, error, status } = await fetchLiveGeminiModels(apiKey, {
-    forceRefresh,
-  });
+  const [{ models, error, status }, { models: imageModels }] = await Promise.all([
+    fetchLiveGeminiModels(apiKey, { forceRefresh }),
+    fetchLiveGeminiImageModels(apiKey, { forceRefresh }),
+  ]);
 
   if (error) {
     console.error("[/api/admin/agent/models GET] Gemini hatası:", error);
     return NextResponse.json(
-      { error, models: [], defaultModel: null },
+      { error, models: [], imageModels: [], defaultModel: null },
       { status: status === 401 || status === 403 ? status : 502 }
     );
   }
 
   return NextResponse.json({
     models,
+    imageModels,
     defaultModel: pickDefaultFlashModel(models),
   });
 }
