@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ArticleAuthor, NewsArticle } from "@/types/content";
 import { ModeReader } from "@/components/ModeReader";
 import { EditorialRosterBand } from "@/components/EditorialRosterBand";
+import { QuietNewsletterBar } from "@/components/QuietNewsletterBar";
 
 const LAUNCH_MANIFESTO_SLUG =
   "yayin-hayatina-basladik-gurultusuz-yapay-zeka-gazeteciligi";
@@ -20,13 +21,39 @@ export function SeamlessArticleStream({
   roster = [],
 }: SeamlessArticleStreamProps) {
   const primaryRef = useRef<HTMLDivElement | null>(null);
+  const primaryEndRef = useRef<HTMLDivElement | null>(null);
   const nextRef = useRef<HTMLDivElement | null>(null);
   const activeSlugRef = useRef<string>(article.slug);
   const nextViewTrackedRef = useRef<boolean>(false);
+  const [showNewsletterBar, setShowNewsletterBar] = useState(false);
 
   const isManifesto =
     article.slug === LAUNCH_MANIFESTO_SLUG ||
     (Boolean(article.isPinned) && article.editionCode === "MANİFESTO");
+
+  useEffect(() => {
+    setShowNewsletterBar(false);
+    if (typeof window === "undefined") return;
+
+    const sentinel = primaryEndRef.current;
+    if (!sentinel) return;
+
+    const endObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setShowNewsletterBar(true);
+            endObserver.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    endObserver.observe(sentinel);
+    return () => endObserver.disconnect();
+  }, [article.id]);
 
   useEffect(() => {
     activeSlugRef.current = article.slug;
@@ -39,6 +66,9 @@ export function SeamlessArticleStream({
     if (!primaryEl || !nextEl) return;
 
     const syncUrlTo = (target: NewsArticle, isNext: boolean) => {
+      if (isNext) {
+        setShowNewsletterBar(true);
+      }
       if (activeSlugRef.current === target.slug) return;
       activeSlugRef.current = target.slug;
 
@@ -118,6 +148,7 @@ export function SeamlessArticleStream({
             ) : undefined
           }
         />
+        <div ref={primaryEndRef} className="h-px w-full" aria-hidden="true" />
       </div>
 
       {/* Kesintisiz Akış: İnce İsviçre Çizgisi + SIRADAKİ DOSYA + İkinci Makale */}
@@ -167,6 +198,12 @@ export function SeamlessArticleStream({
           </div>
         </div>
       )}
+
+      {/* Sessiz Bülten Kancası: Yalnızca ikinci habere geçildiğinde veya makale sonuna ulaşıldığında görünür */}
+      <QuietNewsletterBar
+        visible={showNewsletterBar}
+        source={nextArticle ? "seamless_bar" : "article_end_bar"}
+      />
     </div>
   );
 }

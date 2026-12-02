@@ -6,6 +6,7 @@ import { LiveTicker } from "@/components/LiveTicker";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { getPublishedNews } from "@/lib/content-service";
+import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
 import type { LiveTickerItem } from "@/types/content";
 
 const spaceGrotesk = Space_Grotesk({
@@ -29,13 +30,43 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const siteUrl = getSiteUrl();
+const defaultOgImage = toAbsoluteUrl("/images/editorial-hero.jpg");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
     default: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
     template: "%s • SüperZeka.club",
   },
   description:
     "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+  openGraph: {
+    type: "website",
+    locale: "tr_TR",
+    url: siteUrl,
+    siteName: "SüperZeka.club",
+    title: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
+    description:
+      "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+    images: [
+      {
+        url: defaultOgImage,
+        width: 1200,
+        height: 675,
+        alt: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    site: "@superzekaclub",
+    creator: "@superzekaclub",
+    title: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
+    description:
+      "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+    images: [defaultOgImage],
+  },
 };
 
 const themeInitScript = `

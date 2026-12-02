@@ -87,6 +87,7 @@ export interface NewsArticle {
   categoryLabel?: string;
   author?: ArticleAuthor;
   publishedAt: string;
+  publishedAtIso?: string;
   publishedTime: string;
   readTimeMinutes: number;
   coverImage: string;
@@ -118,6 +119,7 @@ export interface WorkshopGuide {
   toolsNeeded: string[];
   tags?: string[];
   publishedAt: string;
+  publishedAtIso?: string;
   coverImage: string;
   coverCaption: string;
   featuredOnHome?: "life" | "maker";

@@ -59,6 +59,22 @@ create table if not exists public.subscribers (
   created_at timestamptz default now()
 );
 
+create table if not exists public.newsletter_subscribers (
+  id uuid primary key default gen_random_uuid(),
+  email text unique not null,
+  source text not null default 'site',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  email text not null,
+  topic text not null default 'Genel İletişim',
+  message text not null,
+  created_at timestamptz not null default now()
+);
+
 -- RLS Politikaları
 alter table public.articles enable row level security;
 alter table public.tools enable row level security;

@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Menu, Moon, Search, Sun, X } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
-import { JoinClubModal } from "@/components/JoinClubModal";
 import { SpotlightSearch } from "@/components/SpotlightSearch";
 
 const navItems = [
@@ -19,8 +18,18 @@ export function Header() {
   const pathname = usePathname();
   const { theme, toggleTheme, mounted } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [joinOpen, setJoinOpen] = useState(false);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+
+  const handleJoinClick = () => {
+    setMobileMenuOpen(false);
+    const target = document.getElementById("haftalik-z-raporu");
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      window.dispatchEvent(new CustomEvent("superzeka:focus-newsletter"));
+    } else {
+      window.location.hash = "haftalik-z-raporu";
+    }
+  };
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
@@ -124,7 +133,7 @@ export function Header() {
             {/* Kulübe Katıl */}
             <button
               type="button"
-              onClick={() => setJoinOpen(true)}
+              onClick={handleJoinClick}
               className="hidden sm:flex items-center bg-[var(--text-primary)] px-5 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
             >
               Kulübe Katıl
@@ -181,10 +190,7 @@ export function Header() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setJoinOpen(true);
-                }}
+                onClick={handleJoinClick}
                 className="bg-[var(--text-primary)] py-3 font-mono text-xs font-semibold uppercase text-[var(--bg-canvas)] cursor-pointer"
               >
                 Kulübe Katıl
@@ -195,7 +201,6 @@ export function Header() {
       </header>
 
       <SpotlightSearch open={spotlightOpen} onClose={() => setSpotlightOpen(false)} />
-      <JoinClubModal open={joinOpen} onClose={() => setJoinOpen(false)} />
     </>
   );
 }

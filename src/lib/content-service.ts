@@ -626,6 +626,10 @@ function mapRowToNewsArticle(
   const categoryLabel = deskLabel ? `Nabız • ${deskLabel}` : `Nabız • ${category}`;
   const author = resolveArticleAuthor(row, beat, agentLookup);
 
+  const rawDate = asString(row.published_at ?? row.created_at);
+  const parsedDate = rawDate ? new Date(rawDate) : null;
+  const publishedAtIso =
+    parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined;
   const { dateLabel, timeLabel } = formatTurkishDate(row.published_at ?? row.created_at);
 
   return {
@@ -643,6 +647,7 @@ function mapRowToNewsArticle(
     categoryLabel,
     author,
     publishedAt: dateLabel,
+    publishedAtIso,
     publishedTime: timeLabel,
     readTimeMinutes: asNumber(row.read_time_minutes ?? row.readTimeMinutes, 4),
     coverImage: asString(
@@ -687,6 +692,10 @@ function mapRowToWorkshopGuide(
   const difficulty: WorkshopGuide["difficulty"] =
     rawDiff === "Orta" || rawDiff === "İleri" ? rawDiff : "Başlangıç";
 
+  const rawDate = asString(row.published_at ?? row.created_at);
+  const parsedDate = rawDate ? new Date(rawDate) : null;
+  const publishedAtIso =
+    parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined;
   const { dateLabel } = formatTurkishDate(row.published_at ?? row.created_at);
 
   const toolsNeeded = cleanArticleTags(row.tools_needed ?? row.toolsNeeded, []);
@@ -718,6 +727,7 @@ function mapRowToWorkshopGuide(
     toolsNeeded,
     tags,
     publishedAt: dateLabel,
+    publishedAtIso,
     coverImage: asString(
       row.cover_image_url ?? row.cover_image ?? row.coverImage,
       beatInfo?.coverImage ?? FALLBACK_COVERS[index % FALLBACK_COVERS.length]
@@ -1198,4 +1208,61 @@ export async function getSearchablePublishedArticles(): Promise<SearchableArticl
       href: `/atolye/${w.slug}`,
     })),
   ];
+}
+
+export interface SitemapArticleEntry {
+  slug: string;
+  section: "nabiz" | "atolye";
+  lastModified: Date;
+  isPinned: boolean;
+}
+
+/**
+ * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri hafifçe döndürür.
+ */
+export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
+  const clients = await getReadClients();
+  if (clients.length === 0) return [];
+
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("articles")
+        .select("slug, section, category, track, is_pinned, published_at, created_at")
+        .eq("status", "published")
+        .order("published_at", { ascending: false })
+        .limit(1000);
+
+      if (error) {
+        console.error(`[content-service] sitemap (${label}) sorgu hatası:`, error.message);
+        continue;
+      }
+
+      if (data && data.length > 0) {
+        return (data as DbRow[])
+          .map((row) => {
+            const slug = asString(row.slug);
+            if (!slug) return null;
+            const section: "nabiz" | "atolye" = isWorkshopRow(row) ? "atolye" : "nabiz";
+            const rawDate = asString(row.published_at ?? row.created_at);
+            const parsed = rawDate ? new Date(rawDate) : new Date();
+            const lastModified = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+            return {
+              slug,
+              section,
+              lastModified,
+              isPinned: Boolean(row.is_pinned),
+            };
+          })
+          .filter((entry): entry is SitemapArticleEntry => entry !== null);
+      }
+
+      if (clients.length > 1 && label === "anon") continue;
+      return [];
+    } catch (err) {
+      console.error(`[content-service] sitemap (${label}) beklenmeyen hata:`, err);
+    }
+  }
+
+  return [];
 }
