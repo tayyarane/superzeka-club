@@ -84,6 +84,7 @@ create table if not exists public.agents (
   model_id text not null default 'gemini-2.5-flash',
   fallback_model_id text,
   system_prompt text not null default '',
+  avatar_url text,
   is_active boolean not null default true,
   updated_at timestamptz default now(),
   created_at timestamptz default now()
@@ -121,7 +122,18 @@ alter table public.articles
   add column if not exists source_name text,
   add column if not exists source_url text,
   add column if not exists summary text,
+  add column if not exists summary_simple text,
+  add column if not exists one_liner text,
+  add column if not exists daily_impact text,
   add column if not exists content text,
+  add column if not exists simple_content text,
+  add column if not exists technical_summary text,
+  add column if not exists technical_content text,
+  add column if not exists technical_bullets text[] default '{}',
+  add column if not exists code_snippet text,
+  add column if not exists verdict text,
+  add column if not exists x_summary text,
+  add column if not exists discussion_prompt text,
   add column if not exists audience text,
   add column if not exists embedding vector(768);
 

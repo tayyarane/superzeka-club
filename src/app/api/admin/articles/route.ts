@@ -108,47 +108,26 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
       sources: sourcesList,
       verifiedAt: "Editör Onaylı",
       xHandle: "@superzekaclub",
-      xSummary: summary || title,
+      xSummary: "",
     },
     simple: {
-      tldr: summary || title,
-      dailyImpact:
-        summary || "Günlük yaşam ve üretim akışına doğrudan katkı sunan güncel gelişme.",
+      tldr: "",
+      dailyImpact: "",
       paragraphs: paragraphs.length > 0 ? paragraphs : [summary || title],
-      tryIn30Seconds: {
-        title: "30 Saniyede Nasıl Denersin?",
-        steps: [
-          "İlgili aracı veya modeli aç.",
-          "Yazıdaki yaklaşımı kendi senaryona uygula.",
-          "Sonucu not alıp ekibinle paylaş.",
-        ],
-      },
-      keyTakeaways: [
-        summary || title,
-        `Hedef kitle: ${mapAudienceBadge(audience)}`,
-      ],
+      keyTakeaways: [],
     },
     technical: {
-      executiveSummary: technicalContent || summary || title,
+      executiveSummary: technicalContent || "",
       architectureNotes: technicalContent
         ? technicalContent
             .split(/\n+/)
             .map((line) => line.trim())
             .filter(Boolean)
-        : [summary || "Teknik değerlendirme notları eklenecek."],
-      specs: [
-        { label: "Bölüm", value: section === "atolye" ? "Atölye" : "Nabız" },
-        { label: "Hedef Kitle", value: mapAudienceBadge(audience) },
-        ...(sourceName ? [{ label: "Kaynak", value: sourceName }] : []),
-      ],
-      costAndApiAnalysis:
-        "Maliyet ve performans profili kullanım senaryosuna göre optimize edilebilir.",
-      codeOrPromptExample: {
-        label: sourceUrl ? `Kaynak Referansı (${sourceName || "Bağlantı"})` : "Editör Notu",
-        language: "text",
-        snippet: sourceUrl || summary || title,
-      },
-      builderVerdict: "Kısa bir prototiple kendi iş akışınızda doğrulayıp ölçekleyin.",
+        : [],
+      specs: [],
+      costAndApiAnalysis: "",
+      codeOrPromptExample: null,
+      builderVerdict: "",
     },
   };
 

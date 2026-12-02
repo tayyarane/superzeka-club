@@ -77,6 +77,7 @@ export async function GET() {
         fallback_model_id:
           typeof raw.fallback_model_id === "string" ? raw.fallback_model_id : "",
         system_prompt: String(raw.system_prompt ?? ""),
+        avatar_url: typeof raw.avatar_url === "string" ? raw.avatar_url.trim() : "",
         is_active: raw.is_active !== false,
         active_rules_count: activeRulesCount,
         rules,

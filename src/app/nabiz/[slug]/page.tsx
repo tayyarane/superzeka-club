@@ -33,7 +33,9 @@ export default async function NabizDetailPage({ params }: PageProps) {
       editionCode={article.editionCode}
       backHref="/nabiz"
       backLabel="Tüm Nabız Haberleri"
-      categoryLabel={`Nabız • ${article.category}`}
+      categoryLabel={
+        article.categoryLabel ?? `Nabız • ${article.deskLabel ?? article.category}`
+      }
       title={article.title}
       subtitle={article.subtitle}
       publishedAt={article.publishedAt}
@@ -41,6 +43,7 @@ export default async function NabizDetailPage({ params }: PageProps) {
       coverImage={article.coverImage}
       coverCaption={article.coverCaption}
       tags={article.tags}
+      author={article.author}
       agentMeta={article.agentMeta}
       simple={article.simple}
       technical={article.technical}

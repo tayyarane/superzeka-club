@@ -12,6 +12,15 @@ export type ToolCategory = "Sohbet" | "Kod" | "Görsel" | "Ses & Video" | "Üret
 
 export type PricingTier = "Ücretsiz" | "Freemium" | "Ücretli";
 
+export interface ArticleAuthor {
+  id?: string;
+  slug?: string;
+  name: string;
+  role?: string;
+  desk?: string;
+  avatarUrl?: string | null;
+}
+
 export interface AgentMeta {
   compiledBy: string;
   sourceCount: number;
@@ -41,7 +50,7 @@ export interface SimpleContent {
   tldr: string;
   dailyImpact: string;
   paragraphs: string[];
-  tryIn30Seconds: {
+  tryIn30Seconds?: {
     title: string;
     steps: string[];
     starterPrompt?: string;
@@ -57,11 +66,11 @@ export interface TechnicalContent {
     value: string;
   }[];
   costAndApiAnalysis: string;
-  codeOrPromptExample: {
+  codeOrPromptExample?: {
     label: string;
     language: string;
     snippet: string;
-  };
+  } | null;
   builderVerdict: string;
 }
 
@@ -72,6 +81,10 @@ export interface NewsArticle {
   title: string;
   subtitle: string;
   category: NewsCategory;
+  beat?: string;
+  deskLabel?: string;
+  categoryLabel?: string;
+  author?: ArticleAuthor;
   publishedAt: string;
   publishedTime: string;
   readTimeMinutes: number;
@@ -92,10 +105,15 @@ export interface WorkshopGuide {
   title: string;
   subtitle: string;
   track: WorkshopTrack;
+  beat?: string;
+  deskLabel?: string;
+  categoryLabel?: string;
+  author?: ArticleAuthor;
   audienceBadge: string;
   difficulty: "Başlangıç" | "Orta" | "İleri";
   duration: string;
   toolsNeeded: string[];
+  tags?: string[];
   publishedAt: string;
   coverImage: string;
   coverCaption: string;

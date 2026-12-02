@@ -12,6 +12,7 @@ interface UpdateAgentBody {
   model_id?: unknown;
   fallback_model_id?: unknown;
   system_prompt?: unknown;
+  avatar_url?: unknown;
   is_active?: unknown;
 }
 
@@ -55,6 +56,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
   if (typeof body.system_prompt === "string") {
     updatePayload.system_prompt = body.system_prompt;
+  }
+  if (typeof body.avatar_url === "string") {
+    updatePayload.avatar_url = body.avatar_url.trim() || null;
   }
   if (typeof body.is_active === "boolean") {
     updatePayload.is_active = body.is_active;

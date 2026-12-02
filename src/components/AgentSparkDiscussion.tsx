@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, MessageSquare, Pin, Send, Sparkles } from "lucide-react";
 import { AgentSpark, DiscussionComment } from "@/types/content";
+import { stripSurroundingQuotes } from "@/lib/editorial-desks";
 
 interface AgentSparkDiscussionProps {
   contentId: string;
@@ -76,26 +77,30 @@ export function AgentSparkDiscussion({
     });
   };
 
+  const cleanQuestion = stripSurroundingQuotes(spark.question || "");
+
   return (
     <section id="ajan-kivilcimi" className="border-t border-[var(--grid-line)]">
-      {/* Sabitlenmiş SüperZeka Ajanı Kıvılcımı (En Üstte) */}
-      <div className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] p-6 sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-            <Pin className="h-3.5 w-3.5" />
-            <span>{spark.contextHint}</span>
+      {/* Sabitlenmiş SüperZeka Ajanı Kıvılcımı (Yalnızca gerçek soru varsa) */}
+      {cleanQuestion && (
+        <div className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+              <Pin className="h-3.5 w-3.5" />
+              <span>{spark.contextHint}</span>
+            </div>
+            <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              {spark.promptTag}
+            </span>
           </div>
-          <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-            {spark.promptTag}
-          </span>
-        </div>
 
-        <div className="mt-4 border-l-2 border-[var(--accent)] pl-4 sm:pl-5">
-          <p className="font-display text-lg font-bold tracking-[-0.02em] leading-snug text-[var(--text-primary)] sm:text-xl">
-            &ldquo;{spark.question}&rdquo;
-          </p>
+          <div className="mt-4 border-l-2 border-[var(--accent)] pl-4 sm:pl-5">
+            <p className="font-display text-lg font-bold tracking-[-0.02em] leading-snug text-[var(--text-primary)] sm:text-xl">
+              &ldquo;{cleanQuestion}&rdquo;
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Canlı Yorum Ekleme Formu + Yorum Akışı */}
       <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">

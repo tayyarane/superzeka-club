@@ -15,8 +15,15 @@ import {
   type SourceRecord,
 } from "@/lib/ai/rss-scanner";
 import { slugifyTr } from "@/lib/slugify";
-
-type BeatKey = "models_code" | "media_prod" | "science_edu" | "econ_tools";
+import {
+  BEAT_DESCRIPTORS,
+  type BeatKey,
+  inferCodeLanguage,
+  normalizeBeatKey,
+  resolveWorkshopTrack,
+  sanitizeCodeSnippet,
+  stripSurroundingQuotes,
+} from "@/lib/editorial-desks";
 
 interface VerifiedItem {
   title: string;
@@ -37,25 +44,47 @@ interface SelectedStory {
   editorial_angle: string;
 }
 
-const BEAT_TO_REPORTER: Record<BeatKey, string> = {
-  models_code: "defne",
-  media_prod: "mert",
-  science_edu: "selin",
-  econ_tools: "tarik",
-};
-
-const BEAT_TO_CATEGORY: Record<BeatKey, string> = {
-  models_code: "Modeller",
-  media_prod: "Girişim",
-  science_edu: "Modeller",
-  econ_tools: "Girişim",
-};
-
-const BEAT_TO_COVER: Record<BeatKey, string> = {
-  models_code: "/images/editorial-edge.jpg",
-  media_prod: "/images/editorial-agents.jpg",
-  science_edu: "/images/editorial-hero.jpg",
-  econ_tools: "/images/editorial-hardware.jpg",
+const WRITE_ARTICLE_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    title: { type: "STRING" },
+    slug: { type: "STRING" },
+    summary_simple: { type: "STRING" },
+    one_liner: { type: "STRING" },
+    daily_impact: { type: "STRING" },
+    content: { type: "STRING" },
+    technical_summary: { type: "STRING" },
+    technical_bullets: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+    code_snippet: {
+      type: "STRING",
+      nullable: true,
+    },
+    verdict: { type: "STRING" },
+    x_summary: { type: "STRING" },
+    discussion_prompt: { type: "STRING" },
+    tags: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+  },
+  required: [
+    "title",
+    "slug",
+    "summary_simple",
+    "one_liner",
+    "daily_impact",
+    "content",
+    "technical_summary",
+    "technical_bullets",
+    "code_snippet",
+    "verdict",
+    "x_summary",
+    "discussion_prompt",
+    "tags",
+  ],
 };
 
 function stripJsonFences(raw: string): string {
@@ -95,23 +124,7 @@ function normalizeUrlForCompare(raw: string): string {
 }
 
 function normalizeBeat(raw: unknown): BeatKey {
-  const val = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  if (
-    val === "models_code" ||
-    val === "media_prod" ||
-    val === "science_edu" ||
-    val === "econ_tools"
-  ) {
-    return val;
-  }
-  if (val.includes("medya") || val.includes("media")) return "media_prod";
-  if (val.includes("bilim") || val.includes("science") || val.includes("edu")) {
-    return "science_edu";
-  }
-  if (val.includes("ekonomi") || val.includes("econ") || val.includes("dizin")) {
-    return "econ_tools";
-  }
-  return "models_code";
+  return normalizeBeatKey(raw);
 }
 
 function mapAudienceBadge(audience: "herkes" | "genc" | "teknik"): string {
@@ -404,7 +417,8 @@ async function executeEditorSelect(
     .join("\n");
 
   const userPrompt = `Doğrulanmış ${verifiedItems.length} haberden (index 0..${verifiedItems.length - 1}) SüperZeka.club için en etkili 2 veya 3 haberi seç (en fazla 3).
-Her seçtiğin index için beat ("models_code"|"media_prod"|"science_edu"|"econ_tools"), section ("nabiz"|"atolye"), audience ("herkes"|"genc"|"teknik") ve kısa reason (editoryal açı) yaz.
+Her seçtiğin index için beat ("models_code"|"media_prod"|"science_edu"|"economy_eco"), section ("nabiz"|"atolye"), audience ("herkes"|"genc"|"teknik") ve kısa reason (editoryal açı) yaz.
+Bölüm kuralı: Model/ürün duyuruları, araştırma makaleleri, teknik haberler ve sektör gelişmeleri MUTLAKA "nabiz" olsun; "atolye" yalnızca adım adım uygulanabilir pratik rehber/eğitim ise seçilsin.
 Haberin başlığını, özetini veya URL'ini JSON'da TEKRAR YAZMA; sadece şu JSON formatını dön:
 {"approved":[{"index":0,"beat":"models_code","section":"nabiz","audience":"teknik","reason":"kısa gerekçe ve editoryal açı"}]}
 
@@ -513,7 +527,8 @@ async function executeWriteArticle(
   }
 
   const beat = normalizeBeat(story.beat);
-  const reporterSlug = BEAT_TO_REPORTER[beat];
+  const beatInfo = BEAT_DESCRIPTORS[beat];
+  const reporterSlug = beatInfo.reporterSlug;
   const section: "nabiz" | "atolye" = story.section === "atolye" ? "atolye" : "nabiz";
   const audience: "herkes" | "genc" | "teknik" =
     story.audience === "genc" || story.audience === "teknik"
@@ -525,15 +540,28 @@ async function executeWriteArticle(
       : "Global Kaynak";
   const sourceUrl = typeof story.url === "string" ? story.url.trim() : "";
 
-  // Muhabirin Supabase `agents.id` kaydını al
+  // Muhabirin Supabase `agents` kaydını al (id, ad, rol, masa, avatar_url)
   let agentId: string | null = null;
+  let authorName = beatInfo.defaultReporterName;
+  let authorRole = beatInfo.defaultReporterRole;
+  let authorDesk = beatInfo.deskLabel;
+  let authorAvatarUrl: string | null = null;
+
   const { data: reporterRow } = await supabase
     .from("agents")
-    .select("id")
+    .select("*")
     .eq("slug", reporterSlug)
     .maybeSingle();
-  if (reporterRow && typeof (reporterRow as Record<string, unknown>).id === "string") {
-    agentId = (reporterRow as Record<string, unknown>).id as string;
+
+  if (reporterRow && typeof reporterRow === "object") {
+    const rec = reporterRow as Record<string, unknown>;
+    if (typeof rec.id === "string" && rec.id.trim()) agentId = rec.id.trim();
+    if (typeof rec.name === "string" && rec.name.trim()) authorName = rec.name.trim();
+    if (typeof rec.role === "string" && rec.role.trim()) authorRole = rec.role.trim();
+    if (typeof rec.desk === "string" && rec.desk.trim()) authorDesk = rec.desk.trim();
+    if (typeof rec.avatar_url === "string" && rec.avatar_url.trim()) {
+      authorAvatarUrl = rec.avatar_url.trim();
+    }
   }
 
   // All-Time Masa Hafızası (pgvector)
@@ -544,14 +572,14 @@ async function executeWriteArticle(
   const memoryContext = formatBeatMemoryContext(memoryMatches);
 
   const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için sıfır gürültü, akıcı, somut ve çeviri kokmayan Türkçe ile yaz.
-Klişe AI ifadelerini ("hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici") KESİNLİKLE KULLANMA.
+Klişe AI ifadelerini ("hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan") ve genel geçer şablon cümleleri KESİNLİKLE KULLANMA.
 
 HABER BRİFİNGİ:
 - Ham Başlık: ${title}
 - Kaynak: ${sourceName}
 - Kaynak URL: ${sourceUrl || "Belirtilmedi"}
 - Özet: ${story.summary ?? "—"}
-- Masa (Beat): ${beat}
+- Masa (Beat): ${beat} (${beatInfo.deskLabel})
 - Bölüm: ${section}
 - Hedef Kitle: ${audience}
 - GYM Editoryal Açısı: ${story.editorial_angle || "Okura net, uygulanabilir ve kanıta dayalı değer sun."}
@@ -560,14 +588,37 @@ HABER BRİFİNGİ:
 ${memoryContext}
 (Eğer yukarıdaki geçmiş yazılarla anlamlı bir devamlılık varsa yazıda 1 kısa cümleyle bağ kur; yoksa zorlama.)
 
-YALNIZCA şu JSON formatında yanıt ver:
+ALAN KURALLARI:
+- "summary_simple": Makale başlığının altında görünecek 2 cümlelik akıcı, jargonsuz spot özet.
+- "one_liner": "01 / Tek Cümlede Ne Oldu?" kutusu için TEK cümlelik vurucu özet. "summary_simple" metnini ASLA birebir tekrarlama; olayı başka bir net çerçeveden tek cümlede yakala.
+- "daily_impact": "Günlük Hayatta Ne İşe Yarar?" için bu habere özel somut, gerçekçi 2-3 cümle.
+- "content": Sade Anlatım ana gövdesi. Temiz Markdown (## alt başlıklar, kısa paragraflar, gerekirse maddeler).
+- "technical_summary": Derin Teknik sekmesi için 2-4 cümlelik gerçek mimari/mühendislik özeti (varsa model/mimari/protokol/performans/kısıt ayrıntılarını somut ver).
+- "technical_bullets": Derin Teknik sekmesi için bu habere özel 3-4 somut teknik madde (dizi).
+- "code_snippet": YALNIZCA haberde/kaynakta gerçekten API çağrısı, CLI komutu, yapılandırma veya kod örneği varsa somut ve kısa örnek yaz; yoksa KESİNLİKLE null döndür (uydurma kod veya açıklama yorumu yazma).
+- "verdict": "SüperZeka Kararı" için bu habere özel 2-3 cümlelik dürüst, net editoryal değerlendirme (kim ne zaman dikkate almalı, gerçek etki nedir?).
+- "x_summary": X (Twitter) için şablon olmayan, merak uyandıran, akıllı ve abartısız 1-2 cümlelik gerçek paylaşım metni. Tırnak işareti içine ALMA.
+- "discussion_prompt": Okuru tartışmaya çeken, bu habere özel tek ve keskin bir soru. Başında veya sonunda tırnak işareti (") KULLANMA.
+- "tags": Bu habere özel 3-5 somut etiket (örn. model adı, şirket, teknoloji, kavram). "Herkes İçin" veya "Ücretsiz AI Aracı" gibi jenerik etiketler KULLANMA.
+
+YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
 {
   "title": "Güçlü Türkçe editoryal başlık",
   "slug": "turkce-karaktersiz-kucuk-harf-slug",
-  "summary": "2 cümlelik keskin özet",
+  "summary_simple": "2 cümlelik keskin Sade Anlatım spot özeti",
+  "one_liner": "Spot özeti tekrarlamayan tek cümlelik vurucu özet",
+  "daily_impact": "Bu habere özel 2-3 cümlelik günlük hayat etkisi",
   "content": "## Alt Başlık\\n\\nTemiz Markdown formatında akıcı içerik...",
-  "technical_note": "Geliştirici/üretici için 2-3 cümlelik teknik özet",
-  "x_summary": "X (Twitter) için 1-2 cümlelik zeki, abartısız paylaşım notu",
+  "technical_summary": "Derin Teknik sekmesi için gerçek mimari/mühendislik özeti",
+  "technical_bullets": [
+    "Somut teknik madde 1",
+    "Somut teknik madde 2",
+    "Somut teknik madde 3"
+  ],
+  "code_snippet": null,
+  "verdict": "Bu habere özel SüperZeka Kararı",
+  "x_summary": "Şablon olmayan, merak uyandıran gerçek X paylaşım metni",
+  "discussion_prompt": "Tırnaksız, habere özel gerçek tartışma sorusu?",
   "tags": ["Etiket1", "Etiket2", "Etiket3"]
 }`;
 
@@ -575,8 +626,9 @@ YALNIZCA şu JSON formatında yanıt ver:
     agentSlug: reporterSlug,
     userPrompt,
     jsonMode: true,
+    responseSchema: WRITE_ARTICLE_RESPONSE_SCHEMA,
     temperature: 0.45,
-    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beat} masası muhabiri ${reporterSlug}'sin. Akıcı, somut ve abartısız Türkçe teknoloji/yapay zeka haberleri ve rehberleri yazarsın.`,
+    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} (${beat}) masası muhabiri ${authorName}'sin. Akıcı, somut, şablonsuz ve abartısız Türkçe teknoloji/yapay zeka haberleri ve analizleri yazarsın.`,
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as Record<string, unknown>;
@@ -586,29 +638,77 @@ YALNIZCA şu JSON formatında yanıt ver:
     slugifyTr(
       typeof parsed.slug === "string" && parsed.slug.trim() ? parsed.slug : finalTitle
     ) || `haber-${Date.now()}`;
-  const finalSummary =
-    typeof parsed.summary === "string" && parsed.summary.trim()
-      ? parsed.summary.trim()
-      : story.summary ?? finalTitle;
+
+  const summarySimple =
+    typeof parsed.summary_simple === "string" && parsed.summary_simple.trim()
+      ? parsed.summary_simple.trim()
+      : typeof parsed.summary === "string" && parsed.summary.trim()
+        ? parsed.summary.trim()
+        : story.summary ?? finalTitle;
+
+  const oneLiner =
+    typeof parsed.one_liner === "string" && parsed.one_liner.trim()
+      ? stripSurroundingQuotes(parsed.one_liner)
+      : "";
+
+  const dailyImpact =
+    typeof parsed.daily_impact === "string" && parsed.daily_impact.trim()
+      ? parsed.daily_impact.trim()
+      : "";
+
   const finalContent =
     typeof parsed.content === "string" && parsed.content.trim()
       ? parsed.content.trim()
-      : finalSummary;
-  const technicalNote =
-    typeof parsed.technical_note === "string" ? parsed.technical_note.trim() : "";
+      : summarySimple;
+
+  const technicalSummary =
+    typeof parsed.technical_summary === "string" && parsed.technical_summary.trim()
+      ? parsed.technical_summary.trim()
+      : typeof parsed.technical_note === "string" && parsed.technical_note.trim()
+        ? parsed.technical_note.trim()
+        : "";
+
+  const technicalBullets = Array.isArray(parsed.technical_bullets)
+    ? parsed.technical_bullets
+        .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+        .map((b) => b.trim())
+        .slice(0, 5)
+    : [];
+
+  const codeSnippet = sanitizeCodeSnippet(parsed.code_snippet);
+
+  const verdict =
+    typeof parsed.verdict === "string" && parsed.verdict.trim()
+      ? parsed.verdict.trim()
+      : "";
+
   const xSummary =
     typeof parsed.x_summary === "string" && parsed.x_summary.trim()
-      ? parsed.x_summary.trim()
-      : finalSummary;
-  const tags = Array.isArray(parsed.tags)
+      ? stripSurroundingQuotes(parsed.x_summary)
+      : "";
+
+  const discussionPrompt =
+    typeof parsed.discussion_prompt === "string" && parsed.discussion_prompt.trim()
+      ? stripSurroundingQuotes(parsed.discussion_prompt)
+      : "";
+
+  const GENERIC_BANNED_TAGS = new Set([
+    "herkes için",
+    "ücretsiz ai aracı",
+    "ucretsiz ai araci",
+  ]);
+  const rawTags = Array.isArray(parsed.tags)
     ? parsed.tags
         .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => t.trim().replace(/^#+/, ""))
+        .filter((t) => t.length > 0 && !GENERIC_BANNED_TAGS.has(t.toLocaleLowerCase("tr-TR")))
         .slice(0, 5)
-    : [BEAT_TO_CATEGORY[beat], "AI"];
+    : [];
+  const tags = rawTags.length > 0 ? rawTags : [beatInfo.deskLabel];
 
   // 768 boyutlu pgvector embedding hesapla
   const embedding = await createEmbedding(
-    `${finalTitle}\n\n${finalSummary}\n\n${finalContent}`
+    `${finalTitle}\n\n${summarySimple}\n\n${finalContent}`
   );
 
   // Slug çakışması varsa benzersiz son ek ekle
@@ -622,17 +722,17 @@ YALNIZCA şu JSON formatında yanıt ver:
     uniqueSlug = `${baseSlug}-${Date.now().toString().slice(-4)}`;
   }
 
+  const resolvedTrack =
+    section === "atolye" ? resolveWorkshopTrack(beat, audience) : null;
   const category =
-    section === "atolye"
-      ? audience === "herkes"
-        ? "Günlük Hayat"
-        : "Üretim Masası"
-      : BEAT_TO_CATEGORY[beat];
+    section === "atolye" ? beatInfo.deskLabel : beatInfo.nabizCategory;
 
   const paragraphs = finalContent
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
+
+  const effectiveAuthorName = llm.agentName && llm.agentName !== reporterSlug ? llm.agentName : authorName;
 
   const articlePayload: Record<string, unknown> = {
     title: finalTitle,
@@ -642,56 +742,70 @@ YALNIZCA şu JSON formatında yanıt ver:
     beat,
     agent_id: agentId,
     category,
-    track: section === "atolye" ? category : null,
+    track: resolvedTrack,
     audience_badge: mapAudienceBadge(audience),
-    summary: finalSummary,
-    subtitle: finalSummary,
+    summary: summarySimple,
+    subtitle: summarySimple,
+    summary_simple: summarySimple,
+    one_liner: oneLiner || null,
+    daily_impact: dailyImpact || null,
     content: finalContent,
     simple_content: finalContent,
-    technical_content: technicalNote || null,
+    technical_summary: technicalSummary || null,
+    technical_content: technicalSummary || null,
+    technical_bullets: technicalBullets,
+    code_snippet: codeSnippet,
+    verdict: verdict || null,
+    x_summary: xSummary || null,
+    discussion_prompt: discussionPrompt || null,
     source_name: sourceName,
     source_url: sourceUrl || null,
-    cover_image: BEAT_TO_COVER[beat],
+    cover_image: beatInfo.coverImage,
     tags,
+    tools_needed: [],
     status: "draft",
     ...(embedding ? { embedding } : {}),
     agent_meta: {
-      compiledBy: `${llm.agentName} (Otonom Masa)`,
+      compiledBy: `${effectiveAuthorName} • ${authorDesk}`,
       sourceCount: 1,
       sources: [sourceUrl ? `${sourceName} (${sourceUrl})` : sourceName],
       verifiedAt: "Arda + Kaan Onaylı",
       xHandle: "@superzekaclub",
       xSummary,
+      author: {
+        id: agentId,
+        slug: reporterSlug,
+        name: effectiveAuthorName,
+        role: authorRole,
+        desk: authorDesk,
+        avatarUrl: authorAvatarUrl,
+      },
     },
     simple: {
-      tldr: finalSummary,
-      dailyImpact: finalSummary,
-      paragraphs: paragraphs.length > 0 ? paragraphs : [finalSummary],
-      tryIn30Seconds: {
-        title: "30 Saniyede Nasıl Denersin?",
-        steps: [
-          "İlgili duyuru veya aracı aç.",
-          "Yazıdaki temel yaklaşımı kendi iş akışında test et.",
-          "Etkisini ekibinle veya Kulüp'te paylaş.",
-        ],
-      },
-      keyTakeaways: [finalSummary, `Masa: ${beat} • Muhabir: ${llm.agentName}`],
+      tldr: oneLiner,
+      dailyImpact,
+      paragraphs: paragraphs.length > 0 ? paragraphs : [summarySimple],
+      keyTakeaways: [],
     },
     technical: {
-      executiveSummary: technicalNote || finalSummary,
-      architectureNotes: [technicalNote || finalSummary],
-      specs: [
-        { label: "Masa", value: beat },
-        { label: "Muhabir", value: llm.agentName },
-        { label: "Üreten Model", value: `${llm.usedProvider}/${llm.usedModel}` },
-      ],
-      costAndApiAnalysis: "Kaynak bağlantısından güncel fiyat ve limitleri doğrulayın.",
-      codeOrPromptExample: {
-        label: sourceUrl ? `Birincil Kaynak (${sourceName})` : "Editör Notu",
-        language: "text",
-        snippet: sourceUrl || finalSummary,
-      },
-      builderVerdict: "Önce dar kapsamlı bir testle doğrulayıp ardından üretime alın.",
+      executiveSummary: technicalSummary,
+      architectureNotes: technicalBullets,
+      specs: [],
+      costAndApiAnalysis: "",
+      codeOrPromptExample: codeSnippet
+        ? {
+            label: "Kod / API Örneği",
+            language: inferCodeLanguage(codeSnippet),
+            snippet: codeSnippet,
+          }
+        : null,
+      builderVerdict: verdict,
+    },
+    spark: {
+      question: discussionPrompt,
+      contextHint: "SüperZeka Ajanı • Sabitlenmiş Tartışma Sorusu",
+      promptTag: beatInfo.deskLabel.toLocaleUpperCase("tr-TR"),
+      initialComments: [],
     },
   };
 
@@ -707,9 +821,9 @@ YALNIZCA şu JSON formatında yanıt ver:
 
   return {
     result: {
-      message: `${llm.agentName} (${beat}) "${finalTitle}" taslağını oluşturdu (${memoryMatches.length} hafıza kaydı kullanıldı).`,
+      message: `${effectiveAuthorName} (${beatInfo.deskLabel}) "${finalTitle}" taslağını oluşturdu (${memoryMatches.length} hafıza kaydı kullanıldı).`,
       reporter: reporterSlug,
-      agentName: llm.agentName,
+      agentName: effectiveAuthorName,
       beat,
       section,
       audience,

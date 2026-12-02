@@ -25,7 +25,7 @@ export async function safeAdminInsert(
 ) {
   const payload: DbPayload = { ...initialPayload };
 
-  for (let attempt = 0; attempt < 12; attempt += 1) {
+  for (let attempt = 0; attempt < 25; attempt += 1) {
     const result = await supabase.from(table).insert(payload).select("*").single();
     if (!result.error) return result;
 
@@ -52,7 +52,7 @@ export async function safeAdminUpdate(
 ) {
   const payload: DbPayload = { ...initialPayload };
 
-  for (let attempt = 0; attempt < 12; attempt += 1) {
+  for (let attempt = 0; attempt < 25; attempt += 1) {
     const result = await supabase
       .from(table)
       .update(payload)

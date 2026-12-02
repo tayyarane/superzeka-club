@@ -27,20 +27,26 @@ export default async function AtolyeDetailPage({ params }: PageProps) {
     notFound();
   }
 
+  const resolvedTags =
+    guide.tags && guide.tags.length > 0 ? guide.tags : guide.toolsNeeded;
+
   return (
     <ModeReader
       contentId={guide.id}
       editionCode={guide.editionCode}
       backHref="/atolye"
       backLabel="Tüm Atölye Rehberleri"
-      categoryLabel={`Atölye • ${guide.track}`}
+      categoryLabel={
+        guide.categoryLabel ?? `Atölye • ${guide.deskLabel ?? guide.track}`
+      }
       title={guide.title}
       subtitle={guide.subtitle}
       publishedAt={guide.publishedAt}
       metaBadge={`${guide.duration} • ${guide.difficulty}`}
       coverImage={guide.coverImage}
       coverCaption={guide.coverCaption}
-      tags={[guide.audienceBadge, ...guide.toolsNeeded]}
+      tags={resolvedTags}
+      author={guide.author}
       agentMeta={guide.agentMeta}
       simple={guide.simple}
       technical={guide.technical}

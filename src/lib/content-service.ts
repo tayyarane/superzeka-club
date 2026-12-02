@@ -1,6 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import {
+  BEAT_DESCRIPTORS,
+  type BeatKey,
+  inferCodeLanguage,
+  parseBeatKey,
+  resolveWorkshopTrack,
+  sanitizeCodeSnippet,
+  stripSurroundingQuotes,
+} from "@/lib/editorial-desks";
 import { newsArticles as mockNewsArticles } from "@/data/nabiz";
 import { workshopGuides as mockWorkshopGuides } from "@/data/atolye";
 import { aiTools as mockAiTools } from "@/data/dizin";
@@ -8,6 +17,7 @@ import {
   AgentMeta,
   AgentSpark,
   AiTool,
+  ArticleAuthor,
   NewsArticle,
   NewsCategory,
   PricingTier,
@@ -15,10 +25,14 @@ import {
   TechnicalContent,
   ToolCategory,
   WorkshopGuide,
-  WorkshopTrack,
 } from "@/types/content";
 
 type DbRow = Record<string, unknown>;
+
+interface AgentLookup {
+  byId: Map<string, ArticleAuthor>;
+  bySlug: Map<string, ArticleAuthor>;
+}
 
 const VALID_NEWS_CATEGORIES: NewsCategory[] = [
   "Modeller",
@@ -43,6 +57,67 @@ const FALLBACK_COVERS = [
   "/images/editorial-hero.jpg",
   "/images/editorial-hardware.jpg",
 ];
+
+const PLACEHOLDER_DAILY_IMPACTS = new Set([
+  "günlük iş akışında zaman kazandıran ve doğrudan uygulanabilir pratik bir yapay zeka gelişmesi.",
+  "günlük yaşam ve üretim akışına doğrudan katkı sunan güncel gelişme.",
+]);
+
+const PLACEHOLDER_TRY_STEPS = new Set([
+  "ilgili duyuru veya aracı aç.",
+  "yazıdaki temel yaklaşımı kendi iş akışında test et.",
+  "etkisini ekibinle veya kulüp'te paylaş.",
+  "kullandığın güncel yapay zeka aracını aç.",
+  "bu içerikteki temel yaklaşımı kendi günlük senaryona uyarla.",
+  "çıktıyı küçük bir testle doğrula ve iş akışına ekle.",
+  "ilgili aracı veya modeli aç.",
+  "yazıdaki yaklaşımı kendi senaryona uygula.",
+  "sonucu not alıp ekibinle paylaş.",
+]);
+
+const PLACEHOLDER_TAKEAWAYS = new Set([
+  "jargonsuz özet ile hızlı kavrama.",
+  "gerçek hayat ve üretim odaklı doğrudan kullanım.",
+  "süperzeka ajanı tarafından çoklu kaynaktan teyit edildi.",
+]);
+
+const PLACEHOLDER_ARCH_NOTES = new Set([
+  "üretim ortamında gecikme, maliyet ve doğrulama dengesi ön planda tutulmalıdır.",
+  "yapılandırılmış çıktı şemaları ve kaynak doğrulaması önerilir.",
+  "teknik değerlendirme notları eklenecek.",
+]);
+
+const PLACEHOLDER_COST_ANALYSIS = new Set([
+  "hibrit model yönlendirmesi (rutin işler için küçük/hızlı modeller, derin analiz için üst modeller) ile api maliyeti optimize edilebilir.",
+  "kaynak bağlantısından güncel fiyat ve limitleri doğrulayın.",
+  "maliyet ve performans profili kullanım senaryosuna göre optimize edilebilir.",
+]);
+
+const PLACEHOLDER_VERDICTS = new Set([
+  "hızlı bir prototip ile kendi veri setinizde ölçüm yaparak üretime geçin.",
+  "önce dar kapsamlı bir testle doğrulayıp ardından üretime alın.",
+  "kısa bir prototiple kendi iş akışınızda doğrulayıp ölçekleyin.",
+]);
+
+const PLACEHOLDER_SPEC_LABELS = new Set([
+  "kaynak durumu",
+  "okuma katmanı",
+  "masa",
+  "muhabir",
+  "üreten model",
+  "bölüm",
+  "hedef kitle",
+]);
+
+const GENERIC_PLACEHOLDER_TAGS = new Set([
+  "herkes için",
+  "ücretsiz ai aracı",
+  "ucretsiz ai araci",
+]);
+
+function normalizeCompare(val: string): string {
+  return val.replace(/\s+/g, " ").trim().toLocaleLowerCase("tr-TR");
+}
 
 function asString(val: unknown, fallback = ""): string {
   return typeof val === "string" && val.trim().length > 0 ? val.trim() : fallback;
@@ -101,9 +176,14 @@ function formatTurkishDate(raw: unknown): { dateLabel: string; timeLabel: string
 
 function isWorkshopRow(row: DbRow): boolean {
   const section = asString(row.section ?? row.type ?? row.kind).toLocaleLowerCase("tr-TR");
-  const category = asString(row.category).toLocaleLowerCase("tr-TR");
-  const track = asString(row.track);
-
+  if (
+    section === "nabiz" ||
+    section === "nabız" ||
+    section === "news" ||
+    section === "haber"
+  ) {
+    return false;
+  }
   if (
     section === "atolye" ||
     section === "atölye" ||
@@ -113,6 +193,8 @@ function isWorkshopRow(row: DbRow): boolean {
   ) {
     return true;
   }
+
+  const category = asString(row.category).toLocaleLowerCase("tr-TR");
   if (
     category === "günlük hayat" ||
     category === "üretim masası" ||
@@ -122,30 +204,147 @@ function isWorkshopRow(row: DbRow): boolean {
   ) {
     return true;
   }
-  return track.length > 0;
+  return asString(row.track).length > 0;
 }
 
-function buildAgentMeta(row: DbRow, fallbackTitle: string): AgentMeta {
+function cleanArticleTags(raw: unknown, fallback: string[] = []): string[] {
+  const items = asStringArray(raw, [])
+    .map((t) => t.replace(/^#+/, "").trim())
+    .filter((t) => t.length > 0 && !GENERIC_PLACEHOLDER_TAGS.has(normalizeCompare(t)));
+  const unique = Array.from(new Set(items));
+  return unique.length > 0 ? unique : fallback;
+}
+
+async function fetchAgentLookup(): Promise<AgentLookup> {
+  const byId = new Map<string, ArticleAuthor>();
+  const bySlug = new Map<string, ArticleAuthor>();
+
+  try {
+    const supabase = await getSupabaseAdminClient();
+    if (!supabase) return { byId, bySlug };
+
+    const { data, error } = await supabase.from("agents").select("*");
+    if (error || !Array.isArray(data)) {
+      if (error) {
+        console.warn("[content-service] agents sorgu uyarısı:", error.message);
+      }
+      return { byId, bySlug };
+    }
+
+    for (const raw of data as DbRow[]) {
+      const id = asString(raw.id);
+      const slug = asString(raw.slug).toLowerCase();
+      const name = asString(raw.name);
+      if (!name) continue;
+
+      const author: ArticleAuthor = {
+        id: id || undefined,
+        slug: slug || undefined,
+        name,
+        role: asString(raw.role ?? raw.title) || undefined,
+        desk: asString(raw.desk ?? raw.department) || undefined,
+        avatarUrl: asString(raw.avatar_url) || null,
+      };
+
+      if (id) byId.set(id, author);
+      if (slug) bySlug.set(slug, author);
+    }
+  } catch (err) {
+    console.warn("[content-service] agents yükleme uyarısı:", err);
+  }
+
+  return { byId, bySlug };
+}
+
+function resolveArticleAuthor(
+  row: DbRow,
+  beat: BeatKey | null,
+  agentLookup: AgentLookup
+): ArticleAuthor | undefined {
+  const beatInfo = beat ? BEAT_DESCRIPTORS[beat] : null;
+  const meta = asRecord(row.agent_meta ?? row.agentMeta);
+  const metaAuthor = asRecord(meta?.author);
+
+  const agentId = asString(row.agent_id);
+  const metaSlug = asString(metaAuthor?.slug).toLowerCase();
+  const beatSlug = beatInfo?.reporterSlug ?? "";
+
+  const dbAuthor =
+    (agentId ? agentLookup.byId.get(agentId) : undefined) ??
+    (metaSlug ? agentLookup.bySlug.get(metaSlug) : undefined) ??
+    (beatSlug ? agentLookup.bySlug.get(beatSlug) : undefined);
+
+  if (dbAuthor) {
+    return {
+      ...dbAuthor,
+      desk: dbAuthor.desk || beatInfo?.deskLabel,
+      role: dbAuthor.role || beatInfo?.defaultReporterRole,
+      avatarUrl: dbAuthor.avatarUrl || asString(metaAuthor?.avatarUrl ?? metaAuthor?.avatar_url) || null,
+    };
+  }
+
+  const metaAuthorName = asString(metaAuthor?.name);
+  if (metaAuthorName) {
+    return {
+      id: asString(metaAuthor?.id) || undefined,
+      slug: metaSlug || undefined,
+      name: metaAuthorName,
+      role: asString(metaAuthor?.role) || beatInfo?.defaultReporterRole,
+      desk: asString(metaAuthor?.desk) || beatInfo?.deskLabel,
+      avatarUrl: asString(metaAuthor?.avatarUrl ?? metaAuthor?.avatar_url) || null,
+    };
+  }
+
+  if (beatInfo) {
+    return {
+      slug: beatInfo.reporterSlug,
+      name: beatInfo.defaultReporterName,
+      role: beatInfo.defaultReporterRole,
+      desk: beatInfo.deskLabel,
+      avatarUrl: null,
+    };
+  }
+
+  return undefined;
+}
+
+function buildAgentMeta(row: DbRow, author?: ArticleAuthor): AgentMeta {
   const meta = asRecord(row.agent_meta ?? row.agentMeta);
   const sourceName = asString(row.source_name);
   const sourceUrl = asString(row.source_url);
   const fallbackSources = sourceName
     ? [sourceUrl ? `${sourceName} (${sourceUrl})` : sourceName]
-    : ["SüperZeka Editoryal Masası", "Global AI Kaynakları"];
+    : ["SüperZeka Editoryal Masası"];
   const sources = asStringArray(meta?.sources ?? row.sources, fallbackSources);
+
+  const authorCompiledBy = author
+    ? author.desk
+      ? `${author.name} • ${author.desk}`
+      : author.name
+    : "";
+
+  const rawXSummary = stripSurroundingQuotes(
+    asString(row.x_summary ?? meta?.xSummary ?? meta?.x_summary ?? row.twitter_summary)
+  );
+  const xSummary = rawXSummary.includes("Sade anlatım ve derin teknik analiz SüperZeka.club'da.")
+    ? ""
+    : rawXSummary;
+
   return {
-    compiledBy: asString(
-      meta?.compiledBy ?? meta?.compiled_by ?? row.compiled_by ?? sourceName,
-      "SüperZeka Ajanı"
+    compiledBy:
+      authorCompiledBy ||
+      asString(
+        meta?.compiledBy ?? meta?.compiled_by ?? row.compiled_by ?? sourceName,
+        "SüperZeka Ajanı"
+      ),
+    sourceCount: asNumber(
+      meta?.sourceCount ?? meta?.source_count ?? row.source_count,
+      sources.length
     ),
-    sourceCount: asNumber(meta?.sourceCount ?? meta?.source_count ?? row.source_count, sources.length),
     sources,
     verifiedAt: asString(meta?.verifiedAt ?? meta?.verified_at, "Doğrulandı"),
     xHandle: asString(meta?.xHandle ?? meta?.x_handle, "@superzekaclub"),
-    xSummary: asString(
-      meta?.xSummary ?? meta?.x_summary ?? row.x_summary ?? row.twitter_summary,
-      `${fallbackTitle} — Sade anlatım ve derin teknik analiz SüperZeka.club'da.`
-    ),
+    xSummary,
   };
 }
 
@@ -153,42 +352,105 @@ function buildSimpleContent(row: DbRow, subtitle: string): SimpleContent {
   const simple = asRecord(row.simple ?? row.simple_content_json);
   const rawBody = asString(row.simple_content ?? row.content_simple ?? row.content ?? row.body);
   const fallbackParagraphs = rawBody
-    ? rawBody.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
-    : [subtitle || "Bu içeriğin sade özeti SüperZeka editörleri tarafından derlendi."];
+    ? rawBody
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : subtitle
+      ? [subtitle]
+      : [];
 
+  const normalizedSubtitle = normalizeCompare(subtitle);
+
+  // "01 / Tek Cümlede Ne Oldu?" — öncelik `one_liner`, üstteki özetin birebir tekrarını engelle
+  const rawOneLiner = stripSurroundingQuotes(
+    asString(row.one_liner ?? simple?.oneLiner ?? simple?.one_liner ?? simple?.tldr ?? row.tldr)
+  );
+  const tldr =
+    rawOneLiner && normalizeCompare(rawOneLiner) !== normalizedSubtitle ? rawOneLiner : "";
+
+  // "Günlük Hayatta Ne İşine Yarar?" — sahte fallback ve özet tekrarını temizle
+  const rawDailyImpact = asString(
+    row.daily_impact ?? simple?.dailyImpact ?? simple?.daily_impact
+  );
+  const normalizedDaily = normalizeCompare(rawDailyImpact);
+  const dailyImpact =
+    rawDailyImpact &&
+    !PLACEHOLDER_DAILY_IMPACTS.has(normalizedDaily) &&
+    normalizedDaily !== normalizedSubtitle &&
+    normalizedDaily !== normalizeCompare(tldr)
+      ? rawDailyImpact
+      : "";
+
+  // 30 Saniyede Nasıl Denersin? — sadece gerçek adım varsa göster
   const tryObj = asRecord(simple?.tryIn30Seconds ?? simple?.try_in_30_seconds);
+  const rawSteps = asStringArray(tryObj?.steps, []).filter(
+    (step) => !PLACEHOLDER_TRY_STEPS.has(normalizeCompare(step))
+  );
+  const starterPrompt = asString(
+    tryObj?.starterPrompt ?? tryObj?.starter_prompt ?? row.starter_prompt
+  );
+  const tryIn30Seconds =
+    rawSteps.length > 0
+      ? {
+          title: asString(tryObj?.title, "30 Saniyede Nasıl Denersin?"),
+          steps: rawSteps,
+          ...(starterPrompt ? { starterPrompt } : {}),
+        }
+      : undefined;
+
+  // Akılda Kalanlar — sahte şablon ve özet tekrarlarını ele
+  const keyTakeaways = asStringArray(simple?.keyTakeaways ?? simple?.key_takeaways, []).filter(
+    (item) => {
+      const norm = normalizeCompare(item);
+      if (!norm) return false;
+      if (PLACEHOLDER_TAKEAWAYS.has(norm)) return false;
+      if (norm === normalizedSubtitle || norm === normalizeCompare(tldr)) return false;
+      if (norm.startsWith("masa:") || norm.startsWith("hedef kitle:")) return false;
+      return true;
+    }
+  );
 
   return {
-    tldr: asString(simple?.tldr ?? row.tldr ?? row.summary, subtitle),
-    dailyImpact: asString(
-      simple?.dailyImpact ?? simple?.daily_impact ?? row.daily_impact,
-      "Günlük iş akışında zaman kazandıran ve doğrudan uygulanabilir pratik bir yapay zeka gelişmesi."
-    ),
+    tldr,
+    dailyImpact,
     paragraphs: asStringArray(simple?.paragraphs, fallbackParagraphs),
-    tryIn30Seconds: {
-      title: asString(tryObj?.title, "30 Saniyede Nasıl Denersin?"),
-      steps: asStringArray(tryObj?.steps, [
-        "Kullandığın güncel yapay zeka aracını aç.",
-        "Bu içerikteki temel yaklaşımı kendi günlük senaryona uyarla.",
-        "Çıktıyı küçük bir testle doğrula ve iş akışına ekle.",
-      ]),
-      starterPrompt: asString(
-        tryObj?.starterPrompt ?? tryObj?.starter_prompt ?? row.starter_prompt
-      ) || undefined,
-    },
-    keyTakeaways: asStringArray(simple?.keyTakeaways ?? simple?.key_takeaways, [
-      "Jargonsuz özet ile hızlı kavrama.",
-      "Gerçek hayat ve üretim odaklı doğrudan kullanım.",
-      "SüperZeka Ajanı tarafından çoklu kaynaktan teyit edildi.",
-    ]),
+    ...(tryIn30Seconds ? { tryIn30Seconds } : {}),
+    keyTakeaways,
   };
 }
 
-function buildTechnicalContent(row: DbRow, subtitle: string): TechnicalContent {
+function buildTechnicalContent(row: DbRow, title: string, subtitle: string): TechnicalContent {
   const tech = asRecord(row.technical ?? row.technical_content_json);
-  const rawTech = asString(row.technical_content ?? row.content_technical);
-  const codeObj = asRecord(tech?.codeOrPromptExample ?? tech?.code_example);
+  const rawTech = asString(
+    row.technical_summary ??
+      tech?.executiveSummary ??
+      tech?.executive_summary ??
+      row.technical_content ??
+      row.content_technical
+  );
+  const normalizedSubtitle = normalizeCompare(subtitle);
+  const normalizedTitle = normalizeCompare(title);
+  const sourceUrl = asString(row.source_url);
 
+  const executiveSummary =
+    rawTech && normalizeCompare(rawTech) !== normalizedSubtitle ? rawTech : "";
+  const normalizedExec = normalizeCompare(executiveSummary);
+
+  // Derin Teknik maddeleri (technical_bullets -> architectureNotes)
+  const rawBullets = asStringArray(
+    row.technical_bullets ?? tech?.architectureNotes ?? tech?.architecture_notes,
+    []
+  );
+  const architectureNotes = rawBullets.filter((note) => {
+    const norm = normalizeCompare(note);
+    if (!norm) return false;
+    if (PLACEHOLDER_ARCH_NOTES.has(norm)) return false;
+    if (norm === normalizedExec || norm === normalizedSubtitle) return false;
+    return true;
+  });
+
+  // Teknik metrikler — sahte/iç telemetri kartlarını ele
   const rawSpecs = Array.isArray(tech?.specs) ? tech.specs : [];
   const specs = rawSpecs
     .map((item) => {
@@ -196,51 +458,54 @@ function buildTechnicalContent(row: DbRow, subtitle: string): TechnicalContent {
       if (!rec) return null;
       const label = asString(rec.label);
       const value = asString(rec.value);
-      return label && value ? { label, value } : null;
+      if (!label || !value) return null;
+      if (PLACEHOLDER_SPEC_LABELS.has(normalizeCompare(label))) return null;
+      return { label, value };
     })
     .filter((s): s is { label: string; value: string } => s !== null);
 
+  // API & Maliyet — sahte fallback yok
+  const rawCost = asString(tech?.costAndApiAnalysis ?? tech?.cost_and_api_analysis);
+  const costAndApiAnalysis =
+    rawCost && !PLACEHOLDER_COST_ANALYSIS.has(normalizeCompare(rawCost)) ? rawCost : "";
+
+  // Kod bloğu — sadece gerçek kod/CLI/API örneği varsa göster
+  const codeObj = asRecord(tech?.codeOrPromptExample ?? tech?.code_example);
+  const rawSnippet =
+    sanitizeCodeSnippet(row.code_snippet) ?? sanitizeCodeSnippet(codeObj?.snippet);
+  const isFakeSnippet =
+    !rawSnippet ||
+    (sourceUrl && normalizeCompare(rawSnippet) === normalizeCompare(sourceUrl)) ||
+    normalizeCompare(rawSnippet) === normalizedSubtitle ||
+    normalizeCompare(rawSnippet) === normalizedTitle;
+
+  const codeOrPromptExample =
+    !isFakeSnippet && rawSnippet
+      ? {
+          label: asString(codeObj?.label, "Kod / API Örneği"),
+          language: asString(codeObj?.language, inferCodeLanguage(rawSnippet)),
+          snippet: rawSnippet,
+        }
+      : null;
+
+  // SüperZeka Kararı — sahte fallback yok
+  const rawVerdict = asString(
+    row.verdict ?? tech?.builderVerdict ?? tech?.builder_verdict
+  );
+  const builderVerdict =
+    rawVerdict && !PLACEHOLDER_VERDICTS.has(normalizeCompare(rawVerdict)) ? rawVerdict : "";
+
   return {
-    executiveSummary: asString(
-      tech?.executiveSummary ?? tech?.executive_summary,
-      rawTech || subtitle
-    ),
-    architectureNotes: asStringArray(
-      tech?.architectureNotes ?? tech?.architecture_notes,
-      rawTech
-        ? rawTech.split(/\n+/).map((s) => s.trim()).filter(Boolean)
-        : [
-            "Üretim ortamında gecikme, maliyet ve doğrulama dengesi ön planda tutulmalıdır.",
-            "Yapılandırılmış çıktı şemaları ve kaynak doğrulaması önerilir.",
-          ]
-    ),
-    specs:
-      specs.length > 0
-        ? specs
-        : [
-            { label: "Kaynak Durumu", value: "Supabase Canlı Yayın" },
-            { label: "Okuma Katmanı", value: "Sade + Derin Teknik" },
-          ],
-    costAndApiAnalysis: asString(
-      tech?.costAndApiAnalysis ?? tech?.cost_and_api_analysis,
-      "Hibrit model yönlendirmesi (rutin işler için küçük/hızlı modeller, derin analiz için üst modeller) ile API maliyeti optimize edilebilir."
-    ),
-    codeOrPromptExample: {
-      label: asString(codeObj?.label, "Hızlı entegrasyon notu"),
-      language: asString(codeObj?.language, "text"),
-      snippet: asString(
-        codeObj?.snippet,
-        "// Bu içerik Supabase CMS üzerinden dinamik olarak yayınlandı."
-      ),
-    },
-    builderVerdict: asString(
-      tech?.builderVerdict ?? tech?.builder_verdict,
-      "Hızlı bir prototip ile kendi veri setinizde ölçüm yaparak üretime geçin."
-    ),
+    executiveSummary,
+    architectureNotes,
+    specs,
+    costAndApiAnalysis,
+    codeOrPromptExample,
+    builderVerdict,
   };
 }
 
-function buildAgentSpark(row: DbRow, title: string): AgentSpark {
+function buildAgentSpark(row: DbRow, deskLabel?: string): AgentSpark {
   const spark = asRecord(row.spark);
   const rawComments = Array.isArray(spark?.initialComments ?? spark?.initial_comments)
     ? ((spark?.initialComments ?? spark?.initial_comments) as unknown[])
@@ -263,29 +528,57 @@ function buildAgentSpark(row: DbRow, title: string): AgentSpark {
     })
     .filter((c): c is NonNullable<typeof c> => c !== null);
 
+  const rawQuestion = asString(
+    row.discussion_prompt ?? spark?.question ?? row.spark_question
+  );
+  const question = rawQuestion ? stripSurroundingQuotes(rawQuestion) : "";
+
   return {
-    question: asString(
-      spark?.question ?? row.spark_question,
-      `"${title}" konusunda senin pratik deneyimin veya en büyük soru işareti nedir?`
-    ),
+    question,
     contextHint: asString(
       spark?.contextHint ?? spark?.context_hint,
-      "SüperZeka Ajanı • Sabitlenmiş Tartışma Kıvılcımı"
+      "SüperZeka Ajanı • Sabitlenmiş Tartışma Sorusu"
     ),
-    promptTag: asString(spark?.promptTag ?? spark?.prompt_tag, "KULÜP TARTIŞMASI"),
+    promptTag: asString(
+      spark?.promptTag ?? spark?.prompt_tag,
+      deskLabel ? deskLabel.toLocaleUpperCase("tr-TR") : "KULÜP TARTIŞMASI"
+    ),
     initialComments,
   };
 }
 
-function mapRowToNewsArticle(row: DbRow, index: number): NewsArticle {
+function mapAudienceBadgeFromRow(row: DbRow, fallback: string): string {
+  const explicit = asString(row.audience_badge ?? row.audienceBadge);
+  if (explicit) return explicit;
+  const aud = asString(row.audience).toLocaleLowerCase("tr-TR");
+  if (aud === "teknik") return "Derin Teknik";
+  if (aud === "genc") return "Genç Üretici Masası";
+  if (aud === "herkes") return "Herkes İçin";
+  return fallback;
+}
+
+function mapRowToNewsArticle(
+  row: DbRow,
+  index: number,
+  agentLookup: AgentLookup
+): NewsArticle {
   const id = asString(row.id, `db-news-${index}`);
   const slug = asString(row.slug, id);
   const title = asString(row.title, "Başlıksız Haber");
-  const subtitle = asString(row.subtitle ?? row.summary, "");
-  const rawCat = asString(row.category, "Modeller") as NewsCategory;
+  const subtitle = asString(row.summary_simple ?? row.subtitle ?? row.summary, "");
+
+  const beat = parseBeatKey(row.beat ?? asRecord(row.agent_meta)?.beat);
+  const beatInfo = beat ? BEAT_DESCRIPTORS[beat] : null;
+
+  const rawCat = asString(row.category) as NewsCategory;
   const category: NewsCategory = VALID_NEWS_CATEGORIES.includes(rawCat)
     ? rawCat
-    : "Modeller";
+    : beatInfo?.nabizCategory ?? "Modeller";
+
+  const deskLabel = beatInfo?.deskLabel;
+  const categoryLabel = deskLabel ? `Nabız • ${deskLabel}` : `Nabız • ${category}`;
+  const author = resolveArticleAuthor(row, beat, agentLookup);
+
   const { dateLabel, timeLabel } = formatTurkishDate(row.published_at ?? row.created_at);
 
   return {
@@ -298,44 +591,60 @@ function mapRowToNewsArticle(row: DbRow, index: number): NewsArticle {
     title,
     subtitle,
     category,
+    beat: beat ?? undefined,
+    deskLabel,
+    categoryLabel,
+    author,
     publishedAt: dateLabel,
     publishedTime: timeLabel,
     readTimeMinutes: asNumber(row.read_time_minutes ?? row.readTimeMinutes, 4),
     coverImage: asString(
       row.cover_image ?? row.coverImage,
-      FALLBACK_COVERS[index % FALLBACK_COVERS.length]
+      beatInfo?.coverImage ?? FALLBACK_COVERS[index % FALLBACK_COVERS.length]
     ),
     coverCaption: asString(
       row.cover_caption ?? row.coverCaption,
       `FIG ${String(index + 1).padStart(2, "0")} — SüperZeka.club editoryal görseli.`
     ),
     isHeadline: Boolean(row.is_headline ?? row.isHeadline ?? index === 0),
-    tags: asStringArray(row.tags, [category, "AI"]),
-    agentMeta: buildAgentMeta(row, title),
+    tags: cleanArticleTags(row.tags, [deskLabel ?? category]),
+    agentMeta: buildAgentMeta(row, author),
     simple: buildSimpleContent(row, subtitle),
-    technical: buildTechnicalContent(row, subtitle),
-    spark: buildAgentSpark(row, title),
+    technical: buildTechnicalContent(row, title, subtitle),
+    spark: buildAgentSpark(row, deskLabel),
   };
 }
 
-function mapRowToWorkshopGuide(row: DbRow, index: number): WorkshopGuide {
+function mapRowToWorkshopGuide(
+  row: DbRow,
+  index: number,
+  agentLookup: AgentLookup
+): WorkshopGuide {
   const id = asString(row.id, `db-ws-${index}`);
   const slug = asString(row.slug, id);
   const title = asString(row.title, "Başlıksız Atölye Rehberi");
-  const subtitle = asString(row.subtitle ?? row.summary, "");
-  const rawTrack = asString(row.track ?? row.category);
-  const track: WorkshopTrack =
-    rawTrack.toLocaleLowerCase("tr-TR").includes("üretim") ||
-    rawTrack.toLocaleLowerCase("tr-TR").includes("uretim") ||
-    rawTrack.toLocaleLowerCase("tr-TR").includes("maker")
-      ? "Üretim Masası"
-      : "Günlük Hayat";
+  const subtitle = asString(row.summary_simple ?? row.subtitle ?? row.summary, "");
+
+  const beat = parseBeatKey(row.beat ?? asRecord(row.agent_meta)?.beat);
+  const beatInfo = beat ? BEAT_DESCRIPTORS[beat] : null;
+  const audience = asString(row.audience);
+  const track = resolveWorkshopTrack(beat, audience, asString(row.track ?? row.category));
+
+  const deskLabel = beatInfo?.deskLabel;
+  const categoryLabel = deskLabel ? `Atölye • ${deskLabel}` : `Atölye • ${track}`;
+  const author = resolveArticleAuthor(row, beat, agentLookup);
 
   const rawDiff = asString(row.difficulty, "Başlangıç");
   const difficulty: WorkshopGuide["difficulty"] =
     rawDiff === "Orta" || rawDiff === "İleri" ? rawDiff : "Başlangıç";
 
   const { dateLabel } = formatTurkishDate(row.published_at ?? row.created_at);
+
+  const toolsNeeded = cleanArticleTags(row.tools_needed ?? row.toolsNeeded, []);
+  const tags = cleanArticleTags(
+    row.tags,
+    toolsNeeded.length > 0 ? toolsNeeded : deskLabel ? [deskLabel] : []
+  );
 
   return {
     id,
@@ -347,26 +656,31 @@ function mapRowToWorkshopGuide(row: DbRow, index: number): WorkshopGuide {
     title,
     subtitle,
     track,
-    audienceBadge: asString(
-      row.audience_badge ?? row.audienceBadge,
-      track === "Günlük Hayat" ? "Herkes İçin" : "Genç Üretici Masası"
+    beat: beat ?? undefined,
+    deskLabel,
+    categoryLabel,
+    author,
+    audienceBadge: mapAudienceBadgeFromRow(
+      row,
+      track === "Günlük Hayat" ? "Herkes İçin" : "Üretim Masası"
     ),
     difficulty,
     duration: asString(row.duration, "5 Dakika"),
-    toolsNeeded: asStringArray(row.tools_needed ?? row.toolsNeeded, ["Ücretsiz AI Aracı"]),
+    toolsNeeded,
+    tags,
     publishedAt: dateLabel,
     coverImage: asString(
       row.cover_image ?? row.coverImage,
-      FALLBACK_COVERS[index % FALLBACK_COVERS.length]
+      beatInfo?.coverImage ?? FALLBACK_COVERS[index % FALLBACK_COVERS.length]
     ),
     coverCaption: asString(
       row.cover_caption ?? row.coverCaption,
       `ATY ${String(index + 1).padStart(2, "0")} — Adım adım uygulamalı rehber.`
     ),
-    agentMeta: buildAgentMeta(row, title),
+    agentMeta: buildAgentMeta(row, author),
     simple: buildSimpleContent(row, subtitle),
-    technical: buildTechnicalContent(row, subtitle),
-    spark: buildAgentSpark(row, title),
+    technical: buildTechnicalContent(row, title, subtitle),
+    spark: buildAgentSpark(row, deskLabel),
   };
 }
 
@@ -478,17 +792,23 @@ async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
 }
 
 export async function getPublishedNews(): Promise<NewsArticle[]> {
-  const rows = await fetchPublishedArticleRows();
+  const [rows, agentLookup] = await Promise.all([
+    fetchPublishedArticleRows(),
+    fetchAgentLookup(),
+  ]);
   if (!rows) return mockNewsArticles;
 
   const newsRows = rows.filter((row) => !isWorkshopRow(row));
   if (newsRows.length === 0) return mockNewsArticles;
 
-  return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx));
+  return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx, agentLookup));
 }
 
 export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle | null> {
-  const clients = await getReadClients();
+  const [clients, agentLookup] = await Promise.all([
+    getReadClients(),
+    fetchAgentLookup(),
+  ]);
   for (const { label, client } of clients) {
     try {
       const { data, error } = await client
@@ -508,7 +828,7 @@ export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle 
       }
 
       if (data && !isWorkshopRow(data as DbRow)) {
-        return mapRowToNewsArticle(data as DbRow, 0);
+        return mapRowToNewsArticle(data as DbRow, 0, agentLookup);
       }
     } catch (err) {
       console.error(
@@ -522,19 +842,25 @@ export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle 
 }
 
 export async function getPublishedWorkshops(): Promise<WorkshopGuide[]> {
-  const rows = await fetchPublishedArticleRows();
+  const [rows, agentLookup] = await Promise.all([
+    fetchPublishedArticleRows(),
+    fetchAgentLookup(),
+  ]);
   if (!rows) return mockWorkshopGuides;
 
   const wsRows = rows.filter((row) => isWorkshopRow(row));
   if (wsRows.length === 0) return mockWorkshopGuides;
 
-  return wsRows.map((row, idx) => mapRowToWorkshopGuide(row, idx));
+  return wsRows.map((row, idx) => mapRowToWorkshopGuide(row, idx, agentLookup));
 }
 
 export async function getPublishedWorkshopBySlug(
   slug: string
 ): Promise<WorkshopGuide | null> {
-  const clients = await getReadClients();
+  const [clients, agentLookup] = await Promise.all([
+    getReadClients(),
+    fetchAgentLookup(),
+  ]);
   for (const { label, client } of clients) {
     try {
       const { data, error } = await client
@@ -554,7 +880,7 @@ export async function getPublishedWorkshopBySlug(
       }
 
       if (data && isWorkshopRow(data as DbRow)) {
-        return mapRowToWorkshopGuide(data as DbRow, 0);
+        return mapRowToWorkshopGuide(data as DbRow, 0, agentLookup);
       }
     } catch (err) {
       console.error(
@@ -622,15 +948,18 @@ export interface SearchableArticleRecord {
  * `title`, `summary`, `content` ve `slug` alanlarıyla birlikte döndürür.
  */
 export async function getSearchablePublishedArticles(): Promise<SearchableArticleRecord[]> {
-  const rows = await fetchPublishedArticleRows();
+  const [rows, agentLookup] = await Promise.all([
+    fetchPublishedArticleRows(),
+    fetchAgentLookup(),
+  ]);
 
   if (rows && rows.length > 0) {
     return rows.map((row, idx) => {
       const workshop = isWorkshopRow(row);
       const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
       const mapped = workshop
-        ? mapRowToWorkshopGuide(row, idx)
-        : mapRowToNewsArticle(row, idx);
+        ? mapRowToWorkshopGuide(row, idx, agentLookup)
+        : mapRowToNewsArticle(row, idx, agentLookup);
       const rawContent = asString(
         row.content ?? row.simple_content ?? row.technical_content
       );
@@ -647,14 +976,16 @@ export async function getSearchablePublishedArticles(): Promise<SearchableArticl
         section,
         title: mapped.title,
         slug: mapped.slug,
-        summary: asString(row.summary ?? row.subtitle, mapped.subtitle),
+        summary: asString(row.summary_simple ?? row.summary ?? row.subtitle, mapped.subtitle),
         content: combinedContent,
-        category: workshop
-          ? (mapped as WorkshopGuide).track
-          : (mapped as NewsArticle).category,
+        category:
+          mapped.deskLabel ??
+          (workshop
+            ? (mapped as WorkshopGuide).track
+            : (mapped as NewsArticle).category),
         meta: workshop
-          ? `${(mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
-          : `${(mapped as NewsArticle).category} • ${mapped.editionCode}`,
+          ? `${mapped.deskLabel ?? (mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
+          : `${mapped.deskLabel ?? (mapped as NewsArticle).category} • ${mapped.editionCode}`,
         href: `/${section}/${mapped.slug}`,
       };
     });

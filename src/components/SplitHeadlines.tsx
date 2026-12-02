@@ -88,7 +88,7 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
                 >
                   <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
                     <span className="font-semibold text-[var(--accent)]">
-                      {activeArticle.category}
+                      {activeArticle.deskLabel ?? activeArticle.category}
                     </span>
                     <span>•</span>
                     <span>{activeArticle.publishedAt}</span>
@@ -105,14 +105,16 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
                   </p>
 
                   {/* Ajan Kısa Yorumu */}
-                  <div className="mt-4 border-l-2 border-[var(--accent)] bg-[var(--bg-subtle)]/70 px-3.5 py-2.5">
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-                      @superzekaclub Özeti
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-primary)]">
-                      &ldquo;{activeArticle.agentMeta.xSummary}&rdquo;
-                    </p>
-                  </div>
+                  {activeArticle.agentMeta.xSummary && (
+                    <div className="mt-4 border-l-2 border-[var(--accent)] bg-[var(--bg-subtle)]/70 px-3.5 py-2.5">
+                      <p className="font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+                        @superzekaclub Özeti
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--text-primary)]">
+                        &ldquo;{activeArticle.agentMeta.xSummary}&rdquo;
+                      </p>
+                    </div>
+                  )}
 
                   <div className="mt-5 flex flex-wrap items-center gap-2.5">
                     <Link
@@ -180,7 +182,7 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
                               : "text-[var(--text-secondary)]"
                           }
                         >
-                          {article.category}
+                          {article.deskLabel ?? article.category}
                         </span>
                         <span>•</span>
                         <span>{article.publishedTime}</span>

@@ -91,7 +91,7 @@ export function AtolyeHub({ guides = fallbackGuides }: AtolyeHubProps) {
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/80 via-transparent to-transparent" />
                 <div className="absolute left-4 top-4 flex items-center gap-2 border border-white/15 bg-[#070709]/80 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-100 backdrop-blur-sm">
                   <span className="h-1.5 w-1.5 bg-[var(--accent)]" />
-                  <span>{guide.track}</span>
+                  <span>{guide.deskLabel ?? guide.track}</span>
                 </div>
                 <div className="absolute bottom-3 left-4 font-mono text-[10px] text-zinc-300">
                   {guide.editionCode} • {guide.audienceBadge}
@@ -115,16 +115,22 @@ export function AtolyeHub({ guides = fallbackGuides }: AtolyeHubProps) {
                   {guide.subtitle}
                 </p>
 
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {guide.toolsNeeded.map((tool) => (
-                    <span
-                      key={tool}
-                      className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
-                    >
-                      {tool}
-                    </span>
-                  ))}
-                </div>
+                {(guide.tags && guide.tags.length > 0 ? guide.tags : guide.toolsNeeded).length >
+                  0 && (
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {(guide.tags && guide.tags.length > 0
+                      ? guide.tags
+                      : guide.toolsNeeded
+                    ).map((tag) => (
+                      <span
+                        key={tag}
+                        className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 

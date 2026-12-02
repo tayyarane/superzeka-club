@@ -93,7 +93,7 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
                 />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/80 via-transparent to-transparent" />
                 <div className="absolute left-4 top-4 border border-white/15 bg-[#070709]/75 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-200 backdrop-blur-sm">
-                  {article.editionCode} • {article.category}
+                  {article.editionCode} • {article.deskLabel ?? article.category}
                 </div>
                 <div className="absolute bottom-3 left-4 font-mono text-[10px] text-zinc-300">
                   {article.agentMeta.compiledBy} • {article.agentMeta.sourceCount} kaynak
@@ -118,11 +118,13 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
                   {article.subtitle}
                 </p>
 
-                <div className="mt-4 border-l-2 border-[var(--accent)] bg-[var(--bg-subtle)]/65 px-3.5 py-2.5">
-                  <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    &ldquo;{article.agentMeta.xSummary}&rdquo;
-                  </p>
-                </div>
+                {article.agentMeta.xSummary && (
+                  <div className="mt-4 border-l-2 border-[var(--accent)] bg-[var(--bg-subtle)]/65 px-3.5 py-2.5">
+                    <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      &ldquo;{article.agentMeta.xSummary}&rdquo;
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
