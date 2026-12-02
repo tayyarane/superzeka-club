@@ -49,7 +49,16 @@ interface SelectedStory {
   section: "nabiz" | "atolye";
   audience: "herkes" | "genc" | "teknik";
   editorial_angle: string;
+  reporter?: string;
 }
+
+const ALLOWED_REPORTER_SLUGS = new Set([
+  "defne",
+  "mert",
+  "selin",
+  "tarik",
+  "bora",
+]);
 
 const WRITE_ARTICLE_RESPONSE_SCHEMA: Record<string, unknown> = {
   type: "OBJECT",
@@ -61,6 +70,7 @@ const WRITE_ARTICLE_RESPONSE_SCHEMA: Record<string, unknown> = {
     daily_impact: { type: "STRING" },
     content: { type: "STRING" },
     technical_summary: { type: "STRING" },
+    technical_content: { type: "STRING" },
     technical_bullets: {
       type: "ARRAY",
       items: { type: "STRING" },
@@ -85,6 +95,7 @@ const WRITE_ARTICLE_RESPONSE_SCHEMA: Record<string, unknown> = {
     "daily_impact",
     "content",
     "technical_summary",
+    "technical_content",
     "technical_bullets",
     "code_snippet",
     "verdict",
@@ -93,6 +104,115 @@ const WRITE_ARTICLE_RESPONSE_SCHEMA: Record<string, unknown> = {
     "tags",
   ],
 };
+
+const TECHNICAL_COMPLETION_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    technical_summary: { type: "STRING" },
+    technical_content: { type: "STRING" },
+    technical_bullets: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+    },
+    code_snippet: {
+      type: "STRING",
+      nullable: true,
+    },
+    verdict: { type: "STRING" },
+  },
+  required: [
+    "technical_summary",
+    "technical_content",
+    "technical_bullets",
+    "code_snippet",
+    "verdict",
+  ],
+};
+
+function normalizeCompareText(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().toLocaleLowerCase("tr-TR");
+}
+
+function cleanTechnicalBullets(
+  raw: unknown,
+  disallowedTexts: string[]
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const banned = new Set(disallowedTexts.map(normalizeCompareText).filter(Boolean));
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    const norm = normalizeCompareText(trimmed);
+    if (trimmed.length < 25 || banned.has(norm) || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(trimmed);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function evaluateTechnicalLayer(params: {
+  technicalSummary: string;
+  technicalContent: string;
+  technicalBullets: string[];
+  verdict: string;
+  summarySimple: string;
+  simpleContent: string;
+}): { isComplete: boolean; isMinimalPass: boolean; missingReasons: string[] } {
+  const missingReasons: string[] = [];
+  const normSummarySimple = normalizeCompareText(params.summarySimple);
+  const normSimpleContent = normalizeCompareText(params.simpleContent);
+  const normTechSummary = normalizeCompareText(params.technicalSummary);
+  const normTechContent = normalizeCompareText(params.technicalContent);
+
+  const summaryValid =
+    params.technicalSummary.length >= 140 &&
+    normTechSummary !== normSummarySimple;
+  if (!summaryValid) {
+    missingReasons.push(
+      `technical_summary eksik veya çok kısa (${params.technicalSummary.length} karakter)`
+    );
+  }
+
+  const contentValid =
+    params.technicalContent.length >= 300 &&
+    normTechContent !== normSimpleContent &&
+    normTechContent !== normSummarySimple &&
+    normTechContent !== normTechSummary;
+  if (!contentValid) {
+    missingReasons.push(
+      `technical_content eksik veya çok kısa (${params.technicalContent.length} karakter)`
+    );
+  }
+
+  const bulletsValid = params.technicalBullets.length >= 3;
+  if (!bulletsValid) {
+    missingReasons.push(
+      `technical_bullets yetersiz (${params.technicalBullets.length} madde, en az 3 gerekli)`
+    );
+  }
+
+  const verdictValid = params.verdict.length >= 60;
+  if (!verdictValid) {
+    missingReasons.push(`verdict eksik veya çok kısa (${params.verdict.length} karakter)`);
+  }
+
+  const isMinimalPass =
+    params.technicalSummary.length >= 100 &&
+    normTechSummary !== normSummarySimple &&
+    params.technicalContent.length >= 200 &&
+    normTechContent !== normSimpleContent &&
+    params.technicalBullets.length >= 2;
+
+  return {
+    isComplete: missingReasons.length === 0,
+    isMinimalPass,
+    missingReasons,
+  };
+}
 
 function stripJsonFences(raw: string): string {
   const cleaned = raw
@@ -521,7 +641,7 @@ ${listText}`;
 }
 
 // ---------------------------------------------------------------------------
-// ADIM 4: write_article (defne / mert / selin / tarik + pgvector All-Time Hafıza)
+// ADIM 4: write_article (defne / mert / selin / tarik / bora + pgvector All-Time Hafıza)
 // ---------------------------------------------------------------------------
 async function executeWriteArticle(
   supabase: SupabaseClient,
@@ -535,7 +655,15 @@ async function executeWriteArticle(
 
   const beat = normalizeBeat(story.beat);
   const beatInfo = BEAT_DESCRIPTORS[beat];
-  const reporterSlug = beatInfo.reporterSlug;
+  const explicitReporter =
+    typeof story.reporter === "string"
+      ? story.reporter.trim().toLowerCase()
+      : typeof payload.reporter === "string"
+        ? payload.reporter.trim().toLowerCase()
+        : "";
+  const reporterSlug = ALLOWED_REPORTER_SLUGS.has(explicitReporter)
+    ? explicitReporter
+    : beatInfo.reporterSlug;
   const section: "nabiz" | "atolye" = story.section === "atolye" ? "atolye" : "nabiz";
   const audience: "herkes" | "genc" | "teknik" =
     story.audience === "genc" || story.audience === "teknik"
@@ -581,6 +709,9 @@ async function executeWriteArticle(
   const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için sıfır gürültü, akıcı, somut ve çeviri kokmayan Türkçe ile yaz.
 Klişe AI ifadelerini ("hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan") ve genel geçer şablon cümleleri KESİNLİKLE KULLANMA.
 
+ZORUNLU ÇİFT KATMAN KURALI:
+Her makalede hedef kitle veya bölüm ne olursa olsun HEM **Sade Anlatım** HEM DE **Derin Teknik** katmanlarının İKİSİ BİRDEN eksiksiz, doyurucu ve birbirinden tamamen farklı derinlikte üretilmek ZORUNDADIR.
+
 HABER BRİFİNGİ:
 - Ham Başlık: ${title}
 - Kaynak: ${sourceName}
@@ -595,15 +726,20 @@ HABER BRİFİNGİ:
 ${memoryContext}
 (Eğer yukarıdaki geçmiş yazılarla anlamlı bir devamlılık varsa yazıda 1 kısa cümleyle bağ kur; yoksa zorlama.)
 
-ALAN KURALLARI:
+KATMAN 1 — SADE ANLATIM (Genel okur için anlaşılır, jargonsuz, akıcı anlatım):
 - "summary_simple": Makale başlığının altında görünecek 2 cümlelik akıcı, jargonsuz spot özet.
 - "one_liner": "01 / Tek Cümlede Ne Oldu?" kutusu için TEK cümlelik vurucu özet. "summary_simple" metnini ASLA birebir tekrarlama; olayı başka bir net çerçeveden tek cümlede yakala.
 - "daily_impact": "Günlük Hayatta Ne İşe Yarar?" için bu habere özel somut, gerçekçi 2-3 cümle.
-- "content": Sade Anlatım ana gövdesi. Temiz Markdown (## alt başlıklar, kısa paragraflar, gerekirse maddeler).
-- "technical_summary": Derin Teknik sekmesi için 2-4 cümlelik gerçek mimari/mühendislik özeti (varsa model/mimari/protokol/performans/kısıt ayrıntılarını somut ver).
-- "technical_bullets": Derin Teknik sekmesi için bu habere özel 3-4 somut teknik madde (dizi).
+- "content": Sade Anlatım ana gövdesi. Genel okurun keyifle okuyacağı, günlük benzetmeler ve somut örneklerle desteklenmiş, temiz Markdown formatında (## alt başlıklar + en az 3-4 akıcı paragraf) metin.
+
+KATMAN 2 — DERİN TEKNİK (Mühendisler ve ileri seviye üreticiler için ZORUNLU teknik derinlik):
+- "technical_summary": Derin Teknik sekmesinin üst özet kutusu için 3-4 cümlelik (en az 180 karakter) gerçek mimari ve mühendislik özeti. "summary_simple" metnini KESİNLİKLE tekrarlama.
+- "technical_content": Derin Teknik sekmesinin ana gövdesi. Temiz Markdown formatında (## Mimari & Algoritma, ## Sistem ve Üretim Etkileri gibi alt başlıklarla) en az 2-3 detaylı paragraf (en az 400 karakter): mimari detaylar, model/algoritma yaklaşımı, bağlam/gecikme/maliyet/donanım veya entegrasyon dengeleri ve teknik kısıtlar.
+- "technical_bullets": Derin Teknik sekmesi için bu habere özel 3-4 somut mühendislik maddesi (dizi; her madde en az 1 tam cümle ve somut teknik bilgi içermeli).
 - "code_snippet": YALNIZCA haberde/kaynakta gerçekten API çağrısı, CLI komutu, yapılandırma veya kod örneği varsa somut ve kısa örnek yaz; yoksa KESİNLİKLE null döndür (uydurma kod veya açıklama yorumu yazma).
-- "verdict": "SüperZeka Kararı" için bu habere özel 2-3 cümlelik dürüst, net editoryal değerlendirme (kim ne zaman dikkate almalı, gerçek etki nedir?).
+- "verdict": "SüperZeka Kararı" için bu habere özel 2-3 cümlelik dürüst, net editoryal değerlendirme (kim ne zaman dikkate almalı, gerçek teknik/stratejik etki nedir?).
+
+SOSYAL & ETİKET ALANLARI:
 - "x_summary": X (Twitter) için şablon olmayan, merak uyandıran, akıllı ve abartısız 1-2 cümlelik gerçek paylaşım metni. Tırnak işareti içine ALMA.
 - "discussion_prompt": Okuru tartışmaya çeken, bu habere özel tek ve keskin bir soru. Başında veya sonunda tırnak işareti (") KULLANMA.
 - "tags": Bu habere özel 3-5 somut etiket (örn. model adı, şirket, teknoloji, kavram). "Herkes İçin" veya "Ücretsiz AI Aracı" gibi jenerik etiketler KULLANMA.
@@ -615,12 +751,13 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
   "summary_simple": "2 cümlelik keskin Sade Anlatım spot özeti",
   "one_liner": "Spot özeti tekrarlamayan tek cümlelik vurucu özet",
   "daily_impact": "Bu habere özel 2-3 cümlelik günlük hayat etkisi",
-  "content": "## Alt Başlık\\n\\nTemiz Markdown formatında akıcı içerik...",
-  "technical_summary": "Derin Teknik sekmesi için gerçek mimari/mühendislik özeti",
+  "content": "## Alt Başlık\\n\\nGenel okur için temiz Markdown formatında akıcı içerik...",
+  "technical_summary": "Derin Teknik sekmesi için 3-4 cümlelik mimari ve mühendislik özeti",
+  "technical_content": "## Mimari ve Algoritma Analizi\\n\\nMühendisler için detaylı teknik çözümleme...\\n\\n## Üretim ve Ölçekleme Etkileri\\n\\nGecikme, maliyet, entegrasyon ve teknik kısıtlar...",
   "technical_bullets": [
-    "Somut teknik madde 1",
-    "Somut teknik madde 2",
-    "Somut teknik madde 3"
+    "Somut teknik/mimari madde 1",
+    "Somut teknik/mimari madde 2",
+    "Somut teknik/mimari madde 3"
   ],
   "code_snippet": null,
   "verdict": "Bu habere özel SüperZeka Kararı",
@@ -635,7 +772,7 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     jsonMode: true,
     responseSchema: WRITE_ARTICLE_RESPONSE_SCHEMA,
     temperature: 0.45,
-    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} (${beat}) masası muhabiri ${authorName}'sin. Akıcı, somut, şablonsuz ve abartısız Türkçe teknoloji/yapay zeka haberleri ve analizleri yazarsın.`,
+    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} (${beat}) masası muhabiri ${authorName}'sin. Her makalede hem Sade Anlatım hem de Derin Teknik (mimari, model/algoritma ve teknik etki analizi) katmanlarını eksiksiz, somut ve abartısız Türkçe ile yazarsın.`,
   });
 
   const parsed = JSON.parse(stripJsonFences(llm.text)) as Record<string, unknown>;
@@ -668,26 +805,151 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
       ? parsed.content.trim()
       : summarySimple;
 
-  const technicalSummary =
+  let technicalSummary =
     typeof parsed.technical_summary === "string" && parsed.technical_summary.trim()
       ? parsed.technical_summary.trim()
       : typeof parsed.technical_note === "string" && parsed.technical_note.trim()
         ? parsed.technical_note.trim()
         : "";
 
-  const technicalBullets = Array.isArray(parsed.technical_bullets)
-    ? parsed.technical_bullets
-        .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
-        .map((b) => b.trim())
-        .slice(0, 5)
-    : [];
+  let technicalContent =
+    typeof parsed.technical_content === "string" && parsed.technical_content.trim()
+      ? parsed.technical_content.trim()
+      : "";
 
-  const codeSnippet = sanitizeCodeSnippet(parsed.code_snippet);
+  let technicalBullets = cleanTechnicalBullets(parsed.technical_bullets, [
+    summarySimple,
+    technicalSummary,
+  ]);
 
-  const verdict =
+  let codeSnippet = sanitizeCodeSnippet(parsed.code_snippet);
+
+  let verdict =
     typeof parsed.verdict === "string" && parsed.verdict.trim()
       ? parsed.verdict.trim()
       : "";
+
+  // -------------------------------------------------------------------------
+  // ZORUNLU DERİN TEKNİK KONTROLÜ & OTOMATİK TAMAMLAMA
+  // Derin Teknik boş veya çok kısa döndüyse makaleyi eksik kaydetme; aynı akışta tamamla.
+  // -------------------------------------------------------------------------
+  let technicalAutoCompleted = false;
+  let techCheck = evaluateTechnicalLayer({
+    technicalSummary,
+    technicalContent,
+    technicalBullets,
+    verdict,
+    summarySimple,
+    simpleContent: finalContent,
+  });
+
+  if (!techCheck.isComplete) {
+    console.warn(
+      `[/api/admin/pipeline/tick] ${reporterSlug} için Derin Teknik eksik/kısa (${techCheck.missingReasons.join(
+        "; "
+      )}); otomatik tamamlama adımı çalıştırılıyor...`
+    );
+
+    const completionPrompt = `Aşağıdaki SüperZeka.club makalesinin Sade Anlatım katmanı hazır, ancak **Derin Teknik** katmanı eksik veya yetersiz kaldı.
+Eksik kalan alanları (${techCheck.missingReasons.join(", ")}) mühendisler ve teknik üreticiler için sıfır klişe, derin, somut Türkçe ile TAMAMLA.
+
+HABER BRİFİNGİ:
+- Başlık: ${finalTitle}
+- Kaynak: ${sourceName} (${sourceUrl || "Belirtilmedi"})
+- Ham Özet: ${story.summary ?? "—"}
+- Masa: ${beatInfo.deskLabel} (${beat})
+- Sade Özet: ${summarySimple}
+
+SADE ANLATIM METNİ:
+${finalContent.slice(0, 2600)}
+
+ZORUNLU DERİN TEKNİK KURALLARI:
+- "technical_summary": En az 3-4 cümle (en az 180 karakter) mimari ve mühendislik özeti. Sade özeti tekrarlama.
+- "technical_content": En az 2-3 detaylı paragraf (en az 400 karakter), temiz Markdown (## Mimari & Algoritma Analizi, ## Teknik Etkiler & Üretim Kısıtları gibi alt başlıklarla): model/algoritma mimarisi, hesaplama/bellek/gecikme/maliyet dengesi, entegrasyon ve sistem etkileri.
+- "technical_bullets": Habere özel 3-4 somut mühendislik maddesi (her biri en az 1 tam cümle).
+- "code_snippet": Yalnızca haberde gerçek API/CLI/kod örneği varsa doldur, yoksa KESİNLİKLE null dön.
+- "verdict": Habere özel 2-3 cümlelik (en az 80 karakter) net ve dürüst SüperZeka Kararı.
+
+YALNIZCA şu JSON formatında yanıt ver:
+{
+  "technical_summary": "...",
+  "technical_content": "## Mimari ve Algoritma Analizi\\n\\n...\\n\\n## Teknik Etkiler ve Üretim Değerlendirmesi\\n\\n...",
+  "technical_bullets": ["Madde 1", "Madde 2", "Madde 3"],
+  "code_snippet": null,
+  "verdict": "..."
+}`;
+
+    const completionLlm = await runAgentLLM({
+      agentSlug: reporterSlug,
+      userPrompt: completionPrompt,
+      jsonMode: true,
+      responseSchema: TECHNICAL_COMPLETION_RESPONSE_SCHEMA,
+      temperature: 0.35,
+      fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} masası kıdemli teknik muhabiri ${authorName}'sin. Yalnızca kanıta dayalı, mimari ve mühendislik odaklı Derin Teknik analizler üretirsin.`,
+    });
+
+    const completed = JSON.parse(
+      stripJsonFences(completionLlm.text)
+    ) as Record<string, unknown>;
+
+    const nextTechSummary =
+      typeof completed.technical_summary === "string"
+        ? completed.technical_summary.trim()
+        : "";
+    if (
+      nextTechSummary.length > technicalSummary.length &&
+      normalizeCompareText(nextTechSummary) !== normalizeCompareText(summarySimple)
+    ) {
+      technicalSummary = nextTechSummary;
+    }
+
+    const nextTechContent =
+      typeof completed.technical_content === "string"
+        ? completed.technical_content.trim()
+        : "";
+    if (
+      nextTechContent.length > technicalContent.length &&
+      normalizeCompareText(nextTechContent) !== normalizeCompareText(finalContent)
+    ) {
+      technicalContent = nextTechContent;
+    }
+
+    const nextBullets = cleanTechnicalBullets(completed.technical_bullets, [
+      summarySimple,
+      technicalSummary,
+    ]);
+    if (nextBullets.length > technicalBullets.length) {
+      technicalBullets = nextBullets;
+    }
+
+    if (!codeSnippet) {
+      codeSnippet = sanitizeCodeSnippet(completed.code_snippet);
+    }
+
+    const nextVerdict =
+      typeof completed.verdict === "string" ? completed.verdict.trim() : "";
+    if (nextVerdict.length > verdict.length) {
+      verdict = nextVerdict;
+    }
+
+    technicalAutoCompleted = true;
+    techCheck = evaluateTechnicalLayer({
+      technicalSummary,
+      technicalContent,
+      technicalBullets,
+      verdict,
+      summarySimple,
+      simpleContent: finalContent,
+    });
+
+    if (!techCheck.isMinimalPass) {
+      throw new Error(
+        `Derin Teknik katmanı otomatik tamamlamaya rağmen eksik kaldı (${techCheck.missingReasons.join(
+          "; "
+        )}); makale eksik kaydedilmedi.`
+      );
+    }
+  }
 
   const xSummary =
     typeof parsed.x_summary === "string" && parsed.x_summary.trim()
@@ -739,7 +1001,8 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const effectiveAuthorName = llm.agentName && llm.agentName !== reporterSlug ? llm.agentName : authorName;
+  const effectiveAuthorName =
+    llm.agentName && llm.agentName !== reporterSlug ? llm.agentName : authorName;
 
   const articlePayload: Record<string, unknown> = {
     title: finalTitle,
@@ -758,8 +1021,8 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     daily_impact: dailyImpact || null,
     content: finalContent,
     simple_content: finalContent,
-    technical_summary: technicalSummary || null,
-    technical_content: technicalSummary || null,
+    technical_summary: technicalSummary,
+    technical_content: technicalContent,
     technical_bullets: technicalBullets,
     code_snippet: codeSnippet,
     verdict: verdict || null,
@@ -796,6 +1059,7 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
     },
     technical: {
       executiveSummary: technicalSummary,
+      deepAnalysis: technicalContent,
       architectureNotes: technicalBullets,
       specs: [],
       costAndApiAnalysis: "",
@@ -852,7 +1116,9 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
 
   return {
     result: {
-      message: `${effectiveAuthorName} (${beatInfo.deskLabel}) "${finalTitle}" taslağını oluşturdu (${memoryMatches.length} hafıza kaydı kullanıldı)${
+      message: `${effectiveAuthorName} (${beatInfo.deskLabel}) "${finalTitle}" taslağını Sade + Derin Teknik katmanlarıyla oluşturdu${
+        technicalAutoCompleted ? " (Derin Teknik otomatik tamamlandı)" : ""
+      } (${memoryMatches.length} hafıza kaydı)${
         coverJobId ? " ve İpek için kapak görseli kuyruğa eklendi." : "."
       }`,
       reporter: reporterSlug,
@@ -861,6 +1127,7 @@ YALNIZCA şu JSON şemasına tam uyumlu yanıt ver:
       section,
       audience,
       memoryHits: memoryMatches.length,
+      technicalAutoCompleted,
       embeddingGenerated: Boolean(embedding),
       usedProvider: llm.usedProvider,
       usedModel: llm.usedModel,

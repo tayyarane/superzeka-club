@@ -126,6 +126,11 @@ export function ModeReader({
   const hasTechSummary = Boolean(
     technical.executiveSummary && technical.executiveSummary.trim().length > 0
   );
+  const techDeepParagraphs = (technical.deepAnalysis ?? "")
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const hasTechDeepAnalysis = techDeepParagraphs.length > 0;
   const hasTechSpecs = Boolean(technical.specs && technical.specs.length > 0);
   const hasTechBullets = Boolean(
     technical.architectureNotes && technical.architectureNotes.length > 0
@@ -143,6 +148,7 @@ export function ModeReader({
   );
   const hasAnyTechnicalContent =
     hasTechSummary ||
+    hasTechDeepAnalysis ||
     hasTechSpecs ||
     hasTechBullets ||
     hasCostAnalysis ||
@@ -574,6 +580,54 @@ export function ModeReader({
                         <p className="mt-3 text-base font-medium leading-relaxed text-[var(--text-primary)]">
                           {technical.executiveSummary}
                         </p>
+                      </div>
+                    )}
+
+                    {/* Derin Teknik Analiz Gövdesi (Mimari, Model/Algoritma ve Teknik Etkiler) */}
+                    {hasTechDeepAnalysis && (
+                      <div className="space-y-4 text-[15.5px] leading-[1.82] text-[var(--text-primary)]/92">
+                        {techDeepParagraphs.map((block, index) => {
+                          const trimmed = block.trim();
+                          if (trimmed.startsWith("### ")) {
+                            return (
+                              <h3
+                                key={index}
+                                className="pt-2 font-display text-base font-bold tracking-tight text-[var(--text-primary)]"
+                              >
+                                {trimmed.replace(/^###\s+/, "")}
+                              </h3>
+                            );
+                          }
+                          if (trimmed.startsWith("## ")) {
+                            return (
+                              <h2
+                                key={index}
+                                className="pt-3 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
+                              >
+                                {trimmed.replace(/^##\s+/, "")}
+                              </h2>
+                            );
+                          }
+                          if (
+                            trimmed
+                              .split("\n")
+                              .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
+                          ) {
+                            return (
+                              <ul key={index} className="space-y-2 pl-1">
+                                {trimmed.split("\n").map((line, li) => (
+                                  <li key={li} className="flex items-start gap-2.5 text-sm">
+                                    <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
+                                    <span>
+                                      {line.trim().replace(/^([-*]|\d+\.)\s+/, "")}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            );
+                          }
+                          return <p key={index}>{trimmed}</p>;
+                        })}
                       </div>
                     )}
 

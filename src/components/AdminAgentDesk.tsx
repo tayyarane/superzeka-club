@@ -38,7 +38,17 @@ interface GeneratedArticle {
   section: "nabiz" | "atolye";
   audience: "herkes" | "genc" | "teknik";
   summary: string;
+  one_liner: string;
+  daily_impact: string;
   content: string;
+  technical_summary: string;
+  technical_content: string;
+  technical_bullets: string[];
+  code_snippet: string | null;
+  verdict: string;
+  x_summary: string;
+  discussion_prompt: string;
+  tags: string[];
   source_name: string;
   source_url: string;
   cover_image: string;
@@ -221,8 +231,22 @@ export function AdminAgentDesk({
           slug: String(r.slug ?? ""),
           section: resolvedSection,
           audience: resolvedAudience,
-          summary: String(r.summary ?? ""),
+          summary: String(r.summary_simple ?? r.summary ?? ""),
+          one_liner: String(r.one_liner ?? ""),
+          daily_impact: String(r.daily_impact ?? ""),
           content: String(r.content ?? ""),
+          technical_summary: String(r.technical_summary ?? ""),
+          technical_content: String(r.technical_content ?? ""),
+          technical_bullets: Array.isArray(r.technical_bullets)
+            ? r.technical_bullets.filter((b): b is string => typeof b === "string")
+            : [],
+          code_snippet: typeof r.code_snippet === "string" ? r.code_snippet : null,
+          verdict: String(r.verdict ?? ""),
+          x_summary: String(r.x_summary ?? ""),
+          discussion_prompt: String(r.discussion_prompt ?? ""),
+          tags: Array.isArray(r.tags)
+            ? r.tags.filter((t): t is string => typeof t === "string")
+            : [],
           source_name: String(r.source_name ?? "SüperZeka Ajanı"),
           source_url: String(r.source_url ?? sourceUrl.trim()),
           cover_image:
@@ -266,7 +290,18 @@ export function AdminAgentDesk({
           section: articleDraft.section,
           audience: articleDraft.audience,
           summary: articleDraft.summary.trim(),
+          summary_simple: articleDraft.summary.trim(),
+          one_liner: articleDraft.one_liner.trim(),
+          daily_impact: articleDraft.daily_impact.trim(),
           content: articleDraft.content.trim(),
+          technical_summary: articleDraft.technical_summary.trim(),
+          technical_content: articleDraft.technical_content.trim(),
+          technical_bullets: articleDraft.technical_bullets,
+          code_snippet: articleDraft.code_snippet,
+          verdict: articleDraft.verdict.trim(),
+          x_summary: articleDraft.x_summary.trim(),
+          discussion_prompt: articleDraft.discussion_prompt.trim(),
+          tags: articleDraft.tags,
           source_name: articleDraft.source_name.trim(),
           source_url: articleDraft.source_url.trim(),
           cover_image: articleDraft.cover_image.trim() || "/images/editorial-edge.jpg",
@@ -742,16 +777,54 @@ export function AdminAgentDesk({
 
                 <div>
                   <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                    İçerik (Markdown)
+                    Sade Anlatım İçeriği (Markdown)
                   </label>
                   <textarea
-                    rows={10}
+                    rows={8}
                     value={articleDraft.content}
                     onChange={(e) =>
                       setArticleDraft({ ...articleDraft, content: e.target.value })
                     }
                     className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
                   />
+                </div>
+
+                <div className="space-y-3 border border-[var(--grid-line)] bg-[var(--bg-subtle)]/50 p-4">
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                    Derin Teknik Katmanı
+                  </p>
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Mimari & Mühendislik Özeti
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={articleDraft.technical_summary}
+                      onChange={(e) =>
+                        setArticleDraft({
+                          ...articleDraft,
+                          technical_summary: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Derin Teknik Analiz (Markdown)
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={articleDraft.technical_content}
+                      onChange={(e) =>
+                        setArticleDraft({
+                          ...articleDraft,
+                          technical_content: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">

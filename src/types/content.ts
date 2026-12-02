@@ -60,6 +60,7 @@ export interface SimpleContent {
 
 export interface TechnicalContent {
   executiveSummary: string;
+  deepAnalysis?: string;
   architectureNotes: string[];
   specs: {
     label: string;

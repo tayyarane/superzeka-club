@@ -3,6 +3,10 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
 import { buildLiveFallbackChain } from "@/lib/gemini-models";
 import { getEnv } from "@/lib/env";
+import {
+  sanitizeCodeSnippet,
+  stripSurroundingQuotes,
+} from "@/lib/editorial-desks";
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -245,15 +249,20 @@ export async function POST(request: Request) {
 YAZIM İLKELERİN:
 - Sıfır gürültü, akıcı, somut, abartısız ve çeviri kokmayan modern Türkçe kullan.
 - "Hızla değişen dünyada", "devrim niteliğinde", "oyun değiştirici", "çığır açan" gibi klişe AI kalıplarını ve gereksiz ünlem/emoji kullanımını KESİNLİKLE YASAKLA.
+- ZORUNLU ÇİFT KATMAN: Her makalede HEM **Sade Anlatım** (genel okur için anlaşılır, akıcı metin: summary_simple, one_liner, daily_impact, content) HEM DE **Derin Teknik** (mimari detaylar, model/algoritma analizi ve teknik etkiler: technical_summary, technical_content, technical_bullets, code_snippet, verdict) katmanlarını eksiksiz ve birbirinden farklı derinlikte üret.
 - ${getSectionDirective(sectionInput)}
 - ${getAudienceDirective(audienceInput)}
 - "section" alanı yalnızca "nabiz" veya "atolye" olmalı.
 - "audience" alanı yalnızca "herkes", "genc" veya "teknik" olmalı.
-- "content" alanı temiz Markdown formatında (## alt başlıklar, maddeler, gerekirse kısa kod/prompt bloğu) ve okunaklı olsun.
+- "content" alanı Sade Anlatım için temiz Markdown (## alt başlıklar + en az 3 paragraf) olsun.
+- "technical_summary" en az 3-4 cümlelik (≥180 karakter) gerçek mimari/mühendislik özeti olsun; "summary_simple" metnini tekrarlama.
+- "technical_content" Derin Teknik sekmesi için en az 2-3 detaylı paragraf (≥400 karakter, temiz Markdown ## alt başlıklarla) olsun: mimari detaylar, model/algoritma analizi, gecikme/maliyet/ölçekleme ve teknik etkiler.
+- "technical_bullets" habere özel 3-4 somut mühendislik maddesi olsun.
+- "code_snippet" yalnızca gerçekten API/CLI/kod örneği varsa doldurulsun, yoksa null olsun.
 - "slug" alanı yalnızca küçük İngilizce harfler, rakamlar ve tire (-) içersin (Türkçe karakterleri dönüştür).
 - Yalnızca istenen JSON nesnesini döndür.`;
 
-    const userPrompt = `Aşağıdaki konu/kaynak bilgisinden yayına hazır bir SüperZeka.club içeriği üret:
+    const userPrompt = `Aşağıdaki konu/kaynak bilgisinden hem Sade Anlatım hem Derin Teknik katmanları eksiksiz, yayına hazır bir SüperZeka.club içeriği üret:
 
 KONU / HAM METİN:
 ${topicOrSource}
@@ -269,8 +278,27 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
         slug: { type: "STRING" },
         section: { type: "STRING", enum: ["nabiz", "atolye"] },
         audience: { type: "STRING", enum: ["herkes", "genc", "teknik"] },
-        summary: { type: "STRING" },
+        summary_simple: { type: "STRING" },
+        one_liner: { type: "STRING" },
+        daily_impact: { type: "STRING" },
         content: { type: "STRING" },
+        technical_summary: { type: "STRING" },
+        technical_content: { type: "STRING" },
+        technical_bullets: {
+          type: "ARRAY",
+          items: { type: "STRING" },
+        },
+        code_snippet: {
+          type: "STRING",
+          nullable: true,
+        },
+        verdict: { type: "STRING" },
+        x_summary: { type: "STRING" },
+        discussion_prompt: { type: "STRING" },
+        tags: {
+          type: "ARRAY",
+          items: { type: "STRING" },
+        },
         source_name: { type: "STRING" },
         source_url: { type: "STRING" },
       },
@@ -279,8 +307,18 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
         "slug",
         "section",
         "audience",
-        "summary",
+        "summary_simple",
+        "one_liner",
+        "daily_impact",
         "content",
+        "technical_summary",
+        "technical_content",
+        "technical_bullets",
+        "code_snippet",
+        "verdict",
+        "x_summary",
+        "discussion_prompt",
+        "tags",
         "source_name",
         "source_url",
       ],
@@ -320,6 +358,127 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
             ? parsed.audience
             : "herkes";
 
+      const summarySimple =
+        typeof parsed.summary_simple === "string" && parsed.summary_simple.trim()
+          ? parsed.summary_simple.trim()
+          : typeof parsed.summary === "string"
+            ? parsed.summary.trim()
+            : "";
+      const oneLiner =
+        typeof parsed.one_liner === "string"
+          ? stripSurroundingQuotes(parsed.one_liner)
+          : "";
+      const dailyImpact =
+        typeof parsed.daily_impact === "string" ? parsed.daily_impact.trim() : "";
+      const simpleContent =
+        typeof parsed.content === "string" ? parsed.content.trim() : "";
+
+      let technicalSummary =
+        typeof parsed.technical_summary === "string"
+          ? parsed.technical_summary.trim()
+          : "";
+      let technicalContent =
+        typeof parsed.technical_content === "string"
+          ? parsed.technical_content.trim()
+          : "";
+      let technicalBullets = Array.isArray(parsed.technical_bullets)
+        ? parsed.technical_bullets
+            .filter((b): b is string => typeof b === "string" && b.trim().length >= 20)
+            .map((b) => b.trim())
+            .slice(0, 5)
+        : [];
+      let codeSnippet = sanitizeCodeSnippet(parsed.code_snippet);
+      let verdict = typeof parsed.verdict === "string" ? parsed.verdict.trim() : "";
+
+      // Derin Teknik eksik veya çok kısa kaldıysa aynı akış içinde otomatik tamamla
+      const needsTechCompletion =
+        technicalSummary.length < 140 ||
+        technicalContent.length < 300 ||
+        technicalBullets.length < 3 ||
+        verdict.length < 60;
+
+      if (needsTechCompletion) {
+        const techCompletionSchema = {
+          type: "OBJECT",
+          properties: {
+            technical_summary: { type: "STRING" },
+            technical_content: { type: "STRING" },
+            technical_bullets: { type: "ARRAY", items: { type: "STRING" } },
+            code_snippet: { type: "STRING", nullable: true },
+            verdict: { type: "STRING" },
+          },
+          required: [
+            "technical_summary",
+            "technical_content",
+            "technical_bullets",
+            "code_snippet",
+            "verdict",
+          ],
+        };
+
+        const completionCall = await callGeminiWithLiveFallback({
+          apiKey,
+          requestedModel: call.usedModel,
+          systemInstruction:
+            "Sen SüperZeka.club'ın kıdemli teknik editörüsün. Verilen makale için sıfır klişe, mimari ve mühendislik odaklı Derin Teknik katmanını eksiksiz üretirsin.",
+          userPrompt: `Aşağıdaki makale için Derin Teknik katmanını eksiksiz tamamla.
+- technical_summary: en az 3-4 cümle (≥180 karakter) mimari özet
+- technical_content: en az 2-3 detaylı paragraf (≥400 karakter) Markdown analiz (mimari detaylar, model/algoritma analizi, teknik etkiler)
+- technical_bullets: 3-4 somut mühendislik maddesi
+- code_snippet: yalnızca gerçek kod/API/CLI varsa doldur, yoksa null
+- verdict: en az 2 cümlelik net SüperZeka Kararı
+
+BAŞLIK: ${title}
+SADE ÖZET: ${summarySimple}
+SADE İÇERİK: ${simpleContent.slice(0, 2200)}`,
+          responseSchema: techCompletionSchema,
+          temperature: 0.35,
+        });
+
+        if (completionCall.ok) {
+          const completed = JSON.parse(
+            stripJsonFences(completionCall.text)
+          ) as Record<string, unknown>;
+          if (
+            typeof completed.technical_summary === "string" &&
+            completed.technical_summary.trim().length > technicalSummary.length
+          ) {
+            technicalSummary = completed.technical_summary.trim();
+          }
+          if (
+            typeof completed.technical_content === "string" &&
+            completed.technical_content.trim().length > technicalContent.length
+          ) {
+            technicalContent = completed.technical_content.trim();
+          }
+          if (Array.isArray(completed.technical_bullets)) {
+            const nextBullets = completed.technical_bullets
+              .filter((b): b is string => typeof b === "string" && b.trim().length >= 20)
+              .map((b) => b.trim())
+              .slice(0, 5);
+            if (nextBullets.length > technicalBullets.length) {
+              technicalBullets = nextBullets;
+            }
+          }
+          if (!codeSnippet) {
+            codeSnippet = sanitizeCodeSnippet(completed.code_snippet);
+          }
+          if (
+            typeof completed.verdict === "string" &&
+            completed.verdict.trim().length > verdict.length
+          ) {
+            verdict = completed.verdict.trim();
+          }
+        }
+      }
+
+      const tags = Array.isArray(parsed.tags)
+        ? parsed.tags
+            .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+            .map((t) => t.trim().replace(/^#+/, ""))
+            .slice(0, 5)
+        : [];
+
       return NextResponse.json({
         mode: "article",
         usedModel: call.usedModel,
@@ -328,8 +487,25 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
           slug: slug || `yazi-${Date.now()}`,
           section: resolvedSection,
           audience: resolvedAudience,
-          summary: typeof parsed.summary === "string" ? parsed.summary.trim() : "",
-          content: typeof parsed.content === "string" ? parsed.content.trim() : "",
+          summary: summarySimple,
+          summary_simple: summarySimple,
+          one_liner: oneLiner,
+          daily_impact: dailyImpact,
+          content: simpleContent,
+          technical_summary: technicalSummary,
+          technical_content: technicalContent,
+          technical_bullets: technicalBullets,
+          code_snippet: codeSnippet,
+          verdict,
+          x_summary:
+            typeof parsed.x_summary === "string"
+              ? stripSurroundingQuotes(parsed.x_summary)
+              : "",
+          discussion_prompt:
+            typeof parsed.discussion_prompt === "string"
+              ? stripSurroundingQuotes(parsed.discussion_prompt)
+              : "",
+          tags,
           source_name:
             typeof parsed.source_name === "string" && parsed.source_name.trim()
               ? parsed.source_name.trim()

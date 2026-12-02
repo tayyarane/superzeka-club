@@ -437,6 +437,25 @@ function buildTechnicalContent(row: DbRow, title: string, subtitle: string): Tec
     rawTech && normalizeCompare(rawTech) !== normalizedSubtitle ? rawTech : "";
   const normalizedExec = normalizeCompare(executiveSummary);
 
+  // Tam Derin Teknik gövdesi (technical_content / technical.deepAnalysis)
+  const rawDeep = asString(
+    row.technical_content ??
+      tech?.deepAnalysis ??
+      tech?.deep_analysis ??
+      row.content_technical
+  );
+  const normalizedDeep = normalizeCompare(rawDeep);
+  const normalizedSimpleBody = normalizeCompare(
+    asString(row.simple_content ?? row.content_simple ?? row.content)
+  );
+  const deepAnalysis =
+    rawDeep &&
+    normalizedDeep !== normalizedExec &&
+    normalizedDeep !== normalizedSubtitle &&
+    normalizedDeep !== normalizedSimpleBody
+      ? rawDeep
+      : "";
+
   // Derin Teknik maddeleri (technical_bullets -> architectureNotes)
   const rawBullets = asStringArray(
     row.technical_bullets ?? tech?.architectureNotes ?? tech?.architecture_notes,
@@ -497,6 +516,7 @@ function buildTechnicalContent(row: DbRow, title: string, subtitle: string): Tec
 
   return {
     executiveSummary,
+    ...(deepAnalysis ? { deepAnalysis } : {}),
     architectureNotes,
     specs,
     costAndApiAnalysis,

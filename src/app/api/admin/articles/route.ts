@@ -4,6 +4,11 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
 import { slugifyTr } from "@/lib/slugify";
+import {
+  inferCodeLanguage,
+  sanitizeCodeSnippet,
+  stripSurroundingQuotes,
+} from "@/lib/editorial-desks";
 
 type ArticleInput = {
   id?: string;
@@ -13,8 +18,18 @@ type ArticleInput = {
   audience?: string;
   category?: string;
   summary?: string;
+  summary_simple?: string;
+  one_liner?: string;
+  daily_impact?: string;
   content?: string;
+  technical_summary?: string;
   technical_content?: string;
+  technical_bullets?: string[];
+  code_snippet?: string | null;
+  verdict?: string;
+  x_summary?: string;
+  discussion_prompt?: string;
+  tags?: string[];
   source_name?: string;
   source_url?: string;
   cover_image?: string;
@@ -41,10 +56,45 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
       ? body.audience
       : "herkes";
   const status = body.status === "published" ? "published" : "draft";
-  const summary = typeof body.summary === "string" ? body.summary.trim() : "";
+  const summary =
+    typeof body.summary_simple === "string" && body.summary_simple.trim()
+      ? body.summary_simple.trim()
+      : typeof body.summary === "string"
+        ? body.summary.trim()
+        : "";
+  const oneLiner =
+    typeof body.one_liner === "string" && body.one_liner.trim()
+      ? stripSurroundingQuotes(body.one_liner)
+      : "";
+  const dailyImpact =
+    typeof body.daily_impact === "string" ? body.daily_impact.trim() : "";
   const content = typeof body.content === "string" ? body.content.trim() : "";
+  const technicalSummary =
+    typeof body.technical_summary === "string" ? body.technical_summary.trim() : "";
   const technicalContent =
     typeof body.technical_content === "string" ? body.technical_content.trim() : "";
+  const technicalBullets = Array.isArray(body.technical_bullets)
+    ? body.technical_bullets
+        .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+        .map((b) => b.trim())
+        .slice(0, 6)
+    : [];
+  const codeSnippet = sanitizeCodeSnippet(body.code_snippet);
+  const verdict = typeof body.verdict === "string" ? body.verdict.trim() : "";
+  const xSummary =
+    typeof body.x_summary === "string" && body.x_summary.trim()
+      ? stripSurroundingQuotes(body.x_summary)
+      : "";
+  const discussionPrompt =
+    typeof body.discussion_prompt === "string" && body.discussion_prompt.trim()
+      ? stripSurroundingQuotes(body.discussion_prompt)
+      : "";
+  const tags = Array.isArray(body.tags)
+    ? body.tags
+        .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => t.trim().replace(/^#+/, ""))
+        .slice(0, 6)
+    : undefined;
   const sourceName =
     typeof body.source_name === "string" ? body.source_name.trim() : "";
   const sourceUrl =
@@ -99,9 +149,19 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
     audience_badge: mapAudienceBadge(audience),
     summary,
     subtitle: summary,
+    summary_simple: summary || null,
+    one_liner: oneLiner || null,
+    daily_impact: dailyImpact || null,
     content,
     simple_content: content,
+    technical_summary: technicalSummary || null,
     technical_content: technicalContent || null,
+    technical_bullets: technicalBullets,
+    code_snippet: codeSnippet,
+    verdict: verdict || null,
+    x_summary: xSummary || null,
+    discussion_prompt: discussionPrompt || null,
+    ...(tags && tags.length > 0 ? { tags } : {}),
     source_name: sourceName || null,
     source_url: sourceUrl || null,
     cover_image: coverImage || "/images/editorial-edge.jpg",
@@ -115,27 +175,39 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
       sources: sourcesList,
       verifiedAt: "Editör Onaylı",
       xHandle: "@superzekaclub",
-      xSummary: "",
+      xSummary,
     },
     simple: {
-      tldr: "",
-      dailyImpact: "",
+      tldr: oneLiner,
+      dailyImpact,
       paragraphs: paragraphs.length > 0 ? paragraphs : [summary || title],
       keyTakeaways: [],
     },
     technical: {
-      executiveSummary: technicalContent || "",
-      architectureNotes: technicalContent
-        ? technicalContent
-            .split(/\n+/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-        : [],
+      executiveSummary: technicalSummary || technicalContent || "",
+      deepAnalysis: technicalContent || "",
+      architectureNotes: technicalBullets,
       specs: [],
       costAndApiAnalysis: "",
-      codeOrPromptExample: null,
-      builderVerdict: "",
+      codeOrPromptExample: codeSnippet
+        ? {
+            label: "Kod / API Örneği",
+            language: inferCodeLanguage(codeSnippet),
+            snippet: codeSnippet,
+          }
+        : null,
+      builderVerdict: verdict,
     },
+    ...(discussionPrompt
+      ? {
+          spark: {
+            question: discussionPrompt,
+            contextHint: "SüperZeka Ajanı • Sabitlenmiş Tartışma Sorusu",
+            promptTag: "KULÜP TARTIŞMASI",
+            initialComments: [],
+          },
+        }
+      : {}),
   };
 
   if (status === "published") {
