@@ -1,13 +1,18 @@
 import { LivingHome } from "@/components/LivingHome";
-import { getPublishedNews, getPublishedTools } from "@/lib/content-service";
+import {
+  getPublicEditorialRoster,
+  getPublishedNews,
+  getPublishedTools,
+} from "@/lib/content-service";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [articles, tools] = await Promise.all([
-    getPublishedNews(),
+  const [articles, tools, roster] = await Promise.all([
+    getPublishedNews({ allowMockFallback: false }),
     getPublishedTools(),
+    getPublicEditorialRoster(),
   ]);
 
-  return <LivingHome articles={articles} tools={tools} />;
+  return <LivingHome articles={articles} tools={tools} roster={roster} />;
 }

@@ -35,6 +35,7 @@ type ArticleInput = {
   cover_image?: string;
   cover_image_url?: string;
   status?: string;
+  is_pinned?: boolean;
 };
 
 function mapAudienceBadge(audience: string): string {
@@ -330,7 +331,14 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Güncellenecek yazı ID'si zorunludur." }, { status: 400 });
   }
 
-  // Sadece durum geçişi mi yoksa tam güncelleme mi?
+  // Sadece sabitleme geçişi mi, durum geçişi mi, yoksa tam güncelleme mi?
+  const isPinOnlyToggle =
+    typeof body.is_pinned === "boolean" &&
+    body.title === undefined &&
+    body.content === undefined &&
+    body.summary === undefined &&
+    body.status === undefined;
+
   const isStatusOnlyToggle =
     typeof body.status === "string" &&
     body.title === undefined &&
@@ -338,7 +346,19 @@ export async function PATCH(request: Request) {
     body.summary === undefined;
 
   let updatePayload: Record<string, unknown>;
-  if (isStatusOnlyToggle) {
+  if (isPinOnlyToggle) {
+    // Yeni bir yazı sabitlenirken diğer sabit yazıları kaldır (tek net baş manşet)
+    if (body.is_pinned === true) {
+      await supabase
+        .from("articles")
+        .update({ is_pinned: false })
+        .eq("is_pinned", true)
+        .neq("id", id);
+    }
+    updatePayload = {
+      is_pinned: Boolean(body.is_pinned),
+    };
+  } else if (isStatusOnlyToggle) {
     const nextStatus = body.status === "published" ? "published" : "draft";
     updatePayload = {
       status: nextStatus,

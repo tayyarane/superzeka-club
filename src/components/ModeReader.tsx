@@ -48,6 +48,8 @@ interface ModeReaderProps {
   simple: SimpleContent;
   technical: TechnicalContent;
   spark: AgentSpark;
+  topBanner?: React.ReactNode;
+  isContinuation?: boolean;
 }
 
 function normalizeCompare(val: string): string {
@@ -96,6 +98,8 @@ export function ModeReader({
   simple,
   technical,
   spark,
+  topBanner,
+  isContinuation = false,
 }: ModeReaderProps) {
   const hasTechSummary = Boolean(
     technical.executiveSummary && technical.executiveSummary.trim().length > 0
@@ -173,13 +177,20 @@ export function ModeReader({
     <article className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">
       {/* Üst Navigasyon & Ajan Telemetri Şeridi */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] px-5 py-3.5 sm:px-8">
-        <Link
-          href={backHref}
-          className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>{backLabel}</span>
-        </Link>
+        {isContinuation ? (
+          <span className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+            <span className="h-2 w-2 bg-[var(--accent)]" />
+            <span>SIRADAKİ DOSYA • KESİNTİSİZ OKUMA</span>
+          </span>
+        ) : (
+          <Link
+            href={backHref}
+            className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{backLabel}</span>
+          </Link>
+        )}
 
         <div className="flex items-center gap-3 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
           <span className="font-semibold text-[var(--text-primary)]">{editionCode}</span>
@@ -190,6 +201,9 @@ export function ModeReader({
           </span>
         </div>
       </div>
+
+      {/* Opsiyonel Dergi Kapağı Üst Bandı (Örn. 9 Ajanlı Editoryal Kadro Bandı) */}
+      {topBanner}
 
       {/* Üst Sabitlenmiş Ajan Kıvılcımı Şeridi (Yalnızca gerçek tartışma sorusu varsa) */}
       {cleanSparkQuestion && (
@@ -335,7 +349,7 @@ export function ModeReader({
               >
                 {effectiveMode === "simple" && (
                   <motion.span
-                    layoutId="readerModeIndicator"
+                    layoutId={`readerModeIndicator-${contentId}`}
                     transition={{ type: "spring", stiffness: 480, damping: 36 }}
                     className="absolute inset-0 bg-[var(--text-primary)]"
                   />
@@ -361,7 +375,7 @@ export function ModeReader({
               >
                 {effectiveMode === "technical" && (
                   <motion.span
-                    layoutId="readerModeIndicator"
+                    layoutId={`readerModeIndicator-${contentId}`}
                     transition={{ type: "spring", stiffness: 480, damping: 36 }}
                     className="absolute inset-0 bg-[var(--text-primary)]"
                   />

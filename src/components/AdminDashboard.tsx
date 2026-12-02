@@ -10,10 +10,12 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileText,
   Loader2,
   Lock,
   LogOut,
+  Pin,
   Plus,
   RefreshCw,
   Rss,
@@ -77,6 +79,8 @@ interface RawArticle {
   distribution?: ArticleDistribution | null;
   cover_image?: string | null;
   cover_image_url?: string | null;
+  is_pinned?: boolean | null;
+  views?: number | null;
   status?: string;
   published_at?: string | null;
   created_at?: string | null;
@@ -393,6 +397,41 @@ export function AdminDashboard({
       showToast("err", "Yazı kaydedilirken ağ hatası oluştu.");
     } finally {
       setSavingArticle(false);
+    }
+  };
+
+  const handleToggleArticlePin = async (a: RawArticle) => {
+    const nextPinned = !Boolean(a.is_pinned);
+    setBusyId(a.id);
+    try {
+      const res = await fetch("/api/admin/articles", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: a.id, is_pinned: nextPinned }),
+      });
+      const json = (await res.json()) as { article?: RawArticle; error?: string };
+      if (!res.ok) {
+        showToast("err", json.error ?? "Sabitleme durumu güncellenemedi.");
+        return;
+      }
+      setArticles((prev) =>
+        prev.map((item) => {
+          if (item.id === a.id) {
+            return { ...item, ...(json.article ?? {}), is_pinned: nextPinned };
+          }
+          return nextPinned ? { ...item, is_pinned: false } : item;
+        })
+      );
+      showToast(
+        "ok",
+        nextPinned
+          ? "Yazı ana sayfa baş manşetine sabitlendi."
+          : "Yazının sabitliği kaldırıldı."
+      );
+    } catch {
+      showToast("err", "Sabitleme değiştirilirken hata oluştu.");
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -1291,6 +1330,12 @@ export function AdminDashboard({
                           >
                             {isPublished ? "Yayında" : "Taslak"}
                           </span>
+                          {article.is_pinned && (
+                            <span className="inline-flex items-center gap-1 border border-[var(--accent)] bg-[var(--accent)] px-2 py-0.5 font-semibold text-white">
+                              <Pin className="h-2.5 w-2.5" />
+                              Sabit
+                            </span>
+                          )}
                           <span className="border border-[var(--grid-line)] px-2 py-0.5 text-[var(--text-primary)]">
                             {sec === "atolye" ? "Atölye" : "Nabız"}
                           </span>
@@ -1304,6 +1349,11 @@ export function AdminDashboard({
                               Ece Dağıtım
                             </span>
                           )}
+                          <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+                            <Eye className="h-3 w-3" />
+                            {article.views ?? 0}
+                          </span>
+                          <span className="text-[var(--text-muted)]">•</span>
                           <span className="text-[var(--text-muted)]">
                             Kitle: {aud}
                           </span>
@@ -1337,6 +1387,20 @@ export function AdminDashboard({
 
                     {/* Aksiyonlar */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleArticlePin(article)}
+                        className={`inline-flex items-center gap-1 rounded-[2px] border px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 ${
+                          article.is_pinned
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                            : "border-[var(--grid-line)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        }`}
+                      >
+                        <Pin className="h-3 w-3" />
+                        <span>{article.is_pinned ? "Sabitliği Kaldır" : "Sabitle"}</span>
+                      </button>
+
                       <button
                         type="button"
                         disabled={busy}

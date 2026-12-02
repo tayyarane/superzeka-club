@@ -5,6 +5,8 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { LiveTicker } from "@/components/LiveTicker";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { getPublishedNews } from "@/lib/content-service";
+import type { LiveTickerItem } from "@/types/content";
 
 const spaceGrotesk = Space_Grotesk({
   subsets: ["latin", "latin-ext"],
@@ -29,11 +31,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "SüperZeka.club — Yaşayan Editoryal Yapay Zeka Arayüzü",
+    default: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
     template: "%s • SüperZeka.club",
   },
   description:
-    "Herkes için sade, genç üreticiler için pratik, mühendisler için derin teknik. 2027 standartlarında yaşayan yapay zeka dergisi ve üretim kulübü.",
+    "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
 };
 
 const themeInitScript = `
@@ -49,11 +51,32 @@ const themeInitScript = `
 })();
 `;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  let tickerItems: LiveTickerItem[] = [];
+  try {
+    const liveNews = await getPublishedNews({ allowMockFallback: false });
+    tickerItems = liveNews.slice(0, 6).map((article) => ({
+      id: article.id,
+      label: "CANLI NABIZ",
+      headline: article.title,
+      time: article.publishedTime || article.publishedAt,
+      source: article.deskLabel ?? article.category,
+      href: `/nabiz/${article.slug}`,
+    }));
+  } catch {
+    tickerItems = [];
+  }
+
+  const todayLabel = new Intl.DateTimeFormat("tr-TR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date());
+
   return (
     <html
       lang="tr"
@@ -66,7 +89,7 @@ export default function RootLayout({
       <body className="antialiased">
         <ThemeProvider>
           <div className="flex min-h-screen flex-col">
-            <LiveTicker />
+            <LiveTicker items={tickerItems} todayLabel={todayLabel} />
             <Header />
             <main className="flex-1">{children}</main>
             <Footer />

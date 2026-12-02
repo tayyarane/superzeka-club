@@ -1,7 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getPublishedNewsBySlug } from "@/lib/content-service";
-import { ModeReader } from "@/components/ModeReader";
+import {
+  getNextRelatedNewsArticle,
+  getPublicEditorialRoster,
+  getPublishedNewsBySlug,
+  incrementArticleViews,
+  LAUNCH_MANIFESTO_SLUG,
+} from "@/lib/content-service";
+import { SeamlessArticleStream } from "@/components/SeamlessArticleStream";
 
 export const dynamic = "force-dynamic";
 
@@ -27,27 +33,22 @@ export default async function NabizDetailPage({ params }: PageProps) {
     notFound();
   }
 
+  const isManifesto =
+    article.slug === LAUNCH_MANIFESTO_SLUG ||
+    (Boolean(article.isPinned) && article.editionCode === "MANİFESTO");
+
+  // Okuma sayacını sessizce 1 artır, aynı anda sıradaki dosyayı ve (gerekirse) kadroyu getir
+  const [, nextArticle, roster] = await Promise.all([
+    incrementArticleViews(article.id),
+    getNextRelatedNewsArticle(article),
+    isManifesto ? getPublicEditorialRoster() : Promise.resolve([]),
+  ]);
+
   return (
-    <ModeReader
-      contentId={article.id}
-      editionCode={article.editionCode}
-      backHref="/nabiz"
-      backLabel="Tüm Nabız Haberleri"
-      categoryLabel={
-        article.categoryLabel ?? `Nabız • ${article.deskLabel ?? article.category}`
-      }
-      title={article.title}
-      subtitle={article.subtitle}
-      publishedAt={article.publishedAt}
-      metaBadge={`${article.readTimeMinutes} dk okuma`}
-      coverImage={article.coverImage}
-      coverCaption={article.coverCaption}
-      tags={article.tags}
-      author={article.author}
-      agentMeta={article.agentMeta}
-      simple={article.simple}
-      technical={article.technical}
-      spark={article.spark}
+    <SeamlessArticleStream
+      article={article}
+      nextArticle={nextArticle}
+      roster={roster}
     />
   );
 }

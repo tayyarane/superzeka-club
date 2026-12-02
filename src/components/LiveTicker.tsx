@@ -1,10 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { liveTickerItems } from "@/data/editorial";
+import type { LiveTickerItem } from "@/types/content";
 
-export function LiveTicker() {
-  const repeated = [...liveTickerItems, ...liveTickerItems];
+interface LiveTickerProps {
+  items?: LiveTickerItem[];
+  todayLabel?: string;
+}
+
+export function LiveTicker({ items = [], todayLabel }: LiveTickerProps) {
+  if (items.length === 0) {
+    return null;
+  }
+
+  const repeated = [...items, ...items];
 
   return (
     <div
@@ -37,17 +46,19 @@ export function LiveTicker() {
               <span className="text-[var(--text-muted)]">{item.time}</span>
               <span className="text-[var(--text-muted)]">•</span>
               <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                Kaynak: {item.source}
+                {item.source}
               </span>
             </Link>
           ))}
         </div>
       </div>
 
-      {/* Sağ Sabit Sistem Saati/Durumu */}
-      <div className="hidden lg:flex h-full shrink-0 items-center border-l border-[var(--grid-line)] bg-[var(--bg-surface)] px-4 font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
-        AJAN AKTİF • 30.11.2026
-      </div>
+      {/* Sağ Sabit Canlı Tarih Durumu */}
+      {todayLabel && (
+        <div className="hidden lg:flex h-full shrink-0 items-center border-l border-[var(--grid-line)] bg-[var(--bg-surface)] px-4 font-mono text-[10px] uppercase tracking-widest text-[var(--text-muted)]">
+          CANLI • {todayLabel}
+        </div>
+      )}
     </div>
   );
 }

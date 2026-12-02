@@ -27,6 +27,33 @@ import {
   WorkshopGuide,
 } from "@/types/content";
 
+export const LAUNCH_MANIFESTO_SLUG =
+  "yayin-hayatina-basladik-gurultusuz-yapay-zeka-gazeteciligi";
+
+const CANONICAL_ROSTER_ORDER = [
+  "kaan",
+  "arda",
+  "defne",
+  "mert",
+  "selin",
+  "tarik",
+  "ipek",
+  "ece",
+  "bora",
+] as const;
+
+const DEFAULT_ROSTER_FALLBACK: ArticleAuthor[] = [
+  { slug: "kaan", name: "Kaan", role: "Genel Yayın Yönetmeni", desk: "Yayın Yönetimi", avatarUrl: null },
+  { slug: "arda", name: "Arda", role: "Doğrulama & Fact-Check", desk: "Doğrulama", avatarUrl: null },
+  { slug: "defne", name: "Defne", role: "Modeller & Kod Muhabiri", desk: "Modeller & Kod", avatarUrl: null },
+  { slug: "mert", name: "Mert", role: "Medya & Üretim Muhabiri", desk: "Medya & Üretim", avatarUrl: null },
+  { slug: "selin", name: "Selin", role: "Bilim & Eğitim Muhabiri", desk: "Bilim & Eğitim", avatarUrl: null },
+  { slug: "tarik", name: "Tarık", role: "Ekonomi & Dizin Muhabiri", desk: "Ekonomi & Dizin", avatarUrl: null },
+  { slug: "ipek", name: "İpek", role: "Görsel Sanat Yönetmeni", desk: "Görsel Tasarım", avatarUrl: null },
+  { slug: "ece", name: "Ece", role: "Dağıtım & Topluluk Editörü", desk: "Sosyal & Bülten", avatarUrl: null },
+  { slug: "bora", name: "Bora", role: "Nabız & Sosyal Akış Editörü", desk: "Canlı Nabız", avatarUrl: null },
+];
+
 type DbRow = Record<string, unknown>;
 
 interface AgentLookup {
@@ -627,6 +654,8 @@ function mapRowToNewsArticle(
       `FIG ${String(index + 1).padStart(2, "0")} — SüperZeka.club editoryal görseli.`
     ),
     isHeadline: Boolean(row.is_headline ?? row.isHeadline ?? index === 0),
+    isPinned: Boolean(row.is_pinned ?? row.isPinned),
+    views: asNumber(row.views, 0),
     tags: cleanArticleTags(row.tags, [deskLabel ?? category]),
     agentMeta: buildAgentMeta(row, author),
     simple: buildSimpleContent(row, subtitle),
@@ -745,6 +774,10 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
 
 function sortRowsByDateDesc(rows: DbRow[]): DbRow[] {
   return [...rows].sort((a, b) => {
+    const pinnedA = Boolean(a.is_pinned ?? a.isPinned) ? 1 : 0;
+    const pinnedB = Boolean(b.is_pinned ?? b.isPinned) ? 1 : 0;
+    if (pinnedA !== pinnedB) return pinnedB - pinnedA;
+
     const da = new Date(asString(a.published_at ?? a.created_at, "1970-01-01")).getTime();
     const db = new Date(asString(b.published_at ?? b.created_at, "1970-01-01")).getTime();
     return (Number.isNaN(db) ? 0 : db) - (Number.isNaN(da) ? 0 : da);
@@ -811,17 +844,147 @@ async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
   return null;
 }
 
-export async function getPublishedNews(): Promise<NewsArticle[]> {
+export async function getPublishedNews(options?: {
+  allowMockFallback?: boolean;
+}): Promise<NewsArticle[]> {
+  const allowMock = options?.allowMockFallback !== false;
   const [rows, agentLookup] = await Promise.all([
     fetchPublishedArticleRows(),
     fetchAgentLookup(),
   ]);
-  if (!rows) return mockNewsArticles;
+  if (!rows) return allowMock ? mockNewsArticles : [];
 
   const newsRows = rows.filter((row) => !isWorkshopRow(row));
-  if (newsRows.length === 0) return mockNewsArticles;
+  if (newsRows.length === 0) return allowMock ? mockNewsArticles : [];
 
   return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx, agentLookup));
+}
+
+/**
+ * 9 editoryal ajanın kamuya açık kimlik ve `avatar_url` bilgilerini kanonik sırada döndürür.
+ */
+export async function getPublicEditorialRoster(): Promise<ArticleAuthor[]> {
+  const lookup = await fetchAgentLookup();
+  if (lookup.bySlug.size === 0) {
+    return DEFAULT_ROSTER_FALLBACK;
+  }
+
+  const ordered: ArticleAuthor[] = [];
+  const usedSlugs = new Set<string>();
+
+  for (const slug of CANONICAL_ROSTER_ORDER) {
+    const found =
+      lookup.bySlug.get(slug) ??
+      (slug === "tarik" ? lookup.bySlug.get("tarık") : undefined);
+    const fallback = DEFAULT_ROSTER_FALLBACK.find((item) => item.slug === slug);
+    if (found) {
+      ordered.push({
+        ...fallback,
+        ...found,
+        desk: found.desk || fallback?.desk,
+        role: found.role || fallback?.role,
+      });
+      usedSlugs.add(found.slug ?? slug);
+    } else if (fallback) {
+      ordered.push(fallback);
+    }
+  }
+
+  // Kadroda ek aktif ajan varsa onları da ekle
+  for (const [slug, member] of lookup.bySlug.entries()) {
+    if (!usedSlugs.has(slug) && !usedSlugs.has(member.slug ?? "")) {
+      ordered.push(member);
+    }
+  }
+
+  return ordered.slice(0, 9);
+}
+
+/**
+ * Makalenin `views` sayacını sessizce 1 artırır; hata durumunda sayfayı asla bozmaz.
+ */
+export async function incrementArticleViews(articleId: string): Promise<void> {
+  const trimmed = articleId.trim();
+  if (!trimmed || !/^[0-9a-f-]{32,36}$/i.test(trimmed)) return;
+
+  try {
+    const supabase = await getSupabaseAdminClient();
+    if (!supabase) return;
+
+    const { error: rpcErr } = await supabase.rpc("increment_article_views", {
+      article_id: trimmed,
+    });
+    if (!rpcErr) return;
+
+    // RPC henüz kurulmadıysa güvenli fallback: mevcut views değerini oku ve +1 güncelle
+    const { data: row } = await supabase
+      .from("articles")
+      .select("views")
+      .eq("id", trimmed)
+      .maybeSingle();
+
+    if (row && typeof row === "object" && "views" in row) {
+      const current = asNumber((row as DbRow).views, 0);
+      await supabase
+        .from("articles")
+        .update({ views: current + 1 })
+        .eq("id", trimmed);
+    }
+  } catch {
+    // Okuma sayacı hatası kullanıcı deneyimini asla etkilememeli
+  }
+}
+
+/**
+ * Mevcut makalenin bitiminde kesintisiz akıtılacak konusu en yakın
+ * (veya en güncel bir sonraki) yayınlanmış Nabız makalesini seçer.
+ */
+export async function getNextRelatedNewsArticle(
+  current: NewsArticle
+): Promise<NewsArticle | null> {
+  const allNews = await getPublishedNews({ allowMockFallback: false });
+  const candidates = allNews.filter(
+    (item) => item.id !== current.id && item.slug !== current.slug
+  );
+  if (candidates.length === 0) return null;
+
+  const currentTags = new Set(current.tags.map((t) => normalizeCompare(t)));
+  const currentBeat = normalizeCompare(current.beat ?? "");
+  const currentCategory = normalizeCompare(current.category);
+
+  let best: NewsArticle = candidates[0];
+  let bestScore = -1;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    let score = 0;
+
+    if (currentBeat && normalizeCompare(candidate.beat ?? "") === currentBeat) {
+      score += 5;
+    }
+    if (normalizeCompare(candidate.category) === currentCategory) {
+      score += 3;
+    }
+    for (const tag of candidate.tags) {
+      if (currentTags.has(normalizeCompare(tag))) {
+        score += 2;
+      }
+    }
+    // Lansman manifestosundan sonra normal taze haberlerin öne çıkması için
+    if (current.isPinned && !candidate.isPinned) {
+      score += 2;
+    }
+    // Eşitlikte daha güncel olanı (daha küçük indeks) hafifçe tercih et
+    const recencyBonus = Math.max(0, (candidates.length - i) * 0.01);
+    const total = score + recencyBonus;
+
+    if (total > bestScore) {
+      bestScore = total;
+      best = candidate;
+    }
+  }
+
+  return best;
 }
 
 export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle | null> {

@@ -92,6 +92,8 @@ export interface NewsArticle {
   coverImage: string;
   coverCaption: string;
   isHeadline?: boolean;
+  isPinned?: boolean;
+  views?: number;
   tags: string[];
   agentMeta: AgentMeta;
   simple: SimpleContent;

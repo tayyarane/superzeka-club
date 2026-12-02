@@ -12,8 +12,9 @@ interface SplitHeadlinesProps {
 }
 
 export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps) {
-  const list = articles.length > 0 ? articles : fallbackNews;
-  const [activeId, setActiveId] = useState<string>(list[0].id);
+  const list = articles;
+  const [activeId, setActiveId] = useState<string>(list[0]?.id ?? "");
+  if (list.length === 0) return null;
   const activeArticle =
     list.find((a) => a.id === activeId) ?? list[0];
 

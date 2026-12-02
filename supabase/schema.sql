@@ -19,6 +19,8 @@ create table if not exists public.articles (
   cover_caption text,
   tags text[] default '{}',
   is_headline boolean default false,
+  is_pinned boolean not null default false,
+  views integer not null default 0,
   agent_meta jsonb,
   simple jsonb,
   technical jsonb,
