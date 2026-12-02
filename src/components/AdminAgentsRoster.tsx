@@ -86,16 +86,8 @@ const CLOUDFLARE_IMAGE_MODELS = [
 
 const OPENROUTER_IMAGE_MODELS = [
   {
-    id: "google/gemini-2.5-flash-image-preview",
-    label: "Google • Gemini 2.5 Flash Image Preview (Önerilen)",
-  },
-  {
     id: "google/gemini-2.5-flash-image",
-    label: "Google • Gemini 2.5 Flash Image",
-  },
-  {
-    id: "google/gemini-3-pro-image-preview",
-    label: "Google • Gemini 3 Pro Image Preview",
+    label: "Google • Gemini 2.5 Flash Image (Önerilen)",
   },
   {
     id: "black-forest-labs/flux.2-pro",
@@ -927,7 +919,7 @@ export function AdminAgentsRoster({
                             isImageAgent
                               ? draft.provider === "cloudflare"
                                 ? "örn: @cf/black-forest-labs/flux-1-schnell"
-                                : "örn: google/gemini-2.5-flash-image-preview"
+                                : "örn: google/gemini-2.5-flash-image"
                               : draft.provider === "openrouter"
                                 ? "örn: anthropic/claude-sonnet-4"
                                 : "örn: gemini-2.5-flash"

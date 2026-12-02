@@ -38,6 +38,7 @@ export async function createEmbedding(text: string): Promise<number[] | null> {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
+        signal: AbortSignal.timeout(40_000),
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,

@@ -10,7 +10,9 @@ interface RouteContext {
 interface UpdateAgentBody {
   provider?: unknown;
   model_id?: unknown;
+  primary_model?: unknown;
   fallback_model_id?: unknown;
+  fallback_model?: unknown;
   system_prompt?: unknown;
   avatar_url?: unknown;
   is_active?: unknown;
@@ -52,11 +54,28 @@ export async function PATCH(request: Request, context: RouteContext) {
   ) {
     updatePayload.provider = body.provider;
   }
-  if (typeof body.model_id === "string") {
-    updatePayload.model_id = body.model_id.trim();
+  const nextPrimary =
+    typeof body.primary_model === "string"
+      ? body.primary_model
+      : typeof body.model_id === "string"
+        ? body.model_id
+        : undefined;
+  if (typeof nextPrimary === "string") {
+    const trimmed = nextPrimary.trim();
+    updatePayload.model_id = trimmed;
+    updatePayload.primary_model = trimmed;
   }
-  if (typeof body.fallback_model_id === "string") {
-    updatePayload.fallback_model_id = body.fallback_model_id.trim() || null;
+
+  const nextFallback =
+    typeof body.fallback_model === "string"
+      ? body.fallback_model
+      : typeof body.fallback_model_id === "string"
+        ? body.fallback_model_id
+        : undefined;
+  if (typeof nextFallback === "string") {
+    const trimmed = nextFallback.trim() || null;
+    updatePayload.fallback_model_id = trimmed;
+    updatePayload.fallback_model = trimmed;
   }
   if (typeof body.system_prompt === "string") {
     updatePayload.system_prompt = body.system_prompt;

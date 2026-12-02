@@ -3,6 +3,9 @@ export interface LiveGeminiModel {
   displayName: string;
 }
 
+export const DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash-lite";
+
 interface RawGeminiModel {
   name?: string;
   displayName?: string;
@@ -30,6 +33,13 @@ let cachedImageModels: {
 const NON_TEXT_SPECIALIST_REGEX =
   /(tts|audio|image|imagen|veo|live|robotics|computer-use|embedding|aqa|bisociative)/i;
 
+const UNSTABLE_OR_PREVIEW_REGEX =
+  /(^gemini-3(\.|-|$)|-(preview|exp)\b)/i;
+
+export function isDisallowedPreviewModel(id: string): boolean {
+  return UNSTABLE_OR_PREVIEW_REGEX.test(id.trim().toLowerCase());
+}
+
 function parseModelRank(id: string): {
   major: number;
   minor: number;
@@ -42,7 +52,6 @@ function parseModelRank(id: string): {
   const major = verMatch ? Number(verMatch[1]) : 0;
   const minor = verMatch && verMatch[2] ? Number(verMatch[2]) : 0;
 
-  // Metin/JSON üretimi için genel amaçlı modeller üstte, özelleşmiş ses/görsel varyantlar altta
   const isGeneralText = NON_TEXT_SPECIALIST_REGEX.test(lower) ? 0 : 1;
 
   // Aynı sürümde: flash > pro > flash-lite > diğer
@@ -55,7 +64,6 @@ function parseModelRank(id: string): {
     tierWeight = 2;
   }
 
-  // Aynı sürüm ve sınıfta stabil/alias isimler tarihli preview/exp anlık görüntülerinden üstte
   const isSnapshotOrExp = /-(exp|preview|001|002|latest|\d{2}-\d{2}|\d{4})/i.test(lower);
   const isStable = isSnapshotOrExp ? 0 : 1;
 
@@ -68,20 +76,23 @@ export function sortGeminiModelsNewestFirst(models: LiveGeminiModel[]): LiveGemi
     const rb = parseModelRank(b.id);
 
     if (ra.isGeneralText !== rb.isGeneralText) return rb.isGeneralText - ra.isGeneralText;
+    if (ra.isStable !== rb.isStable) return rb.isStable - ra.isStable;
     if (ra.major !== rb.major) return rb.major - ra.major;
     if (ra.minor !== rb.minor) return rb.minor - ra.minor;
     if (ra.tierWeight !== rb.tierWeight) return rb.tierWeight - ra.tierWeight;
-    if (ra.isStable !== rb.isStable) return rb.isStable - ra.isStable;
 
     return a.id.localeCompare(b.id);
   });
 }
 
-export function pickDefaultFlashModel(models: LiveGeminiModel[]): string | null {
-  if (models.length === 0) return null;
+export function pickDefaultFlashModel(models: LiveGeminiModel[]): string {
+  const exactDefault = models.find(
+    (m) => m.id.toLowerCase() === DEFAULT_GEMINI_PRIMARY_MODEL
+  );
+  if (exactDefault) return exactDefault.id;
 
-  // 1) En güncel genel amaçlı flash (lite olmayan)
-  const standardFlash = models.find(
+  const stableModels = models.filter((m) => !isDisallowedPreviewModel(m.id));
+  const standardFlash = stableModels.find(
     (m) =>
       m.id.toLowerCase().includes("flash") &&
       !m.id.toLowerCase().includes("lite") &&
@@ -89,15 +100,13 @@ export function pickDefaultFlashModel(models: LiveGeminiModel[]): string | null 
   );
   if (standardFlash) return standardFlash.id;
 
-  // 2) Herhangi bir genel amaçlı flash (flash-lite dahil)
-  const anyFlash = models.find(
+  const anyFlash = stableModels.find(
     (m) =>
       m.id.toLowerCase().includes("flash") && !NON_TEXT_SPECIALIST_REGEX.test(m.id)
   );
   if (anyFlash) return anyFlash.id;
 
-  // 3) Listedeki ilk model
-  return models[0].id;
+  return DEFAULT_GEMINI_PRIMARY_MODEL;
 }
 
 export async function fetchLiveGeminiModels(
@@ -121,7 +130,7 @@ export async function fetchLiveGeminiModels(
   try {
     const res = await fetch(url, {
       method: "GET",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(15_000),
     });
 
     const payload = (await res.json().catch(() => ({}))) as GeminiModelsApiResponse;
@@ -139,10 +148,11 @@ export async function fetchLiveGeminiModels(
     const filtered: LiveGeminiModel[] = (payload.models ?? [])
       .filter((m) => {
         const methods = m.supportedGenerationMethods ?? [];
-        const rawName = (m.name ?? "").replace(/^models\//, "");
+        const rawName = (m.name ?? "").replace(/^models\//, "").trim();
         return (
           methods.includes("generateContent") &&
-          rawName.toLowerCase().includes("gemini")
+          rawName.toLowerCase().includes("gemini") &&
+          !isDisallowedPreviewModel(rawName)
         );
       })
       .map((m) => {
@@ -173,45 +183,27 @@ export async function fetchLiveGeminiModels(
 }
 
 /**
- * Seçilen model + canlı `/v1beta/models` listesindeki aktif `flash` / `pro`
- * modellerinden tekilleştirilmiş yedekleme zinciri oluşturur.
+ * Sabit ve öngörülebilir 2 adımlı yedekleme zinciri döndürür:
+ * [requestedModel || gemini-2.5-flash, gemini-2.5-flash-lite]
+ * Preview veya deneysel modelleri asla zincire eklemez.
  */
 export async function buildLiveFallbackChain(
-  apiKey: string,
+  _apiKey: string,
   requestedModel?: string
 ): Promise<string[]> {
   const cleanedRequested =
     typeof requestedModel === "string" ? requestedModel.trim() : "";
+  const primary = cleanedRequested || DEFAULT_GEMINI_PRIMARY_MODEL;
+  const fallback =
+    primary === DEFAULT_GEMINI_FALLBACK_MODEL
+      ? DEFAULT_GEMINI_PRIMARY_MODEL
+      : DEFAULT_GEMINI_FALLBACK_MODEL;
 
-  const { models } = await fetchLiveGeminiModels(apiKey);
-
-  const activeFlashAndPro = models
-    .filter((m) => {
-      const lower = m.id.toLowerCase();
-      return (
-        !NON_TEXT_SPECIALIST_REGEX.test(lower) &&
-        (lower.includes("flash") || lower.includes("pro"))
-      );
-    })
-    .map((m) => m.id);
-
-  const combined = cleanedRequested
-    ? [cleanedRequested, ...activeFlashAndPro]
-    : activeFlashAndPro;
-
-  const deduped = Array.from(new Set(combined));
-
-  // Tek istekte makul sayıda (en fazla 6) güncel modeli sırayla dene
-  if (deduped.length > 0) {
-    return deduped.slice(0, 6);
-  }
-
-  return cleanedRequested ? [cleanedRequested] : [];
+  return Array.from(new Set([primary, fallback]));
 }
 
 /**
- * Gemini API üzerindeki aktif görsel üretim modellerini (`gemini-*-image*` ve `imagen-*`)
- * canlı olarak listeler (İpek ajanı için).
+ * Gemini API üzerindeki stabil görsel üretim modellerini listeler.
  */
 export async function fetchLiveGeminiImageModels(
   apiKey: string,
@@ -234,7 +226,7 @@ export async function fetchLiveGeminiImageModels(
   try {
     const res = await fetch(url, {
       method: "GET",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(15_000),
     });
 
     const payload = (await res.json().catch(() => ({}))) as GeminiModelsApiResponse;
@@ -251,6 +243,7 @@ export async function fetchLiveGeminiImageModels(
       .filter((m) => {
         const methods = m.supportedGenerationMethods ?? [];
         const rawName = (m.name ?? "").replace(/^models\//, "").toLowerCase();
+        if (isDisallowedPreviewModel(rawName)) return false;
         const isGeminiImage =
           rawName.includes("gemini") &&
           rawName.includes("image") &&

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import {
+  DEFAULT_FALLBACK_MODEL,
+  DEFAULT_PRIMARY_MODEL,
+} from "@/lib/ai/router";
 
 interface NormalizedRule {
   id: string;
@@ -68,7 +72,7 @@ export async function GET() {
 
       const slug = String(raw.slug ?? "");
       const isIpek = slug.toLowerCase() === "ipek";
-      const rawModelId = String(raw.model_id ?? "").trim();
+      const rawModelId = String(raw.primary_model ?? raw.model_id ?? "").trim();
       const rawProvider = String(raw.provider ?? "").trim().toLowerCase();
 
       let provider: "gemini" | "openrouter" | "cloudflare";
@@ -94,14 +98,14 @@ export async function GET() {
           ? rawModelId.startsWith("@cf/") || rawModelId.startsWith("@hf/")
             ? rawModelId
             : "@cf/black-forest-labs/flux-1-schnell"
-          : rawModelId || "google/gemini-2.5-flash-image-preview"
-        : rawModelId;
+          : rawModelId || "google/gemini-2.5-flash-image"
+        : rawModelId || DEFAULT_PRIMARY_MODEL;
 
-      const rawFallback =
-        typeof raw.fallback_model_id === "string" ? raw.fallback_model_id.trim() : "";
+      const rawFallback = String(
+        raw.fallback_model ?? raw.fallback_model_id ?? ""
+      ).trim();
       const fallbackModelId = isIpek
         ? rawFallback &&
-          !rawFallback.toLowerCase().includes("gemini-3.1-flash-lite-image") &&
           !(
             !rawFallback.includes("/") &&
             (rawFallback.toLowerCase().includes("gemini") ||
@@ -109,7 +113,7 @@ export async function GET() {
           )
           ? rawFallback
           : ""
-        : rawFallback;
+        : rawFallback || DEFAULT_FALLBACK_MODEL;
 
       return {
         id,

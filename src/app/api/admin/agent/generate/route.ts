@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { slugifyTr } from "@/lib/slugify";
-import { buildLiveFallbackChain } from "@/lib/gemini-models";
+import {
+  DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_GEMINI_PRIMARY_MODEL,
+} from "@/lib/gemini-models";
 import { getEnv } from "@/lib/env";
 import {
   sanitizeCodeSnippet,
   stripSurroundingQuotes,
 } from "@/lib/editorial-desks";
+
+const GENERATE_LLM_TIMEOUT_MS = 45_000;
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -45,17 +50,25 @@ interface GeminiResponse {
 }
 
 function shouldFallback(httpStatus: number, errorMessage: string): boolean {
-  if (httpStatus === 429 || httpStatus === 503 || httpStatus === 404) {
+  if (
+    httpStatus === 408 ||
+    httpStatus === 429 ||
+    httpStatus === 404 ||
+    (httpStatus >= 500 && httpStatus < 600)
+  ) {
     return true;
   }
   const lower = errorMessage.toLowerCase();
   return (
     lower.includes("high demand") ||
+    lower.includes("rate limit") ||
     lower.includes("no longer available") ||
     lower.includes("not found") ||
     lower.includes("overloaded") ||
     lower.includes("unavailable") ||
-    lower.includes("resource exhausted")
+    lower.includes("resource exhausted") ||
+    lower.includes("timeout") ||
+    lower.includes("deadline")
   );
 }
 
@@ -68,7 +81,7 @@ function stripJsonFences(raw: string): string {
     .trim();
 }
 
-async function callGeminiWithLiveFallback(params: {
+async function callGeminiWithFallback(params: {
   apiKey: string;
   requestedModel?: string;
   systemInstruction: string;
@@ -79,16 +92,12 @@ async function callGeminiWithLiveFallback(params: {
   | { ok: true; text: string; usedModel: string }
   | { ok: false; status: number; error: string }
 > {
-  const chain = await buildLiveFallbackChain(params.apiKey, params.requestedModel);
-
-  if (chain.length === 0) {
-    return {
-      ok: false,
-      status: 502,
-      error:
-        "Gemini API'den kullanılabilir aktif model bulunamadı. Lütfen API anahtarınızı ve model erişiminizi kontrol edin.",
-    };
-  }
+  const primary = params.requestedModel?.trim() || DEFAULT_GEMINI_PRIMARY_MODEL;
+  const fallback =
+    primary === DEFAULT_GEMINI_FALLBACK_MODEL
+      ? DEFAULT_GEMINI_PRIMARY_MODEL
+      : DEFAULT_GEMINI_FALLBACK_MODEL;
+  const chain = Array.from(new Set([primary, fallback]));
 
   let lastError = "Gemini API yanıt vermedi.";
   let lastStatus = 502;
@@ -102,6 +111,7 @@ async function callGeminiWithLiveFallback(params: {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
+        signal: AbortSignal.timeout(GENERATE_LLM_TIMEOUT_MS),
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": params.apiKey,
@@ -159,7 +169,7 @@ async function callGeminiWithLiveFallback(params: {
       const msg = err instanceof Error ? err.message : "Ağ bağlantı hatası";
       lastError = msg;
       console.warn(
-        `[/api/admin/agent/generate] Model "${model}" ağ hatası: ${msg}`
+        `[/api/admin/agent/generate] Model "${model}" hata/timeout: ${msg}`
       );
       if (i < chain.length - 1) continue;
       return { ok: false, status: 502, error: lastError };
@@ -169,7 +179,7 @@ async function callGeminiWithLiveFallback(params: {
   return {
     ok: false,
     status: 502,
-    error: `Canlı yedek zincirindeki tüm modeller denendi (${chain.join(" → ")}), son hata: ${lastError}`,
+    error: `Birincil ve yedek model başarısız (${chain.join(" → ")}): ${lastError}`,
   };
 }
 
@@ -327,7 +337,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
       ],
     };
 
-    const call = await callGeminiWithLiveFallback({
+    const call = await callGeminiWithFallback({
       apiKey,
       requestedModel,
       systemInstruction,
@@ -419,7 +429,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
           ],
         };
 
-        const completionCall = await callGeminiWithLiveFallback({
+        const completionCall = await callGeminiWithFallback({
           apiKey,
           requestedModel: call.usedModel,
           systemInstruction:
@@ -571,7 +581,7 @@ KURALLAR:
     ],
   };
 
-  const call = await callGeminiWithLiveFallback({
+  const call = await callGeminiWithFallback({
     apiKey,
     requestedModel,
     systemInstruction: toolSystemInstruction,

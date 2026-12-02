@@ -5,12 +5,12 @@ import { getBeatDescriptor, type BeatKey } from "@/lib/editorial-desks";
 
 export const DEFAULT_STORAGE_BUCKET = "article-covers";
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
-export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image-preview";
+export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image";
 
 const CLOUDFLARE_MAX_PROMPT_CHARS = 1950;
-const PRIMARY_IMAGE_TIMEOUT_MS = 35_000;
-const FALLBACK_IMAGE_TIMEOUT_MS = 35_000;
-const TOTAL_IMAGE_BUDGET_MS = 80_000;
+const PRIMARY_IMAGE_TIMEOUT_MS = 45_000;
+const FALLBACK_IMAGE_TIMEOUT_MS = 45_000;
+const TOTAL_IMAGE_BUDGET_MS = 90_000;
 
 export type ImageProvider = "cloudflare" | "openrouter";
 export type ImageAspectRatio = "16:9" | "1:1";
@@ -623,7 +623,9 @@ async function loadIpekConfig(): Promise<IpekConfig> {
     const rec = row as Record<string, unknown>;
     const id = typeof rec.id === "string" ? rec.id : "";
     const rawProvider = typeof rec.provider === "string" ? rec.provider.trim().toLowerCase() : "";
-    const rawModelId = typeof rec.model_id === "string" ? rec.model_id.trim() : "";
+    const rawModelId =
+      (typeof rec.primary_model === "string" && rec.primary_model.trim()) ||
+      (typeof rec.model_id === "string" ? rec.model_id.trim() : "");
 
     // Gemini Direct görsel çağrıları tamamen devre dışı: eski `gemini` veya `gemini-*` kayıtları
     // otomatik olarak ücretsiz Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) hattına yönlenir.
@@ -640,7 +642,8 @@ async function loadIpekConfig(): Promise<IpekConfig> {
         : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
 
     const rawFallback =
-      typeof rec.fallback_model_id === "string" ? rec.fallback_model_id.trim() : "";
+      (typeof rec.fallback_model === "string" && rec.fallback_model.trim()) ||
+      (typeof rec.fallback_model_id === "string" ? rec.fallback_model_id.trim() : "");
     const fallback_model_id =
       rawFallback && !isLegacyGeminiModelId(rawFallback) ? rawFallback : null;
 
@@ -692,7 +695,7 @@ function appendActiveIpekRules(basePrompt: string, rules: string[]): string {
  *   kullanır (`AI` binding -> yoksa REST API fallback).
  * - İpek OpenRouter görsel modeline ayarlıysa OpenRouter üzerinden üretir, hata alırsa
  *   Cloudflare Workers AI'ye düşer.
- * - Gemini Direct görsel çağrıları (örn. `gemini-3.1-flash-lite-image`) tamamen devre dışıdır.
+ * - Gemini Direct görsel çağrıları tamamen devre dışıdır.
  */
 export async function generateImageWithIpek(params: {
   prompt: string;
