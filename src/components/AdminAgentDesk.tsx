@@ -67,6 +67,21 @@ interface GeneratedTool {
 }
 
 const CUSTOM_MODEL_SENTINEL = "__custom__";
+const DEFAULT_MANUAL_MODEL = "gemini-2.5-flash";
+const FALLBACK_MANUAL_MODELS: LiveModelOption[] = [
+  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
+  { id: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite" },
+  { id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
+];
+
+function isBlockedManualModel(id: string): boolean {
+  const lower = id.trim().toLowerCase();
+  return (
+    lower.includes("3.8") ||
+    /^gemini-3(\.|-|$)/.test(lower) ||
+    /-(preview|exp)\b/.test(lower)
+  );
+}
 
 const TOOL_CATEGORIES = ["Sohbet", "Kod", "Görsel", "Ses & Video", "Üretkenlik"];
 const PRICING_OPTIONS = ["Ücretsiz", "Freemium", "Ücretli"];
@@ -84,11 +99,11 @@ export function AdminAgentDesk({
 }: AdminAgentDeskProps) {
   const [mode, setMode] = useState<AgentMode>("article");
 
-  // Canlı Gemini model listesi
-  const [liveModels, setLiveModels] = useState<LiveModelOption[]>([]);
+  // Canlı Gemini model listesi (varsayılan: gemini-2.5-flash)
+  const [liveModels, setLiveModels] = useState<LiveModelOption[]>(FALLBACK_MANUAL_MODELS);
   const [loadingModels, setLoadingModels] = useState<boolean>(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelSelection, setModelSelection] = useState<string>("");
+  const [modelSelection, setModelSelection] = useState<string>(DEFAULT_MANUAL_MODEL);
   const [customModelName, setCustomModelName] = useState<string>("");
 
   // Yazı üretimi girdileri — varsayılan: Otomatik (Ajan Seçsin)
@@ -132,14 +147,31 @@ export function AdminAgentDesk({
           return;
         }
 
-        const list = json.models ?? [];
+        const filtered = (json.models ?? []).filter(
+          (m) => m.id && !isBlockedManualModel(m.id)
+        );
+        const list =
+          filtered.length > 0
+            ? filtered.some((m) => m.id === DEFAULT_MANUAL_MODEL)
+              ? filtered
+              : [FALLBACK_MANUAL_MODELS[0], ...filtered]
+            : FALLBACK_MANUAL_MODELS;
         setLiveModels(list);
 
-        // Varsayılan olarak en güncel flash modeli seç (kullanıcı özel model girmediyse)
+        // Varsayılan olarak her zaman gemini-2.5-flash seç (kullanıcı özel model girmediyse)
         setModelSelection((prev) => {
           if (prev === CUSTOM_MODEL_SENTINEL) return prev;
-          if (prev && list.some((m) => m.id === prev)) return prev;
-          return json.defaultModel ?? list[0]?.id ?? "";
+          if (prev && !isBlockedManualModel(prev) && list.some((m) => m.id === prev)) {
+            return prev;
+          }
+          if (list.some((m) => m.id === DEFAULT_MANUAL_MODEL)) {
+            return DEFAULT_MANUAL_MODEL;
+          }
+          const safeDefault =
+            json.defaultModel && !isBlockedManualModel(json.defaultModel)
+              ? json.defaultModel
+              : null;
+          return safeDefault ?? list[0]?.id ?? DEFAULT_MANUAL_MODEL;
         });
 
         if (forceRefresh) {

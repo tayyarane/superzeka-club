@@ -34,7 +34,7 @@ const NON_TEXT_SPECIALIST_REGEX =
   /(tts|audio|image|imagen|veo|live|robotics|computer-use|embedding|aqa|bisociative)/i;
 
 const UNSTABLE_OR_PREVIEW_REGEX =
-  /(^gemini-3(\.|-|$)|-(preview|exp)\b)/i;
+  /(^gemini-3(\.|-|$)|3\.8|-(preview|exp)\b)/i;
 
 export function isDisallowedPreviewModel(id: string): boolean {
   return UNSTABLE_OR_PREVIEW_REGEX.test(id.trim().toLowerCase());

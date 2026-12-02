@@ -5,10 +5,13 @@ export type AiProvider = "gemini" | "openrouter";
 
 export const DEFAULT_PRIMARY_MODEL = "gemini-2.5-flash";
 export const DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite";
+export const OPENROUTER_SAFETY_MODEL = "google/gemini-2.5-flash-lite";
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const PRIMARY_FETCH_TIMEOUT_MS = 45_000;
 const FALLBACK_FETCH_TIMEOUT_MS = 45_000;
+const OPENROUTER_SAFETY_TIMEOUT_MS = 45_000;
+const FALLBACK_RETRY_DELAY_MS = 2_000;
 
 export interface RunAgentLLMOptions {
   agentSlug: string;
@@ -76,6 +79,10 @@ type ModelCallOutcome =
       shouldFallback: boolean;
     };
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function asNonEmptyString(value: unknown): string {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : "";
 }
@@ -119,6 +126,8 @@ function isRetryableFailure(httpStatus: number, message: string): boolean {
   const lower = message.toLowerCase();
   return (
     lower.includes("high demand") ||
+    lower.includes("503") ||
+    lower.includes("429") ||
     lower.includes("rate limit") ||
     lower.includes("too many requests") ||
     lower.includes("no longer available") ||
@@ -127,6 +136,11 @@ function isRetryableFailure(httpStatus: number, message: string): boolean {
     lower.includes("unavailable") ||
     lower.includes("resource exhausted") ||
     lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("fetch failed") ||
+    lower.includes("network") ||
+    lower.includes("econnreset") ||
+    lower.includes("etimedout") ||
     lower.includes("deadline") ||
     lower.includes("temporarily")
   );
@@ -486,14 +500,13 @@ async function invokeModel(params: {
 }
 
 /**
- * Hibrit AI Model Yönlendiricisi (Gemini Direct + OpenRouter).
- * 1) Supabase'den ajanın `primary_model` (`model_id`), `fallback_model` (`fallback_model_id`)
- *    ve aktif geri bildirim kurallarını (`agent_rules`) çeker. Veritabanı boşsa tek varsayılan
- *    `gemini-2.5-flash` (yedek `gemini-2.5-flash-lite`) kullanılır.
- * 2) Birincil modele en az 45 sn zaman aşımı ile istek atar.
- * 3) Birincil model timeout, 429 veya 5xx/hata verirse işi FAILED yapmadan önce otomatik olarak
- *    yedek modele (`fallback_model`) düşüp 45 sn zaman aşımı ile 1 kez daha dener.
- * 4) Yalnızca hem birincil hem yedek model başarısız olursa hata fırlatır.
+ * 3 Katmanlı Otomatik Fallback Zırhlı Hibrit AI Model Yönlendiricisi.
+ * 1) Katman 1 (Birincil): Supabase'deki `primary_model` (`model_id`, varsayılan `gemini-2.5-flash`) — 45 sn timeout.
+ * 2) Katman 2 (Yedek): Geçici hata (`high demand`, `503`, `429`, `overloaded`, `timeout`, `fetch failed`) durumunda
+ *    2 saniye bekleyip Supabase'deki `fallback_model` (`fallback_model_id`, varsayılan `gemini-2.5-flash-lite`) — 45 sn timeout.
+ * 3) Katman 3 (OpenRouter Güvenlik Ağı): Katman 2 de başarısızsa ve `OPENROUTER_API_KEY` tanımlıysa
+ *    otomatik olarak OpenRouter üzerinden `google/gemini-2.5-flash-lite` ile isteği tamamlar — 45 sn timeout.
+ * Yalnızca tüm katmanlar başarısız olursa hata fırlatır (adımı FAILED işaretler).
  */
 export async function runAgentLLM(
   options: RunAgentLLMOptions
@@ -531,8 +544,16 @@ export async function runAgentLLM(
 
   const primaryModel = agent.primary_model || DEFAULT_PRIMARY_MODEL;
   const primaryProvider = resolveProviderForModel(primaryModel, agent.provider);
+  const attemptedErrors: string[] = [];
+  const triedOpenRouterModels = new Set<string>();
 
-  // 1) Birincil model çağrısı (45 sn timeout)
+  if (primaryProvider === "openrouter") {
+    triedOpenRouterModels.add(primaryModel);
+  }
+
+  // -------------------------------------------------------------------------
+  // KATMAN 1: Birincil model (45 sn timeout)
+  // -------------------------------------------------------------------------
   const primary = await invokeModel({
     model: primaryModel,
     agentProvider: agent.provider,
@@ -559,20 +580,31 @@ export async function runAgentLLM(
     };
   }
 
+  attemptedErrors.push(`Katman 1 (${primaryModel}): ${primary.error}`);
+
+  if (!primary.shouldFallback && !primary.isTimeout) {
+    throw new Error(attemptedErrors.join(" | "));
+  }
+
+  // -------------------------------------------------------------------------
+  // KATMAN 2: 2 saniye bekle + ajanın DB'deki `fallback_model` değeri
+  // -------------------------------------------------------------------------
   const fallbackModel =
     agent.fallback_model && agent.fallback_model !== primaryModel
       ? agent.fallback_model
       : resolveDefaultFallback(primaryModel);
 
-  // 2) Birincil model timeout, 429, 5xx veya geçici hata verdiyse yedek modele düş ve 1 kez daha dene
-  if (
-    fallbackModel &&
-    fallbackModel !== primaryModel &&
-    (primary.shouldFallback || primary.isTimeout)
-  ) {
+  let tier2ShouldContinue = true;
+
+  if (fallbackModel && fallbackModel !== primaryModel) {
     console.warn(
-      `[ai/router] "${agent.name}" birincil model (${primaryModel}) başarısız: ${primary.error}. Yedek model (${fallbackModel}) 45 sn zaman aşımı ile deneniyor...`
+      `[ai/router] "${agent.name}" birincil model (${primaryModel}) geçici hata verdi: ${primary.error}. 2 sn bekleyip yedek model (${fallbackModel}) deneniyor...`
     );
+    await sleep(FALLBACK_RETRY_DELAY_MS);
+
+    if (resolveProviderForModel(fallbackModel, agent.provider) === "openrouter") {
+      triedOpenRouterModels.add(fallbackModel);
+    }
 
     const secondary = await invokeModel({
       model: fallbackModel,
@@ -601,10 +633,49 @@ export async function runAgentLLM(
       };
     }
 
-    throw new Error(
-      `Birincil model (${primaryModel}) başarısız: ${primary.error} | Yedek model (${fallbackModel}) başarısız: ${secondary.error}`
+    attemptedErrors.push(`Katman 2 (${fallbackModel}): ${secondary.error}`);
+    tier2ShouldContinue = secondary.shouldFallback || Boolean(secondary.isTimeout);
+  }
+
+  // -------------------------------------------------------------------------
+  // KATMAN 3: OpenRouter güvenlik ağı (`google/gemini-2.5-flash-lite`)
+  // -------------------------------------------------------------------------
+  if (
+    tier2ShouldContinue &&
+    openrouterKey &&
+    !triedOpenRouterModels.has(OPENROUTER_SAFETY_MODEL)
+  ) {
+    console.warn(
+      `[ai/router] "${agent.name}" birincil ve yedek model yoğunluk/hata verdi. OpenRouter (${OPENROUTER_SAFETY_MODEL}) güvenlik katmanı deneniyor...`
+    );
+
+    const openrouterSafety = await callOpenRouter({
+      apiKey: openrouterKey,
+      model: OPENROUTER_SAFETY_MODEL,
+      systemPrompt: finalSystemPrompt,
+      userPrompt,
+      jsonMode,
+      temperature,
+      maxOutputTokens,
+      timeoutMs: OPENROUTER_SAFETY_TIMEOUT_MS,
+    });
+
+    if (openrouterSafety.ok) {
+      return {
+        text: openrouterSafety.text,
+        usedProvider: "openrouter",
+        usedModel: openrouterSafety.usedModel,
+        agentSlug: agent.slug,
+        agentName: agent.name,
+        appliedRulesCount: rules.length,
+        fellBackFromOpenRouter: false,
+      };
+    }
+
+    attemptedErrors.push(
+      `Katman 3 (OpenRouter ${OPENROUTER_SAFETY_MODEL}): ${openrouterSafety.error}`
     );
   }
 
-  throw new Error(`Birincil model (${primaryModel}) başarısız: ${primary.error}`);
+  throw new Error(attemptedErrors.join(" | "));
 }

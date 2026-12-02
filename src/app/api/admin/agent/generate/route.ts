@@ -5,6 +5,7 @@ import {
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
 } from "@/lib/gemini-models";
+import { OPENROUTER_SAFETY_MODEL } from "@/lib/ai/router";
 import { getEnv } from "@/lib/env";
 import {
   sanitizeCodeSnippet,
@@ -12,6 +13,11 @@ import {
 } from "@/lib/editorial-desks";
 
 const GENERATE_LLM_TIMEOUT_MS = 45_000;
+const GENERATE_RETRY_DELAY_MS = 2_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const VALID_TOOL_CATEGORIES = [
   "Sohbet",
@@ -61,6 +67,8 @@ function shouldFallback(httpStatus: number, errorMessage: string): boolean {
   const lower = errorMessage.toLowerCase();
   return (
     lower.includes("high demand") ||
+    lower.includes("503") ||
+    lower.includes("429") ||
     lower.includes("rate limit") ||
     lower.includes("no longer available") ||
     lower.includes("not found") ||
@@ -68,6 +76,8 @@ function shouldFallback(httpStatus: number, errorMessage: string): boolean {
     lower.includes("unavailable") ||
     lower.includes("resource exhausted") ||
     lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("fetch failed") ||
     lower.includes("deadline")
   );
 }
@@ -83,6 +93,7 @@ function stripJsonFences(raw: string): string {
 
 async function callGeminiWithFallback(params: {
   apiKey: string;
+  openrouterKey?: string;
   requestedModel?: string;
   systemInstruction: string;
   userPrompt: string;
@@ -99,10 +110,15 @@ async function callGeminiWithFallback(params: {
       : DEFAULT_GEMINI_FALLBACK_MODEL;
   const chain = Array.from(new Set([primary, fallback]));
 
-  let lastError = "Gemini API yanıt vermedi.";
+  const attemptedErrors: string[] = [];
   let lastStatus = 502;
+  let shouldTryOpenRouter = true;
 
   for (let i = 0; i < chain.length; i += 1) {
+    if (i > 0) {
+      await sleep(GENERATE_RETRY_DELAY_MS);
+    }
+
     const model = chain[i];
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
@@ -139,47 +155,92 @@ async function callGeminiWithFallback(params: {
         payload.error?.message || `Gemini API hatası (HTTP ${res.status})`;
 
       if (!res.ok || payload.error) {
-        lastError = errMsg;
+        attemptedErrors.push(`${model}: ${errMsg}`);
         lastStatus = res.status >= 400 && res.status < 600 ? res.status : 502;
         console.warn(
           `[/api/admin/agent/generate] Model "${model}" başarısız (HTTP ${res.status}): ${errMsg}`
         );
 
-        const hasNext = i < chain.length - 1;
-        if (hasNext && shouldFallback(res.status, errMsg)) {
-          continue;
+        const retryable = shouldFallback(res.status, errMsg);
+        if (!retryable) {
+          shouldTryOpenRouter = false;
+          return {
+            ok: false,
+            status: lastStatus === 401 || lastStatus === 403 ? lastStatus : 502,
+            error: errMsg,
+          };
         }
-
-        return {
-          ok: false,
-          status: lastStatus === 401 || lastStatus === 403 ? lastStatus : 502,
-          error: errMsg,
-        };
+        continue;
       }
 
       const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) {
-        lastError = `Model "${model}" boş yanıt döndürdü.`;
-        if (i < chain.length - 1) continue;
-        return { ok: false, status: 502, error: lastError };
+        attemptedErrors.push(`${model}: boş yanıt`);
+        continue;
       }
 
       return { ok: true, text, usedModel: model };
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Ağ bağlantı hatası";
-      lastError = msg;
+      attemptedErrors.push(`${model}: ${msg}`);
       console.warn(
         `[/api/admin/agent/generate] Model "${model}" hata/timeout: ${msg}`
       );
-      if (i < chain.length - 1) continue;
-      return { ok: false, status: 502, error: lastError };
+    }
+  }
+
+  // Katman 3: OpenRouter güvenlik ağı (`google/gemini-2.5-flash-lite`)
+  if (shouldTryOpenRouter && params.openrouterKey) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        signal: AbortSignal.timeout(GENERATE_LLM_TIMEOUT_MS),
+        headers: {
+          Authorization: `Bearer ${params.openrouterKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://superzeka.club",
+          "X-Title": "SuperZeka.club Manual Generator",
+        },
+        body: JSON.stringify({
+          model: OPENROUTER_SAFETY_MODEL,
+          temperature: params.temperature,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: params.systemInstruction },
+            { role: "user", content: params.userPrompt },
+          ],
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        model?: string;
+        error?: { message?: string };
+      };
+
+      const text = payload.choices?.[0]?.message?.content?.trim();
+      if (res.ok && !payload.error && text) {
+        return {
+          ok: true,
+          text,
+          usedModel: payload.model || OPENROUTER_SAFETY_MODEL,
+        };
+      }
+
+      attemptedErrors.push(
+        `OpenRouter (${OPENROUTER_SAFETY_MODEL}): ${payload.error?.message || `HTTP ${res.status}`}`
+      );
+    } catch (err) {
+      attemptedErrors.push(
+        `OpenRouter (${OPENROUTER_SAFETY_MODEL}): ${err instanceof Error ? err.message : "Ağ hatası"}`
+      );
     }
   }
 
   return {
     ok: false,
     status: 502,
-    error: `Birincil ve yedek model başarısız (${chain.join(" → ")}): ${lastError}`,
+    error: `Tüm katmanlar başarısız: ${attemptedErrors.join(" | ")}`,
   };
 }
 
@@ -210,7 +271,10 @@ export async function POST(request: Request) {
   const unauthorized = await requireAdmin();
   if (unauthorized) return unauthorized;
 
-  const apiKey = await getEnv("GEMINI_API_KEY");
+  const [apiKey, openrouterKey] = await Promise.all([
+    getEnv("GEMINI_API_KEY"),
+    getEnv("OPENROUTER_API_KEY"),
+  ]);
   if (!apiKey) {
     return NextResponse.json(
       {
@@ -339,6 +403,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
 
     const call = await callGeminiWithFallback({
       apiKey,
+      openrouterKey,
       requestedModel,
       systemInstruction,
       userPrompt,
@@ -431,6 +496,7 @@ KAYNAK URL: ${sourceUrl || "Belirtilmedi"}`;
 
         const completionCall = await callGeminiWithFallback({
           apiKey,
+          openrouterKey,
           requestedModel: call.usedModel,
           systemInstruction:
             "Sen SüperZeka.club'ın kıdemli teknik editörüsün. Verilen makale için sıfır klişe, mimari ve mühendislik odaklı Derin Teknik katmanını eksiksiz üretirsin.",
@@ -583,6 +649,7 @@ KURALLAR:
 
   const call = await callGeminiWithFallback({
     apiKey,
+    openrouterKey,
     requestedModel,
     systemInstruction: toolSystemInstruction,
     userPrompt: `Şu yapay zeka aracı için SüperZeka.club Dizin kartı üret: ${toolNameOrUrl}`,
