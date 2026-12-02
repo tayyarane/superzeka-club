@@ -70,10 +70,30 @@ const OPENROUTER_POPULAR_MODELS = [
 ] as const;
 
 const OPENROUTER_IMAGE_MODELS = [
-  { id: "google/gemini-2.5-flash-image-preview", label: "Google • Gemini 2.5 Flash Image" },
-  { id: "google/gemini-3-pro-image-preview", label: "Google • Gemini 3 Pro Image" },
-  { id: "black-forest-labs/flux.2-pro", label: "Black Forest Labs • FLUX.2 Pro" },
-  { id: "openai/gpt-image-1", label: "OpenAI • GPT Image 1" },
+  {
+    id: "google/gemini-2.5-flash-image-preview",
+    label: "Google • Gemini 2.5 Flash Image Preview (Önerilen)",
+  },
+  {
+    id: "google/gemini-2.5-flash-image",
+    label: "Google • Gemini 2.5 Flash Image",
+  },
+  {
+    id: "google/gemini-3-pro-image-preview",
+    label: "Google • Gemini 3 Pro Image Preview",
+  },
+  {
+    id: "black-forest-labs/flux.2-pro",
+    label: "Black Forest Labs • FLUX.2 Pro",
+  },
+  {
+    id: "black-forest-labs/flux.2-flex",
+    label: "Black Forest Labs • FLUX.2 Flex",
+  },
+  {
+    id: "openai/gpt-image-1",
+    label: "OpenAI • GPT Image 1",
+  },
 ] as const;
 
 function getAgentInitials(name: string): string {
@@ -794,7 +814,9 @@ export function AdminAgentsRoster({
                       <button
                         type="button"
                         onClick={() => {
-                          const nextDefault = geminiModels[0]?.id ?? "";
+                          const nextDefault = isImageAgent
+                            ? geminiImageModels[0]?.id ?? geminiModels[0]?.id ?? ""
+                            : geminiModels[0]?.id ?? "";
                           updateDraft(agent.id, {
                             provider: "gemini",
                             model_id: draft.model_id.includes("/")
@@ -814,12 +836,16 @@ export function AdminAgentsRoster({
                       <button
                         type="button"
                         onClick={() => {
-                          const nextDefault = OPENROUTER_POPULAR_MODELS[0].id;
+                          const nextDefault = isImageAgent
+                            ? OPENROUTER_IMAGE_MODELS[0].id
+                            : OPENROUTER_POPULAR_MODELS[0].id;
+                          const keepCurrent =
+                            draft.model_id.includes("/") &&
+                            (!isImageAgent ||
+                              OPENROUTER_IMAGE_MODELS.some((m) => m.id === draft.model_id));
                           updateDraft(agent.id, {
                             provider: "openrouter",
-                            model_id: draft.model_id.includes("/")
-                              ? draft.model_id
-                              : nextDefault,
+                            model_id: keepCurrent ? draft.model_id : nextDefault,
                             useCustomModel: false,
                           });
                         }}
@@ -881,9 +907,13 @@ export function AdminAgentsRoster({
                             })
                           }
                           placeholder={
-                            draft.provider === "openrouter"
-                              ? "örn: anthropic/claude-sonnet-4"
-                              : "örn: gemini-2.5-flash"
+                            isImageAgent
+                              ? draft.provider === "openrouter"
+                                ? "örn: google/gemini-2.5-flash-image-preview"
+                                : "örn: gemini-2.5-flash-image"
+                              : draft.provider === "openrouter"
+                                ? "örn: anthropic/claude-sonnet-4"
+                                : "örn: gemini-2.5-flash"
                           }
                           className="mt-1.5 w-full rounded-[2px] border border-[var(--accent)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs focus:outline-none"
                         />
@@ -900,7 +930,11 @@ export function AdminAgentsRoster({
                         onChange={(e) =>
                           updateDraft(agent.id, { fallback_model_id: e.target.value })
                         }
-                        placeholder="Örn: gemini-2.5-flash"
+                        placeholder={
+                          isImageAgent
+                            ? "Örn: black-forest-labs/flux.2-pro"
+                            : "Örn: gemini-2.5-flash"
+                        }
                         className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
                       />
                     </div>

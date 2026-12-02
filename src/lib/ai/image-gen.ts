@@ -6,6 +6,13 @@ import { getBeatDescriptor, type BeatKey } from "@/lib/editorial-desks";
 import type { AiProvider } from "@/lib/ai/router";
 
 export const DEFAULT_STORAGE_BUCKET = "article-covers";
+export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image-preview";
+export const OPENROUTER_IMAGE_FALLBACK_MODELS = [
+  "google/gemini-2.5-flash-image-preview",
+  "google/gemini-2.5-flash-image",
+  "black-forest-labs/flux.2-pro",
+  "openai/gpt-image-1",
+] as const;
 
 const PRIMARY_IMAGE_TIMEOUT_MS = 35_000;
 const FALLBACK_IMAGE_TIMEOUT_MS = 35_000;
@@ -76,18 +83,37 @@ interface OpenRouterImageResponse {
             url?: string;
             b64_json?: string;
           }>;
-      images?: Array<{
-        type?: string;
-        image_url?: { url?: string };
-        url?: string;
-        b64_json?: string;
-      }>;
+      images?: Array<
+        | string
+        | {
+            type?: string;
+            image_url?: { url?: string };
+            imageUrl?: { url?: string };
+            url?: string;
+            b64_json?: string;
+            data?: string;
+          }
+      >;
     };
   }>;
   error?: {
     message?: string;
     code?: number | string;
   };
+}
+
+function isQuotaOrRateLimitError(httpStatus: number | undefined, message: string): boolean {
+  if (httpStatus === 429) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("resource_exhausted") ||
+    lower.includes("resource exhausted") ||
+    lower.includes("quota") ||
+    lower.includes("rate limit") ||
+    lower.includes("too many requests") ||
+    lower.includes("billing") ||
+    lower.includes("limit: 0")
+  );
 }
 
 function getErrorMessage(err: unknown): string {
@@ -147,9 +173,9 @@ async function loadIpekConfig(): Promise<IpekConfig> {
     id: "",
     slug: "ipek",
     name: "İpek",
-    provider: "gemini",
-    model_id: "",
-    fallback_model_id: null,
+    provider: "openrouter",
+    model_id: DEFAULT_OPENROUTER_IMAGE_MODEL,
+    fallback_model_id: "black-forest-labs/flux.2-pro",
     system_prompt: "",
     is_active: true,
     rules: [],
@@ -216,7 +242,7 @@ async function callGeminiImagenPredict(params: {
   timeoutMs: number;
 }): Promise<
   | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; isQuota?: boolean }
 > {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     params.model
@@ -242,11 +268,13 @@ async function callGeminiImagenPredict(params: {
 
     const payload = (await res.json().catch(() => ({}))) as GeminiImagenPredictResponse;
     if (!res.ok || payload.error) {
+      const errMsg =
+        payload.error?.message ||
+        `Imagen (${params.model}) hatası (HTTP ${res.status}).`;
       return {
         ok: false,
-        error:
-          payload.error?.message ||
-          `Imagen (${params.model}) hatası (HTTP ${res.status}).`,
+        error: errMsg,
+        isQuota: isQuotaOrRateLimitError(res.status, errMsg),
       };
     }
 
@@ -284,7 +312,7 @@ async function callGeminiNativeImage(params: {
   includeImageConfig?: boolean;
 }): Promise<
   | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; isQuota?: boolean }
 > {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     params.model
@@ -335,7 +363,11 @@ async function callGeminiNativeImage(params: {
     }
 
     if (!res.ok || payload.error) {
-      return { ok: false, error: errMsg };
+      return {
+        ok: false,
+        error: errMsg,
+        isQuota: isQuotaOrRateLimitError(res.status, errMsg),
+      };
     }
 
     const parts = payload.candidates?.[0]?.content?.parts ?? [];
@@ -376,7 +408,7 @@ async function callSingleGeminiImageModel(params: {
   timeoutMs: number;
 }): Promise<
   | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string }
+  | { ok: false; error: string; isQuota?: boolean }
 > {
   if (params.model.toLowerCase().includes("imagen")) {
     return callGeminiImagenPredict(params);
@@ -415,14 +447,16 @@ async function callOpenRouterImage(params: {
   aspectRatio: ImageAspectRatio;
   timeoutMs: number;
   includeImageConfig?: boolean;
+  modalities?: string[];
 }): Promise<
   | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
   | { ok: false; error: string }
 > {
   const includeImageConfig = params.includeImageConfig !== false;
+  const modalities = params.modalities ?? ["image", "text"];
   const bodyObj: Record<string, unknown> = {
     model: params.model,
-    modalities: ["image", "text"],
+    modalities,
     messages: [{ role: "user", content: params.prompt }],
   };
   if (includeImageConfig) {
@@ -447,6 +481,16 @@ async function callOpenRouterImage(params: {
       payload.error?.message ||
       `OpenRouter görsel hatası (${params.model}, HTTP ${res.status}).`;
 
+    // Pure image-only modeller (örn. FLUX.2) "text" modalitesini reddederse ["image"] ile yeniden dene
+    if (
+      !res.ok &&
+      res.status === 400 &&
+      modalities.length > 1 &&
+      errMsg.toLowerCase().includes("modalit")
+    ) {
+      return callOpenRouterImage({ ...params, modalities: ["image"] });
+    }
+
     if (
       !res.ok &&
       res.status === 400 &&
@@ -463,22 +507,35 @@ async function callOpenRouterImage(params: {
     const msg = payload.choices?.[0]?.message;
     const usedModel = payload.model || params.model;
 
-    // 1) OpenRouter `message.images` dizisi
+    // 1) OpenRouter `choices[0].message.images` dizisi (data URL veya doğrudan görsel URL'si)
     if (Array.isArray(msg?.images)) {
       for (const img of msg.images) {
-        if (img.b64_json) {
-          return {
-            ok: true,
-            bytes: decodeBase64ToBytes(img.b64_json),
-            mimeType: "image/png",
-            usedModel,
-          };
+        if (typeof img === "string" && img.trim()) {
+          const resolved = await resolveImageUrlToBytes(img.trim(), params.timeoutMs);
+          if (resolved) return { ok: true, ...resolved, usedModel };
+          continue;
         }
-        const candidateUrl = img.image_url?.url ?? img.url;
-        if (typeof candidateUrl === "string" && candidateUrl.trim()) {
-          const resolved = await resolveImageUrlToBytes(candidateUrl.trim(), params.timeoutMs);
-          if (resolved) {
-            return { ok: true, ...resolved, usedModel };
+        if (img && typeof img === "object") {
+          const b64 = img.b64_json ?? img.data;
+          if (typeof b64 === "string" && b64.trim()) {
+            const asDataUrl = parseDataUrl(b64.trim());
+            if (asDataUrl) return { ok: true, ...asDataUrl, usedModel };
+            return {
+              ok: true,
+              bytes: decodeBase64ToBytes(b64),
+              mimeType: "image/png",
+              usedModel,
+            };
+          }
+          const candidateUrl = img.image_url?.url ?? img.imageUrl?.url ?? img.url;
+          if (typeof candidateUrl === "string" && candidateUrl.trim()) {
+            const resolved = await resolveImageUrlToBytes(
+              candidateUrl.trim(),
+              params.timeoutMs
+            );
+            if (resolved) {
+              return { ok: true, ...resolved, usedModel };
+            }
           }
         }
       }
@@ -507,7 +564,9 @@ async function callOpenRouterImage(params: {
 
     // 3) `message.content` string içinde data URL veya görsel bağlantısı
     if (typeof msg?.content === "string") {
-      const dataMatch = msg.content.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/);
+      const dataMatch = msg.content.match(
+        /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/
+      );
       if (dataMatch?.[0]) {
         const parsed = parseDataUrl(dataMatch[0]);
         if (parsed) return { ok: true, ...parsed, usedModel };
@@ -515,6 +574,11 @@ async function callOpenRouterImage(params: {
       const mdUrlMatch = msg.content.match(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/);
       if (mdUrlMatch?.[1]) {
         const resolved = await resolveImageUrlToBytes(mdUrlMatch[1], params.timeoutMs);
+        if (resolved) return { ok: true, ...resolved, usedModel };
+      }
+      const trimmed = msg.content.trim();
+      if (/^https?:\/\/\S+$/i.test(trimmed)) {
+        const resolved = await resolveImageUrlToBytes(trimmed, params.timeoutMs);
         if (resolved) return { ok: true, ...resolved, usedModel };
       }
     }
@@ -577,6 +641,7 @@ export async function generateImageWithIpek(params: {
   const fullPrompt = guidance ? `${params.prompt}\n\n${guidance}` : params.prompt;
 
   let lastError = "Görsel üretilemedi.";
+  let geminiHitQuota = false;
   const triedGemini = new Set<string>();
   const triedOpenRouter = new Set<string>();
 
@@ -633,40 +698,83 @@ export async function generateImageWithIpek(params: {
         appliedRulesCount: ipek.rules.length,
       };
     }
+    if (outcome.isQuota) {
+      geminiHitQuota = true;
+    }
     lastError = outcome.error;
     console.warn(`[ai/image-gen] Gemini (${model}) başarısız: ${outcome.error}`);
     return null;
   };
 
-  // 1) İpek'in Ajan Kadrosu'ndaki birincil seçili modeli
-  if (ipek.model_id) {
+  // 1) İpek'in Ajan Kadrosu'ndaki birincil seçili modeli (OpenRouter veya Gemini Direct)
+  const resolvedPrimaryModel =
+    ipek.model_id || (openrouterKey ? DEFAULT_OPENROUTER_IMAGE_MODEL : "");
+
+  if (resolvedPrimaryModel) {
     const primaryProvider: AiProvider =
-      ipek.provider === "openrouter" || ipek.model_id.includes("/")
+      ipek.provider === "openrouter" || resolvedPrimaryModel.includes("/")
         ? "openrouter"
         : "gemini";
     const primaryHit = await attemptModel(
       primaryProvider,
-      ipek.model_id,
+      resolvedPrimaryModel,
       PRIMARY_IMAGE_TIMEOUT_MS
     );
     if (primaryHit) return primaryHit;
   }
 
-  // 2) İpek'in tanımlı yedek modeli (fallback_model_id)
-  if (ipek.fallback_model_id && ipek.fallback_model_id !== ipek.model_id) {
+  // 2) Gemini Direct kota (429 / RESOURCE_EXHAUSTED) hatası aldıysa anında OpenRouter'a düş
+  if (geminiHitQuota && openrouterKey) {
+    console.warn(
+      "[ai/image-gen] Gemini Direct kota/429 hatası verdi; otomatik olarak OpenRouter görsel modeline geçiliyor."
+    );
+    const openrouterCandidates = Array.from(
+      new Set([
+        ...(ipek.fallback_model_id && ipek.fallback_model_id.includes("/")
+          ? [ipek.fallback_model_id]
+          : []),
+        ...OPENROUTER_IMAGE_FALLBACK_MODELS,
+      ])
+    ).filter((id) => !triedOpenRouter.has(id));
+
+    for (const candidate of openrouterCandidates.slice(0, 2)) {
+      const hit = await attemptModel("openrouter", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
+      if (hit) return hit;
+    }
+  }
+
+  // 3) İpek'in tanımlı yedek modeli (fallback_model_id)
+  if (ipek.fallback_model_id && ipek.fallback_model_id !== resolvedPrimaryModel) {
     const fallbackProvider: AiProvider = ipek.fallback_model_id.includes("/")
       ? "openrouter"
       : "gemini";
-    const fallbackHit = await attemptModel(
-      fallbackProvider,
-      ipek.fallback_model_id,
-      FALLBACK_IMAGE_TIMEOUT_MS
-    );
-    if (fallbackHit) return fallbackHit;
+    if (!(fallbackProvider === "gemini" && geminiHitQuota)) {
+      const fallbackHit = await attemptModel(
+        fallbackProvider,
+        ipek.fallback_model_id,
+        FALLBACK_IMAGE_TIMEOUT_MS
+      );
+      if (fallbackHit) return fallbackHit;
+    }
   }
 
-  // 3) Canlı Gemini görsel modelleri yedek zinciri (süre bütçesi içindeyse)
-  if (geminiKey && Date.now() - startedAt < TOTAL_IMAGE_BUDGET_MS - 10_000) {
+  // 4) OpenRouter varsayılan görsel yedek zinciri (OPENROUTER_API_KEY tanımlıysa)
+  if (openrouterKey && Date.now() - startedAt < TOTAL_IMAGE_BUDGET_MS - 10_000) {
+    const orCandidates = OPENROUTER_IMAGE_FALLBACK_MODELS.filter(
+      (id) => !triedOpenRouter.has(id)
+    );
+    for (const candidate of orCandidates.slice(0, 2)) {
+      const hit = await attemptModel("openrouter", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
+      if (hit) return hit;
+    }
+  }
+
+  // 5) Son çare: Gemini Direct canlı görsel modelleri (kota hatası alınmadıysa)
+  if (
+    geminiKey &&
+    !geminiHitQuota &&
+    Date.now() - startedAt < TOTAL_IMAGE_BUDGET_MS - 10_000
+  ) {
     const { models: liveImageModels } = await fetchLiveGeminiImageModels(geminiKey);
     const fallbackCandidates = Array.from(
       new Set([
@@ -680,6 +788,7 @@ export async function generateImageWithIpek(params: {
     for (const candidate of fallbackCandidates.slice(0, 2)) {
       const hit = await attemptModel("gemini", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
       if (hit) return hit;
+      if (geminiHitQuota) break;
     }
   }
 

@@ -66,16 +66,33 @@ export async function GET() {
       const rules = rulesByAgent.get(id) ?? [];
       const activeRulesCount = rules.filter((r) => r.is_active).length;
 
+      const slug = String(raw.slug ?? "");
+      const isIpek = slug.toLowerCase() === "ipek";
+      const rawModelId = String(raw.model_id ?? "").trim();
+      const provider =
+        raw.provider === "openrouter"
+          ? "openrouter"
+          : isIpek && (!raw.provider || !rawModelId)
+            ? "openrouter"
+            : "gemini";
+      const modelId =
+        rawModelId || (isIpek ? "google/gemini-2.5-flash-image-preview" : "");
+      const fallbackModelId =
+        typeof raw.fallback_model_id === "string" && raw.fallback_model_id.trim()
+          ? raw.fallback_model_id.trim()
+          : isIpek
+            ? "black-forest-labs/flux.2-pro"
+            : "";
+
       return {
         id,
-        slug: String(raw.slug ?? ""),
+        slug,
         name: String(raw.name ?? "İsimsiz Ajan"),
         role: String(raw.role ?? raw.title ?? raw.desk ?? "Editoryal Ajan"),
         desk: String(raw.desk ?? raw.department ?? ""),
-        provider: raw.provider === "openrouter" ? "openrouter" : "gemini",
-        model_id: String(raw.model_id ?? ""),
-        fallback_model_id:
-          typeof raw.fallback_model_id === "string" ? raw.fallback_model_id : "",
+        provider,
+        model_id: modelId,
+        fallback_model_id: fallbackModelId,
         system_prompt: String(raw.system_prompt ?? ""),
         avatar_url: typeof raw.avatar_url === "string" ? raw.avatar_url.trim() : "",
         is_active: raw.is_active !== false,
