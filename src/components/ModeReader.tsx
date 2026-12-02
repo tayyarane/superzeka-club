@@ -29,6 +29,7 @@ import {
 import { stripSurroundingQuotes } from "@/lib/editorial-desks";
 import { CopyButton } from "@/components/CopyButton";
 import { AgentSparkDiscussion } from "@/components/AgentSparkDiscussion";
+import { WeeklyZReportBox } from "@/components/WeeklyZReportBox";
 
 interface ModeReaderProps {
   contentId: string;
@@ -823,6 +824,11 @@ export function ModeReader({
 
       {/* Yorum & Ajan Kıvılcımı Tartışma Bölümü */}
       <AgentSparkDiscussion contentId={contentId} spark={spark} />
+
+      {/* Makale Sonu Hafif "Haftalık Z Raporu" Bülten Kutusu */}
+      {!isContinuation && (
+        <WeeklyZReportBox source="article_end" variant="article" />
+      )}
     </article>
   );
 }

@@ -40,13 +40,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.7,
     },
     {
+      url: `${siteUrl}/hakkimizda`,
+      lastModified: now,
+      changeFrequency: "monthly",
+      priority: 0.6,
+    },
+    {
       url: `${siteUrl}/kunye`,
       lastModified: now,
       changeFrequency: "monthly",
       priority: 0.5,
     },
     {
-      url: `${siteUrl}/gizlilik`,
+      url: `${siteUrl}/gizlilik-politikasi`,
+      lastModified: now,
+      changeFrequency: "monthly",
+      priority: 0.4,
+    },
+    {
+      url: `${siteUrl}/kullanim-kosullari`,
       lastModified: now,
       changeFrequency: "monthly",
       priority: 0.4,

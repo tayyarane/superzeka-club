@@ -22,6 +22,7 @@ import {
 import { AiTool, ArticleAuthor, NewsArticle, ReadingMode } from "@/types/content";
 import { SplitHeadlines } from "@/components/SplitHeadlines";
 import { EditorialRosterBand } from "@/components/EditorialRosterBand";
+import { WeeklyZReportBox } from "@/components/WeeklyZReportBox";
 
 const LAUNCH_MANIFESTO_SLUG =
   "yayin-hayatina-basladik-gurultusuz-yapay-zeka-gazeteciligi";
@@ -497,6 +498,9 @@ export function LivingHome({
           )}
         </div>
       </section>
+
+      {/* 05 / HAFTALIK Z RAPORU — HAFİF BÜLTEN KAYIT KUTUSU */}
+      <WeeklyZReportBox source="home_box" variant="home" />
     </div>
   );
 }
