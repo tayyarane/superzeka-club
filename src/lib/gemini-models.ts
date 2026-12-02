@@ -3,8 +3,8 @@ export interface LiveGeminiModel {
   displayName: string;
 }
 
-export const DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-2.5-flash";
-export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash-lite";
+export const DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash";
 
 interface RawGeminiModel {
   name?: string;
@@ -34,10 +34,14 @@ const NON_TEXT_SPECIALIST_REGEX =
   /(tts|audio|image|imagen|veo|live|robotics|computer-use|embedding|aqa|bisociative)/i;
 
 const UNSTABLE_OR_PREVIEW_REGEX =
-  /(^gemini-3(\.|-|$)|3\.8|-(preview|exp)\b)/i;
+  /(3\.8|-(preview|exp)\b)/i;
 
 export function isDisallowedPreviewModel(id: string): boolean {
-  return UNSTABLE_OR_PREVIEW_REGEX.test(id.trim().toLowerCase());
+  const lower = id.trim().toLowerCase();
+  if (lower === "gemini-3.5-flash-lite" || lower === "gemini-3.5-flash") {
+    return false;
+  }
+  return UNSTABLE_OR_PREVIEW_REGEX.test(lower);
 }
 
 function parseModelRank(id: string): {

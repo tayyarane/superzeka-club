@@ -67,20 +67,18 @@ interface GeneratedTool {
 }
 
 const CUSTOM_MODEL_SENTINEL = "__custom__";
-const DEFAULT_MANUAL_MODEL = "gemini-2.5-flash";
+const DEFAULT_MANUAL_MODEL = "gemini-3.5-flash-lite";
 const FALLBACK_MANUAL_MODELS: LiveModelOption[] = [
-  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash" },
-  { id: "gemini-2.5-flash-lite", displayName: "Gemini 2.5 Flash-Lite" },
-  { id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro" },
+  { id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite" },
+  { id: "gemini-3.5-flash", displayName: "Gemini 3.5 Flash" },
 ];
 
 function isBlockedManualModel(id: string): boolean {
   const lower = id.trim().toLowerCase();
-  return (
-    lower.includes("3.8") ||
-    /^gemini-3(\.|-|$)/.test(lower) ||
-    /-(preview|exp)\b/.test(lower)
-  );
+  if (lower === "gemini-3.5-flash-lite" || lower === "gemini-3.5-flash") {
+    return false;
+  }
+  return lower.includes("3.8") || /-(preview|exp)\b/.test(lower);
 }
 
 const TOOL_CATEGORIES = ["Sohbet", "Kod", "Görsel", "Ses & Video", "Üretkenlik"];
@@ -150,28 +148,22 @@ export function AdminAgentDesk({
         const filtered = (json.models ?? []).filter(
           (m) => m.id && !isBlockedManualModel(m.id)
         );
-        const list =
-          filtered.length > 0
-            ? filtered.some((m) => m.id === DEFAULT_MANUAL_MODEL)
-              ? filtered
-              : [FALLBACK_MANUAL_MODELS[0], ...filtered]
-            : FALLBACK_MANUAL_MODELS;
+        const merged = [...FALLBACK_MANUAL_MODELS];
+        for (const item of filtered) {
+          if (!merged.some((m) => m.id === item.id)) {
+            merged.push(item);
+          }
+        }
+        const list = merged;
         setLiveModels(list);
 
-        // Varsayılan olarak her zaman gemini-2.5-flash seç (kullanıcı özel model girmediyse)
+        // Varsayılan olarak her zaman gemini-3.5-flash-lite seç (kullanıcı özel model girmediyse)
         setModelSelection((prev) => {
           if (prev === CUSTOM_MODEL_SENTINEL) return prev;
           if (prev && !isBlockedManualModel(prev) && list.some((m) => m.id === prev)) {
             return prev;
           }
-          if (list.some((m) => m.id === DEFAULT_MANUAL_MODEL)) {
-            return DEFAULT_MANUAL_MODEL;
-          }
-          const safeDefault =
-            json.defaultModel && !isBlockedManualModel(json.defaultModel)
-              ? json.defaultModel
-              : null;
-          return safeDefault ?? list[0]?.id ?? DEFAULT_MANUAL_MODEL;
+          return DEFAULT_MANUAL_MODEL;
         });
 
         if (forceRefresh) {
@@ -522,7 +514,7 @@ export function AdminAgentDesk({
               disabled={generating}
               value={customModelName}
               onChange={(e) => setCustomModelName(e.target.value)}
-              placeholder="Örn: gemini-2.5-flash"
+              placeholder="Örn: gemini-3.5-flash-lite"
               className="w-48 rounded-[2px] border border-[var(--accent)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
           )}

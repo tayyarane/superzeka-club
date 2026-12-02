@@ -5,7 +5,10 @@ import {
   DEFAULT_GEMINI_FALLBACK_MODEL,
   DEFAULT_GEMINI_PRIMARY_MODEL,
 } from "@/lib/gemini-models";
-import { OPENROUTER_SAFETY_MODEL } from "@/lib/ai/router";
+import {
+  OPENROUTER_SAFETY_MODEL,
+  upgradeDeprecatedGeminiModel,
+} from "@/lib/ai/router";
 import { getEnv } from "@/lib/env";
 import {
   sanitizeCodeSnippet,
@@ -103,7 +106,8 @@ async function callGeminiWithFallback(params: {
   | { ok: true; text: string; usedModel: string }
   | { ok: false; status: number; error: string }
 > {
-  const primary = params.requestedModel?.trim() || DEFAULT_GEMINI_PRIMARY_MODEL;
+  const rawPrimary = params.requestedModel?.trim() || DEFAULT_GEMINI_PRIMARY_MODEL;
+  const primary = upgradeDeprecatedGeminiModel(rawPrimary, "primary");
   const fallback =
     primary === DEFAULT_GEMINI_FALLBACK_MODEL
       ? DEFAULT_GEMINI_PRIMARY_MODEL

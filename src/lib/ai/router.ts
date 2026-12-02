@@ -3,9 +3,9 @@ import { getEnv } from "@/lib/env";
 
 export type AiProvider = "gemini" | "openrouter";
 
-export const DEFAULT_PRIMARY_MODEL = "gemini-2.5-flash";
-export const DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite";
-export const OPENROUTER_SAFETY_MODEL = "google/gemini-2.5-flash-lite";
+export const DEFAULT_PRIMARY_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash";
+export const OPENROUTER_SAFETY_MODEL = "openrouter/free";
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const PRIMARY_FETCH_TIMEOUT_MS = 45_000;
@@ -152,6 +152,24 @@ function resolveDefaultFallback(primaryModel: string): string {
     : DEFAULT_FALLBACK_MODEL;
 }
 
+/**
+ * Google API tarafında kapatılan eski `gemini-2.5-flash` / `gemini-2.5-flash-lite`
+ * kayıtlarını kırmadan otomatik olarak `gemini-3.5-flash-lite` (Katman 1) ve
+ * `gemini-3.5-flash` (Katman 2) modellerine yükseltir.
+ */
+export function upgradeDeprecatedGeminiModel(
+  model: string,
+  role: "primary" | "fallback"
+): string {
+  const trimmed = model.trim();
+  if (!trimmed || trimmed.includes("/")) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower === "gemini-2.5-flash" || lower === "gemini-2.5-flash-lite") {
+    return role === "primary" ? DEFAULT_PRIMARY_MODEL : DEFAULT_FALLBACK_MODEL;
+  }
+  return trimmed;
+}
+
 async function loadAgentAndActiveRules(
   agentSlug: string,
   fallbackSystemPrompt?: string
@@ -195,17 +213,24 @@ async function loadAgentAndActiveRules(
     const provider: AiProvider =
       row.provider === "openrouter" ? "openrouter" : "gemini";
 
-    // Yalnızca Supabase'deki primary_model / model_id ve fallback_model / fallback_model_id kullanılır;
-    // veritabanı boş dönerse tek varsayılan gemini-2.5-flash (yedek gemini-2.5-flash-lite).
-    const primaryModel =
+    // Supabase'deki primary_model / model_id ve fallback_model / fallback_model_id okunur;
+    // eski gemini-2.5-flash* kayıtları otomatik gemini-3.5-flash-lite / gemini-3.5-flash'a yükseltilir.
+    const rawPrimary =
       asNonEmptyString(row.primary_model) ||
       asNonEmptyString(row.model_id) ||
       DEFAULT_PRIMARY_MODEL;
+    const primaryModel = upgradeDeprecatedGeminiModel(rawPrimary, "primary");
 
-    const fallbackModel =
+    const rawFallback =
       asNonEmptyString(row.fallback_model) ||
-      asNonEmptyString(row.fallback_model_id) ||
-      resolveDefaultFallback(primaryModel);
+      asNonEmptyString(row.fallback_model_id);
+    const upgradedFallback = rawFallback
+      ? upgradeDeprecatedGeminiModel(rawFallback, "fallback")
+      : "";
+    const fallbackModel =
+      upgradedFallback && upgradedFallback !== primaryModel
+        ? upgradedFallback
+        : resolveDefaultFallback(primaryModel);
 
     const agent: AgentRecord = {
       id: String(row.id ?? ""),
@@ -501,11 +526,11 @@ async function invokeModel(params: {
 
 /**
  * 3 Katmanlı Otomatik Fallback Zırhlı Hibrit AI Model Yönlendiricisi.
- * 1) Katman 1 (Birincil): Supabase'deki `primary_model` (`model_id`, varsayılan `gemini-2.5-flash`) — 45 sn timeout.
+ * 1) Katman 1 (Birincil): Supabase'deki `primary_model` (`model_id`, eski `gemini-2.5-flash*` otomatik `gemini-3.5-flash-lite`) — 45 sn timeout.
  * 2) Katman 2 (Yedek): Geçici hata (`high demand`, `503`, `429`, `overloaded`, `timeout`, `fetch failed`) durumunda
- *    2 saniye bekleyip Supabase'deki `fallback_model` (`fallback_model_id`, varsayılan `gemini-2.5-flash-lite`) — 45 sn timeout.
- * 3) Katman 3 (OpenRouter Güvenlik Ağı): Katman 2 de başarısızsa ve `OPENROUTER_API_KEY` tanımlıysa
- *    otomatik olarak OpenRouter üzerinden `google/gemini-2.5-flash-lite` ile isteği tamamlar — 45 sn timeout.
+ *    2 saniye bekleyip Supabase'deki `fallback_model` (eski `gemini-2.5-flash*` otomatik `gemini-3.5-flash`) — 45 sn timeout.
+ * 3) Katman 3 (Ücretsiz OpenRouter Güvenlik Ağı): Katman 2 de başarısızsa ve `OPENROUTER_API_KEY` tanımlıysa
+ *    otomatik olarak OpenRouter üzerinden `openrouter/free` ile isteği tamamlar — 45 sn timeout.
  * Yalnızca tüm katmanlar başarısız olursa hata fırlatır (adımı FAILED işaretler).
  */
 export async function runAgentLLM(
