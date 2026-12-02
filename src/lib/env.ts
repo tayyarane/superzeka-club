@@ -38,3 +38,29 @@ export async function getFirstEnv(...keys: string[]): Promise<string | undefined
   }
   return undefined;
 }
+
+export interface CloudflareAiBinding {
+  run(model: string, inputs: Record<string, unknown>): Promise<unknown>;
+}
+
+/**
+ * Cloudflare Workers runtime'ında `AI` binding'ini (wrangler.jsonc -> "ai": { "binding": "AI" })
+ * döndürür. Lokal dev veya non-Workers ortamda null döner.
+ */
+export async function getCloudflareAiBinding(): Promise<CloudflareAiBinding | null> {
+  try {
+    const ctx = await getCloudflareContext({ async: true });
+    const cfEnv = ctx?.env as unknown as Record<string, unknown> | undefined;
+    const ai = cfEnv?.AI;
+    if (
+      ai &&
+      typeof ai === "object" &&
+      typeof (ai as CloudflareAiBinding).run === "function"
+    ) {
+      return ai as CloudflareAiBinding;
+    }
+  } catch {
+    // Lokal dev / build ortamında Cloudflare Worker context'i bulunmaz
+  }
+  return null;
+}

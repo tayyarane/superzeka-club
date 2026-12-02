@@ -32,7 +32,7 @@ export interface AgentItem {
   role: string;
   desk: string;
   avatar_url?: string;
-  provider: "gemini" | "openrouter";
+  provider: "gemini" | "openrouter" | "cloudflare";
   model_id: string;
   fallback_model_id: string;
   system_prompt: string;
@@ -67,6 +67,21 @@ const OPENROUTER_POPULAR_MODELS = [
   { id: "x-ai/grok-3", label: "xAI • Grok 3" },
   { id: "perplexity/sonar-pro", label: "Perplexity • Sonar Pro" },
   { id: "qwen/qwen3-235b-a22b", label: "Qwen • Qwen3 235B" },
+] as const;
+
+const CLOUDFLARE_IMAGE_MODELS = [
+  {
+    id: "@cf/black-forest-labs/flux-1-schnell",
+    label: "Cloudflare Workers AI • FLUX.1 Schnell (Ücretsiz • Önerilen)",
+  },
+  {
+    id: "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    label: "Cloudflare Workers AI • SDXL Base 1.0",
+  },
+  {
+    id: "@cf/bytedance/stable-diffusion-xl-lightning",
+    label: "Cloudflare Workers AI • SDXL Lightning",
+  },
 ] as const;
 
 const OPENROUTER_IMAGE_MODELS = [
@@ -147,7 +162,6 @@ export function AdminAgentsRoster({
   const [error, setError] = useState<string | null>(null);
 
   const [geminiModels, setGeminiModels] = useState<LiveGeminiModel[]>([]);
-  const [geminiImageModels, setGeminiImageModels] = useState<LiveGeminiModel[]>([]);
   const [loadingGemini, setLoadingGemini] = useState(false);
 
   // İpek ile toplu eksik avatar üretimi state'leri (tek seferde 1 ajan)
@@ -160,7 +174,7 @@ export function AdminAgentsRoster({
     Record<
       string,
       {
-        provider: "gemini" | "openrouter";
+        provider: "gemini" | "openrouter" | "cloudflare";
         model_id: string;
         useCustomModel: boolean;
         fallback_model_id: string;
@@ -175,24 +189,19 @@ export function AdminAgentsRoster({
   const [busyRuleKey, setBusyRuleKey] = useState<string | null>(null);
 
   const syncDraftsFromAgents = useCallback(
-    (
-      list: AgentItem[],
-      liveGem: LiveGeminiModel[],
-      liveGemImg: LiveGeminiModel[]
-    ) => {
+    (list: AgentItem[], liveGem: LiveGeminiModel[]) => {
       const next: typeof drafts = {};
       for (const a of list) {
         const isImageAgent = a.slug.toLowerCase() === "ipek";
         const knownList =
-          a.provider === "openrouter"
-            ? [
-                ...(isImageAgent ? OPENROUTER_IMAGE_MODELS : []),
-                ...OPENROUTER_POPULAR_MODELS,
-              ].map((m) => m.id as string)
-            : [
-                ...(isImageAgent ? liveGemImg : []),
-                ...liveGem,
-              ].map((m) => m.id);
+          a.provider === "cloudflare"
+            ? CLOUDFLARE_IMAGE_MODELS.map((m) => m.id as string)
+            : a.provider === "openrouter"
+              ? (isImageAgent
+                  ? OPENROUTER_IMAGE_MODELS
+                  : OPENROUTER_POPULAR_MODELS
+                ).map((m) => m.id as string)
+              : liveGem.map((m) => m.id);
         const isKnown = a.model_id ? knownList.includes(a.model_id) : true;
         next[a.id] = {
           provider: a.provider,
@@ -220,16 +229,12 @@ export function AdminAgentsRoster({
       ]);
 
       let liveGem: LiveGeminiModel[] = [];
-      let liveGemImg: LiveGeminiModel[] = [];
       if (modelsRes && modelsRes.ok) {
         const mj = (await modelsRes.json()) as {
           models?: LiveGeminiModel[];
-          imageModels?: LiveGeminiModel[];
         };
         liveGem = mj.models ?? [];
-        liveGemImg = mj.imageModels ?? [];
         setGeminiModels(liveGem);
-        setGeminiImageModels(liveGemImg);
       }
 
       const aj = (await agentsRes.json()) as { agents?: AgentItem[]; error?: string };
@@ -241,7 +246,7 @@ export function AdminAgentsRoster({
       const sorted = sortAgentsByRoster(aj.agents ?? []);
       setAgents(sorted);
       onCountChange?.(sorted.length);
-      syncDraftsFromAgents(sorted, liveGem, liveGemImg);
+      syncDraftsFromAgents(sorted, liveGem);
     } catch {
       setError("Ajan kadrosu alınırken ağ hatası oluştu.");
     } finally {
@@ -265,11 +270,9 @@ export function AdminAgentsRoster({
       });
       const json = (await res.json()) as {
         models?: LiveGeminiModel[];
-        imageModels?: LiveGeminiModel[];
       };
       if (res.ok && json.models) {
         setGeminiModels(json.models);
-        setGeminiImageModels(json.imageModels ?? []);
         onToast("ok", `${json.models.length} canlı Gemini modeli yenilendi.`);
       }
     } finally {
@@ -693,34 +696,27 @@ export function AdminAgentsRoster({
 
             const isImageAgent = agent.slug.toLowerCase() === "ipek";
             const modelOptions =
-              draft.provider === "openrouter"
-                ? [
-                    ...(isImageAgent
-                      ? OPENROUTER_IMAGE_MODELS.map((m) => ({
-                          id: m.id as string,
-                          label: `🎨 ${m.label}`,
-                        }))
-                      : []),
-                    ...OPENROUTER_POPULAR_MODELS.map((m) => ({
-                      id: m.id as string,
-                      label: m.label,
-                    })),
-                  ]
-                : [
-                    ...(isImageAgent
-                      ? geminiImageModels.map((m) => ({
-                          id: m.id,
-                          label: `🎨 ${m.id}`,
-                        }))
-                      : []),
-                    ...geminiModels
-                      .filter(
-                        (m) =>
-                          !isImageAgent ||
-                          !geminiImageModels.some((img) => img.id === m.id)
-                      )
-                      .map((m) => ({ id: m.id, label: m.id })),
-                  ];
+              draft.provider === "cloudflare"
+                ? CLOUDFLARE_IMAGE_MODELS.map((m) => ({
+                    id: m.id as string,
+                    label: `🎨 ${m.label}`,
+                  }))
+                : draft.provider === "openrouter"
+                  ? [
+                      ...(isImageAgent
+                        ? OPENROUTER_IMAGE_MODELS.map((m) => ({
+                            id: m.id as string,
+                            label: `🎨 ${m.label}`,
+                          }))
+                        : []),
+                      ...(isImageAgent
+                        ? []
+                        : OPENROUTER_POPULAR_MODELS.map((m) => ({
+                            id: m.id as string,
+                            label: m.label,
+                          }))),
+                    ]
+                  : geminiModels.map((m) => ({ id: m.id, label: m.id }));
 
             return (
               <article
@@ -805,34 +801,54 @@ export function AdminAgentsRoster({
                     </div>
                   </div>
 
-                  {/* Sağlayıcı Seçici: Gemini Direct | OpenRouter */}
+                  {/* Sağlayıcı Seçici: İpek için Cloudflare Workers AI | OpenRouter; diğerleri için Gemini Direct | OpenRouter */}
                   <div>
                     <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                       Model Sağlayıcısı
                     </label>
                     <div className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextDefault = isImageAgent
-                            ? geminiImageModels[0]?.id ?? geminiModels[0]?.id ?? ""
-                            : geminiModels[0]?.id ?? "";
-                          updateDraft(agent.id, {
-                            provider: "gemini",
-                            model_id: draft.model_id.includes("/")
-                              ? nextDefault
-                              : draft.model_id || nextDefault,
-                            useCustomModel: false,
-                          });
-                        }}
-                        className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                          draft.provider === "gemini"
-                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
-                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        Gemini Direct
-                      </button>
+                      {isImageAgent ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextDefault = CLOUDFLARE_IMAGE_MODELS[0].id;
+                            const keepCurrent = draft.model_id.startsWith("@cf/");
+                            updateDraft(agent.id, {
+                              provider: "cloudflare",
+                              model_id: keepCurrent ? draft.model_id : nextDefault,
+                              useCustomModel: false,
+                            });
+                          }}
+                          className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                            draft.provider === "cloudflare"
+                              ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          Cloudflare Workers AI
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextDefault = geminiModels[0]?.id ?? "";
+                            updateDraft(agent.id, {
+                              provider: "gemini",
+                              model_id: draft.model_id.includes("/")
+                                ? nextDefault
+                                : draft.model_id || nextDefault,
+                              useCustomModel: false,
+                            });
+                          }}
+                          className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                            draft.provider === "gemini"
+                              ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          Gemini Direct
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -841,6 +857,7 @@ export function AdminAgentsRoster({
                             : OPENROUTER_POPULAR_MODELS[0].id;
                           const keepCurrent =
                             draft.model_id.includes("/") &&
+                            !draft.model_id.startsWith("@cf/") &&
                             (!isImageAgent ||
                               OPENROUTER_IMAGE_MODELS.some((m) => m.id === draft.model_id));
                           updateDraft(agent.id, {
@@ -908,9 +925,9 @@ export function AdminAgentsRoster({
                           }
                           placeholder={
                             isImageAgent
-                              ? draft.provider === "openrouter"
-                                ? "örn: google/gemini-2.5-flash-image-preview"
-                                : "örn: gemini-2.5-flash-image"
+                              ? draft.provider === "cloudflare"
+                                ? "örn: @cf/black-forest-labs/flux-1-schnell"
+                                : "örn: google/gemini-2.5-flash-image-preview"
                               : draft.provider === "openrouter"
                                 ? "örn: anthropic/claude-sonnet-4"
                                 : "örn: gemini-2.5-flash"

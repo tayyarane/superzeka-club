@@ -1,29 +1,24 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
-import { fetchLiveGeminiImageModels } from "@/lib/gemini-models";
-import { getEnv } from "@/lib/env";
+import { getCloudflareAiBinding, getEnv } from "@/lib/env";
 import { getBeatDescriptor, type BeatKey } from "@/lib/editorial-desks";
-import type { AiProvider } from "@/lib/ai/router";
 
 export const DEFAULT_STORAGE_BUCKET = "article-covers";
+export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image-preview";
-export const OPENROUTER_IMAGE_FALLBACK_MODELS = [
-  "google/gemini-2.5-flash-image-preview",
-  "google/gemini-2.5-flash-image",
-  "black-forest-labs/flux.2-pro",
-  "openai/gpt-image-1",
-] as const;
 
+const CLOUDFLARE_MAX_PROMPT_CHARS = 1950;
 const PRIMARY_IMAGE_TIMEOUT_MS = 35_000;
 const FALLBACK_IMAGE_TIMEOUT_MS = 35_000;
 const TOTAL_IMAGE_BUDGET_MS = 80_000;
 
+export type ImageProvider = "cloudflare" | "openrouter";
 export type ImageAspectRatio = "16:9" | "1:1";
 
 export interface GeneratedImageResult {
   bytes: Uint8Array;
   mimeType: string;
-  usedProvider: AiProvider;
+  usedProvider: ImageProvider;
   usedModel: string;
   agentName: string;
   appliedRulesCount: number;
@@ -33,41 +28,12 @@ interface IpekConfig {
   id: string;
   slug: string;
   name: string;
-  provider: AiProvider;
+  provider: ImageProvider;
   model_id: string;
   fallback_model_id: string | null;
   system_prompt: string;
   is_active: boolean;
   rules: string[];
-}
-
-interface GeminiImagePart {
-  text?: string;
-  inlineData?: { mimeType?: string; data?: string };
-  inline_data?: { mime_type?: string; data?: string };
-}
-
-interface GeminiGenerateContentResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: GeminiImagePart[];
-    };
-  }>;
-  error?: {
-    code?: number;
-    message?: string;
-  };
-}
-
-interface GeminiImagenPredictResponse {
-  predictions?: Array<{
-    bytesBase64Encoded?: string;
-    mimeType?: string;
-  }>;
-  error?: {
-    code?: number;
-    message?: string;
-  };
 }
 
 interface OpenRouterImageResponse {
@@ -102,18 +68,13 @@ interface OpenRouterImageResponse {
   };
 }
 
-function isQuotaOrRateLimitError(httpStatus: number | undefined, message: string): boolean {
-  if (httpStatus === 429) return true;
-  const lower = message.toLowerCase();
-  return (
-    lower.includes("resource_exhausted") ||
-    lower.includes("resource exhausted") ||
-    lower.includes("quota") ||
-    lower.includes("rate limit") ||
-    lower.includes("too many requests") ||
-    lower.includes("billing") ||
-    lower.includes("limit: 0")
-  );
+interface CloudflareRestAiResponse {
+  success?: boolean;
+  result?: {
+    image?: string;
+  };
+  image?: string;
+  errors?: Array<{ code?: number; message?: string }>;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -152,12 +113,49 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+/**
+ * Görsel baytlarının sihirli başlığından (magic bytes) gerçek MIME tipini algılar.
+ */
+function detectMimeTypeFromBytes(bytes: Uint8Array, fallback = "image/jpeg"): string {
+  if (bytes.length >= 4) {
+    // PNG: 89 50 4E 47
+    if (
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47
+    ) {
+      return "image/png";
+    }
+    // JPEG: FF D8 FF
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      return "image/jpeg";
+    }
+    // WEBP: RIFF....WEBP
+    if (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    ) {
+      return "image/webp";
+    }
+  }
+  return fallback;
+}
+
 function parseDataUrl(dataUrl: string): { bytes: Uint8Array; mimeType: string } | null {
   const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
   if (!match) return null;
+  const bytes = decodeBase64ToBytes(match[2]);
   return {
-    mimeType: match[1].toLowerCase(),
-    bytes: decodeBase64ToBytes(match[2]),
+    mimeType: detectMimeTypeFromBytes(bytes, match[1].toLowerCase()),
+    bytes,
   };
 }
 
@@ -168,252 +166,257 @@ export function extensionForMimeType(mimeType: string): string {
   return "png";
 }
 
-async function loadIpekConfig(): Promise<IpekConfig> {
-  const fallback: IpekConfig = {
-    id: "",
-    slug: "ipek",
-    name: "İpek",
-    provider: "openrouter",
-    model_id: DEFAULT_OPENROUTER_IMAGE_MODEL,
-    fallback_model_id: "black-forest-labs/flux.2-pro",
-    system_prompt: "",
-    is_active: true,
-    rules: [],
-  };
-
-  const supabase = await getSupabaseAdminClient();
-  if (!supabase) return fallback;
-
-  try {
-    const { data: row } = await supabase
-      .from("agents")
-      .select("*")
-      .eq("slug", "ipek")
-      .maybeSingle();
-
-    if (!row || typeof row !== "object") return fallback;
-
-    const rec = row as Record<string, unknown>;
-    const id = typeof rec.id === "string" ? rec.id : "";
-    const config: IpekConfig = {
-      id,
-      slug: typeof rec.slug === "string" ? rec.slug : "ipek",
-      name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : "İpek",
-      provider: rec.provider === "openrouter" ? "openrouter" : "gemini",
-      model_id: typeof rec.model_id === "string" ? rec.model_id.trim() : "",
-      fallback_model_id:
-        typeof rec.fallback_model_id === "string" && rec.fallback_model_id.trim()
-          ? rec.fallback_model_id.trim()
-          : null,
-      system_prompt:
-        typeof rec.system_prompt === "string" ? rec.system_prompt.trim() : "",
-      is_active: rec.is_active !== false,
-      rules: [],
-    };
-
-    if (id) {
-      const { data: ruleRows } = await supabase
-        .from("agent_rules")
-        .select("*")
-        .eq("agent_id", id)
-        .eq("is_active", true)
-        .order("created_at", { ascending: true });
-
-      config.rules = ((ruleRows ?? []) as Record<string, unknown>[])
-        .map((r) => {
-          const txt = r.rule_text ?? r.content ?? r.rule;
-          return typeof txt === "string" ? txt.trim() : "";
-        })
-        .filter(Boolean);
-    }
-
-    return config;
-  } catch (err) {
-    console.warn("[ai/image-gen] İpek ayarları okunamadı:", err);
-    return fallback;
-  }
+function isCloudflareModelId(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  return lower.startsWith("@cf/") || lower.startsWith("@hf/");
 }
 
-async function callGeminiImagenPredict(params: {
-  apiKey: string;
+function isLegacyGeminiModelId(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  return (
+    !lower.includes("/") &&
+    (lower.includes("gemini") || lower.includes("imagen"))
+  );
+}
+
+async function readStreamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      totalLength += value.byteLength;
+    }
+  }
+
+  const merged = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+async function extractCloudflareOutputBytes(
+  raw: unknown
+): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+  if (!raw) return null;
+
+  if (raw instanceof Uint8Array) {
+    return { bytes: raw, mimeType: detectMimeTypeFromBytes(raw) };
+  }
+
+  if (raw instanceof ArrayBuffer) {
+    const bytes = new Uint8Array(raw);
+    return { bytes, mimeType: detectMimeTypeFromBytes(bytes) };
+  }
+
+  if (typeof Response !== "undefined" && raw instanceof Response) {
+    const buf = await raw.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    const headerMime = raw.headers.get("content-type")?.split(";")[0]?.trim();
+    return { bytes, mimeType: detectMimeTypeFromBytes(bytes, headerMime || "image/jpeg") };
+  }
+
+  if (
+    typeof ReadableStream !== "undefined" &&
+    raw instanceof ReadableStream
+  ) {
+    const bytes = await readStreamToBytes(raw as ReadableStream<Uint8Array>);
+    return { bytes, mimeType: detectMimeTypeFromBytes(bytes) };
+  }
+
+  if (typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    const imgField =
+      typeof rec.image === "string"
+        ? rec.image
+        : rec.result &&
+            typeof rec.result === "object" &&
+            typeof (rec.result as Record<string, unknown>).image === "string"
+          ? ((rec.result as Record<string, unknown>).image as string)
+          : null;
+
+    if (imgField && imgField.trim()) {
+      const asDataUrl = parseDataUrl(imgField.trim());
+      if (asDataUrl) return asDataUrl;
+      const bytes = decodeBase64ToBytes(imgField);
+      return { bytes, mimeType: detectMimeTypeFromBytes(bytes, "image/jpeg") };
+    }
+  }
+
+  return null;
+}
+
+function buildCloudflareModelInput(
+  model: string,
+  prompt: string,
+  aspectRatio: ImageAspectRatio
+): Record<string, unknown> {
+  const safePrompt = prompt.trim().slice(0, CLOUDFLARE_MAX_PROMPT_CHARS);
+  const lower = model.toLowerCase();
+
+  // `@cf/black-forest-labs/flux-1-schnell` resmi şeması: { prompt, steps (1..8) }
+  if (lower.includes("flux-1-schnell")) {
+    return {
+      prompt: safePrompt,
+      steps: 6,
+    };
+  }
+
+  // SDXL / diğer Workers AI görsel modelleri
+  const dimensions =
+    aspectRatio === "16:9"
+      ? { width: 1024, height: 576 }
+      : { width: 1024, height: 1024 };
+
+  return {
+    prompt: safePrompt,
+    num_steps: lower.includes("lightning") ? 6 : 20,
+    ...dimensions,
+  };
+}
+
+/**
+ * Cloudflare Workers AI üzerinden görsel üretir.
+ * 1) Önce Worker `AI` binding'ini (`env.AI.run(...)`) dener.
+ * 2) Binding yoksa (lokal dev / harici ortam) `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`
+ *    ile Workers AI REST API'sine düşer.
+ */
+async function callCloudflareWorkersAiImage(params: {
   model: string;
   prompt: string;
   aspectRatio: ImageAspectRatio;
   timeoutMs: number;
 }): Promise<
   | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string; isQuota?: boolean }
+  | { ok: false; error: string }
 > {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    params.model
-  )}:predict`;
+  const model = isCloudflareModelId(params.model)
+    ? params.model.trim()
+    : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+  const input = buildCloudflareModelInput(model, params.prompt, params.aspectRatio);
 
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      signal: AbortSignal.timeout(params.timeoutMs),
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": params.apiKey,
-      },
-      body: JSON.stringify({
-        instances: [{ prompt: params.prompt }],
-        parameters: {
-          sampleCount: 1,
-          aspectRatio: params.aspectRatio,
-          outputMimeType: "image/jpeg",
-        },
-      }),
-    });
-
-    const payload = (await res.json().catch(() => ({}))) as GeminiImagenPredictResponse;
-    if (!res.ok || payload.error) {
-      const errMsg =
-        payload.error?.message ||
-        `Imagen (${params.model}) hatası (HTTP ${res.status}).`;
-      return {
-        ok: false,
-        error: errMsg,
-        isQuota: isQuotaOrRateLimitError(res.status, errMsg),
-      };
-    }
-
-    const first = payload.predictions?.[0];
-    if (!first?.bytesBase64Encoded) {
-      return {
-        ok: false,
-        error: `Imagen (${params.model}) görsel verisi döndürmedi.`,
-      };
-    }
-
-    return {
-      ok: true,
-      bytes: decodeBase64ToBytes(first.bytesBase64Encoded),
-      mimeType: first.mimeType || "image/jpeg",
-      usedModel: params.model,
-    };
-  } catch (err) {
-    const sec = Math.round(params.timeoutMs / 1000);
-    return {
-      ok: false,
-      error: isTimeoutError(err)
-        ? `Imagen (${params.model}) ${sec} sn zaman aşımına uğradı.`
-        : getErrorMessage(err) || "Imagen ağ hatası",
-    };
-  }
-}
-
-async function callGeminiNativeImage(params: {
-  apiKey: string;
-  model: string;
-  prompt: string;
-  aspectRatio: ImageAspectRatio;
-  timeoutMs: number;
-  includeImageConfig?: boolean;
-}): Promise<
-  | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string; isQuota?: boolean }
-> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    params.model
-  )}:generateContent`;
-
-  const includeImageConfig = params.includeImageConfig !== false;
-  const generationConfig: Record<string, unknown> = {
-    responseModalities: ["TEXT", "IMAGE"],
-  };
-  if (includeImageConfig) {
-    generationConfig.imageConfig = {
-      aspectRatio: params.aspectRatio,
-    };
-  }
-
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      signal: AbortSignal.timeout(params.timeoutMs),
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": params.apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: params.prompt }],
-          },
-        ],
-        generationConfig,
-      }),
-    });
-
-    const payload = (await res.json().catch(() => ({}))) as GeminiGenerateContentResponse;
-    const errMsg =
-      payload.error?.message ||
-      `Gemini Image (${params.model}) hatası (HTTP ${res.status}).`;
-
-    // Bazı eski Gemini image modelleri `imageConfig` alanını kabul etmez; parametresiz tekrar dene
-    if (
-      !res.ok &&
-      res.status === 400 &&
-      includeImageConfig &&
-      errMsg.toLowerCase().includes("imageconfig")
-    ) {
-      return callGeminiNativeImage({ ...params, includeImageConfig: false });
-    }
-
-    if (!res.ok || payload.error) {
-      return {
-        ok: false,
-        error: errMsg,
-        isQuota: isQuotaOrRateLimitError(res.status, errMsg),
-      };
-    }
-
-    const parts = payload.candidates?.[0]?.content?.parts ?? [];
-    for (const part of parts) {
-      const data = part.inlineData?.data ?? part.inline_data?.data;
-      const mimeType =
-        part.inlineData?.mimeType ?? part.inline_data?.mime_type ?? "image/png";
-      if (typeof data === "string" && data.length > 0) {
+  // 1) Cloudflare Worker AI Binding
+  const aiBinding = await getCloudflareAiBinding();
+  if (aiBinding) {
+    try {
+      const raw = await aiBinding.run(model, input);
+      const extracted = await extractCloudflareOutputBytes(raw);
+      if (extracted && extracted.bytes.byteLength > 0) {
         return {
           ok: true,
-          bytes: decodeBase64ToBytes(data),
-          mimeType,
-          usedModel: params.model,
+          bytes: extracted.bytes,
+          mimeType: extracted.mimeType,
+          usedModel: model,
         };
       }
+      console.warn(
+        `[ai/image-gen] Cloudflare AI binding (${model}) geçerli görsel döndürmedi; REST fallback kontrol ediliyor.`
+      );
+    } catch (err) {
+      const msg = getErrorMessage(err) || "Cloudflare AI binding hatası";
+      console.warn(
+        `[ai/image-gen] Cloudflare AI binding (${model}) başarısız: ${msg}`
+      );
+      // Binding hatasında REST kimlik bilgileri varsa aşağıda REST API denenecek
+    }
+  }
+
+  // 2) Cloudflare Workers AI REST API Fallback
+  const [accountId, apiToken] = await Promise.all([
+    getEnv("CLOUDFLARE_ACCOUNT_ID"),
+    getEnv("CLOUDFLARE_API_TOKEN"),
+  ]);
+
+  if (!accountId || !apiToken) {
+    return {
+      ok: false,
+      error: aiBinding
+        ? `Cloudflare Workers AI (${model}) görsel üretemedi ve REST yedek anahtarları tanımlı değil.`
+        : "Cloudflare Workers AI `AI` binding'i aktif değil ve CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN tanımlı değil.",
+    };
+  }
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+    accountId
+  )}/ai/run/${model}`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal: AbortSignal.timeout(params.timeoutMs),
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+
+    if (!res.ok) {
+      const errPayload = (await res.json().catch(() => ({}))) as CloudflareRestAiResponse;
+      const errMsg =
+        errPayload.errors?.[0]?.message ||
+        `Cloudflare Workers AI REST hatası (${model}, HTTP ${res.status}).`;
+      return { ok: false, error: errMsg };
+    }
+
+    // Doğrudan binary görsel dönen modeller (image/png, image/jpeg)
+    if (contentType.startsWith("image/")) {
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.byteLength === 0) {
+        return { ok: false, error: `Cloudflare AI (${model}) boş görsel döndürdü.` };
+      }
+      return {
+        ok: true,
+        bytes,
+        mimeType: detectMimeTypeFromBytes(bytes, contentType.split(";")[0].trim()),
+        usedModel: model,
+      };
+    }
+
+    // JSON `{ result: { image: "<base64>" } }` dönen modeller (flux-1-schnell)
+    const payload = (await res.json().catch(() => ({}))) as CloudflareRestAiResponse;
+    if (payload.success === false) {
+      return {
+        ok: false,
+        error:
+          payload.errors?.[0]?.message ||
+          `Cloudflare AI (${model}) başarısız yanıt döndürdü.`,
+      };
+    }
+
+    const extracted = await extractCloudflareOutputBytes(payload);
+    if (extracted && extracted.bytes.byteLength > 0) {
+      return {
+        ok: true,
+        bytes: extracted.bytes,
+        mimeType: extracted.mimeType,
+        usedModel: model,
+      };
     }
 
     return {
       ok: false,
-      error: `Gemini (${params.model}) yanıtında görsel verisi bulunamadı.`,
+      error: `Cloudflare Workers AI (${model}) yanıtında görsel verisi bulunamadı.`,
     };
   } catch (err) {
     const sec = Math.round(params.timeoutMs / 1000);
     return {
       ok: false,
       error: isTimeoutError(err)
-        ? `Gemini Image (${params.model}) ${sec} sn zaman aşımına uğradı.`
-        : getErrorMessage(err) || "Gemini Image ağ hatası",
+        ? `Cloudflare Workers AI (${model}) ${sec} sn zaman aşımına uğradı.`
+        : getErrorMessage(err) || "Cloudflare Workers AI ağ hatası",
     };
   }
-}
-
-async function callSingleGeminiImageModel(params: {
-  apiKey: string;
-  model: string;
-  prompt: string;
-  aspectRatio: ImageAspectRatio;
-  timeoutMs: number;
-}): Promise<
-  | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
-  | { ok: false; error: string; isQuota?: boolean }
-> {
-  if (params.model.toLowerCase().includes("imagen")) {
-    return callGeminiImagenPredict(params);
-  }
-  return callGeminiNativeImage(params);
 }
 
 async function resolveImageUrlToBytes(
@@ -430,10 +433,11 @@ async function resolveImageUrlToBytes(
     });
     if (!res.ok) return null;
     const arrayBuf = await res.arrayBuffer();
-    const mimeType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+    const bytes = new Uint8Array(arrayBuf);
+    const headerMime = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
     return {
-      bytes: new Uint8Array(arrayBuf),
-      mimeType,
+      bytes,
+      mimeType: detectMimeTypeFromBytes(bytes, headerMime),
     };
   }
 
@@ -481,7 +485,6 @@ async function callOpenRouterImage(params: {
       payload.error?.message ||
       `OpenRouter görsel hatası (${params.model}, HTTP ${res.status}).`;
 
-    // Pure image-only modeller (örn. FLUX.2) "text" modalitesini reddederse ["image"] ile yeniden dene
     if (
       !res.ok &&
       res.status === 400 &&
@@ -507,7 +510,6 @@ async function callOpenRouterImage(params: {
     const msg = payload.choices?.[0]?.message;
     const usedModel = payload.model || params.model;
 
-    // 1) OpenRouter `choices[0].message.images` dizisi (data URL veya doğrudan görsel URL'si)
     if (Array.isArray(msg?.images)) {
       for (const img of msg.images) {
         if (typeof img === "string" && img.trim()) {
@@ -520,10 +522,11 @@ async function callOpenRouterImage(params: {
           if (typeof b64 === "string" && b64.trim()) {
             const asDataUrl = parseDataUrl(b64.trim());
             if (asDataUrl) return { ok: true, ...asDataUrl, usedModel };
+            const bytes = decodeBase64ToBytes(b64);
             return {
               ok: true,
-              bytes: decodeBase64ToBytes(b64),
-              mimeType: "image/png",
+              bytes,
+              mimeType: detectMimeTypeFromBytes(bytes, "image/png"),
               usedModel,
             };
           }
@@ -541,14 +544,14 @@ async function callOpenRouterImage(params: {
       }
     }
 
-    // 2) `message.content` dizi formatı
     if (Array.isArray(msg?.content)) {
       for (const part of msg.content) {
         if (part.b64_json) {
+          const bytes = decodeBase64ToBytes(part.b64_json);
           return {
             ok: true,
-            bytes: decodeBase64ToBytes(part.b64_json),
-            mimeType: "image/png",
+            bytes,
+            mimeType: detectMimeTypeFromBytes(bytes, "image/png"),
             usedModel,
           };
         }
@@ -562,7 +565,6 @@ async function callOpenRouterImage(params: {
       }
     }
 
-    // 3) `message.content` string içinde data URL veya görsel bağlantısı
     if (typeof msg?.content === "string") {
       const dataMatch = msg.content.match(
         /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/
@@ -574,11 +576,6 @@ async function callOpenRouterImage(params: {
       const mdUrlMatch = msg.content.match(/!\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/);
       if (mdUrlMatch?.[1]) {
         const resolved = await resolveImageUrlToBytes(mdUrlMatch[1], params.timeoutMs);
-        if (resolved) return { ok: true, ...resolved, usedModel };
-      }
-      const trimmed = msg.content.trim();
-      if (/^https?:\/\/\S+$/i.test(trimmed)) {
-        const resolved = await resolveImageUrlToBytes(trimmed, params.timeoutMs);
         if (resolved) return { ok: true, ...resolved, usedModel };
       }
     }
@@ -598,22 +595,104 @@ async function callOpenRouterImage(params: {
   }
 }
 
-function formatIpekGuidance(config: IpekConfig): string {
-  const sections: string[] = [];
-  if (config.system_prompt) {
-    sections.push(`Art Director Style Notes: ${config.system_prompt.slice(0, 600)}`);
+async function loadIpekConfig(): Promise<IpekConfig> {
+  const fallback: IpekConfig = {
+    id: "",
+    slug: "ipek",
+    name: "İpek",
+    provider: "cloudflare",
+    model_id: DEFAULT_CLOUDFLARE_IMAGE_MODEL,
+    fallback_model_id: null,
+    system_prompt: "",
+    is_active: true,
+    rules: [],
+  };
+
+  const supabase = await getSupabaseAdminClient();
+  if (!supabase) return fallback;
+
+  try {
+    const { data: row } = await supabase
+      .from("agents")
+      .select("*")
+      .eq("slug", "ipek")
+      .maybeSingle();
+
+    if (!row || typeof row !== "object") return fallback;
+
+    const rec = row as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id : "";
+    const rawProvider = typeof rec.provider === "string" ? rec.provider.trim().toLowerCase() : "";
+    const rawModelId = typeof rec.model_id === "string" ? rec.model_id.trim() : "";
+
+    // Gemini Direct görsel çağrıları tamamen devre dışı: eski `gemini` veya `gemini-*` kayıtları
+    // otomatik olarak ücretsiz Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) hattına yönlenir.
+    const useOpenRouter =
+      rawProvider === "openrouter" &&
+      rawModelId.includes("/") &&
+      !isCloudflareModelId(rawModelId);
+
+    const provider: ImageProvider = useOpenRouter ? "openrouter" : "cloudflare";
+    const model_id = useOpenRouter
+      ? rawModelId
+      : isCloudflareModelId(rawModelId)
+        ? rawModelId
+        : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+
+    const rawFallback =
+      typeof rec.fallback_model_id === "string" ? rec.fallback_model_id.trim() : "";
+    const fallback_model_id =
+      rawFallback && !isLegacyGeminiModelId(rawFallback) ? rawFallback : null;
+
+    const config: IpekConfig = {
+      id,
+      slug: typeof rec.slug === "string" ? rec.slug : "ipek",
+      name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : "İpek",
+      provider,
+      model_id,
+      fallback_model_id,
+      system_prompt:
+        typeof rec.system_prompt === "string" ? rec.system_prompt.trim() : "",
+      is_active: rec.is_active !== false,
+      rules: [],
+    };
+
+    if (id) {
+      const { data: ruleRows } = await supabase
+        .from("agent_rules")
+        .select("*")
+        .eq("agent_id", id)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true });
+
+      config.rules = ((ruleRows ?? []) as Record<string, unknown>[])
+        .map((r) => {
+          const txt = r.rule_text ?? r.content ?? r.rule;
+          return typeof txt === "string" ? txt.trim() : "";
+        })
+        .filter(Boolean);
+    }
+
+    return config;
+  } catch (err) {
+    console.warn("[ai/image-gen] İpek ayarları okunamadı:", err);
+    return fallback;
   }
-  if (config.rules.length > 0) {
-    sections.push(
-      `Editorial Visual Rules:\n${config.rules.map((r) => `- ${r}`).join("\n")}`
-    );
-  }
-  return sections.join("\n");
+}
+
+function appendActiveIpekRules(basePrompt: string, rules: string[]): string {
+  if (rules.length === 0) return basePrompt;
+  const compactRules = rules.slice(0, 4).join("; ").slice(0, 260);
+  return `${basePrompt} Additional editorial rules: ${compactRules}.`;
 }
 
 /**
- * İpek ajanının Ajan Kadrosu'ndaki seçili görsel modeliyle görsel üretir.
- * Cloudflare Workers 100 sn sınırına takılmamak için sıkı timeout + fallback bütçesi uygular.
+ * İpek görsel üretim motoru:
+ * - Varsayılan olarak ücretsiz Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`)
+ *   kullanır (`AI` binding -> yoksa REST API fallback).
+ * - İpek OpenRouter görsel modeline ayarlıysa OpenRouter üzerinden üretir, hata alırsa
+ *   Cloudflare Workers AI'ye düşer.
+ * - Gemini Direct görsel çağrıları (örn. `gemini-3.1-flash-lite-image`) tamamen devre dışıdır.
  */
 export async function generateImageWithIpek(params: {
   prompt: string;
@@ -626,27 +705,15 @@ export async function generateImageWithIpek(params: {
     throw new Error(`"${ipek.name}" görsel üretim ajanı şu anda pasif durumda.`);
   }
 
-  const [openrouterKey, geminiKey] = await Promise.all([
-    getEnv("OPENROUTER_API_KEY"),
-    getEnv("GEMINI_API_KEY"),
-  ]);
-
-  if (!openrouterKey && !geminiKey) {
-    throw new Error(
-      "Görsel üretimi için GEMINI_API_KEY veya OPENROUTER_API_KEY tanımlı olmalıdır."
-    );
-  }
-
-  const guidance = formatIpekGuidance(ipek);
-  const fullPrompt = guidance ? `${params.prompt}\n\n${guidance}` : params.prompt;
+  const openrouterKey = await getEnv("OPENROUTER_API_KEY");
+  const fullPrompt = appendActiveIpekRules(params.prompt, ipek.rules);
 
   let lastError = "Görsel üretilemedi.";
-  let geminiHitQuota = false;
-  const triedGemini = new Set<string>();
+  const triedCloudflare = new Set<string>();
   const triedOpenRouter = new Set<string>();
 
   const attemptModel = async (
-    provider: AiProvider,
+    provider: ImageProvider,
     model: string,
     baseTimeoutMs: number
   ): Promise<GeneratedImageResult | null> => {
@@ -654,142 +721,98 @@ export async function generateImageWithIpek(params: {
     if (remaining < 8_000) return null;
     const timeoutMs = Math.min(baseTimeoutMs, remaining);
 
-    if (provider === "openrouter") {
-      if (!openrouterKey || !model || triedOpenRouter.has(model)) return null;
-      triedOpenRouter.add(model);
-      const outcome = await callOpenRouterImage({
-        apiKey: openrouterKey,
-        model,
+    if (provider === "cloudflare") {
+      const cfModel = isCloudflareModelId(model) ? model : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+      if (triedCloudflare.has(cfModel)) return null;
+      triedCloudflare.add(cfModel);
+
+      const outcome = await callCloudflareWorkersAiImage({
+        model: cfModel,
         prompt: fullPrompt,
         aspectRatio: params.aspectRatio,
         timeoutMs,
       });
+
       if (outcome.ok) {
         return {
           bytes: outcome.bytes,
           mimeType: outcome.mimeType,
-          usedProvider: "openrouter",
+          usedProvider: "cloudflare",
           usedModel: outcome.usedModel,
           agentName: ipek.name,
           appliedRulesCount: ipek.rules.length,
         };
       }
       lastError = outcome.error;
-      console.warn(`[ai/image-gen] OpenRouter (${model}) başarısız: ${outcome.error}`);
+      console.warn(`[ai/image-gen] Cloudflare AI (${cfModel}) başarısız: ${outcome.error}`);
       return null;
     }
 
-    if (!geminiKey || !model || triedGemini.has(model)) return null;
-    triedGemini.add(model);
-    const outcome = await callSingleGeminiImageModel({
-      apiKey: geminiKey,
+    if (!openrouterKey || !model || triedOpenRouter.has(model)) return null;
+    triedOpenRouter.add(model);
+
+    const outcome = await callOpenRouterImage({
+      apiKey: openrouterKey,
       model,
       prompt: fullPrompt,
       aspectRatio: params.aspectRatio,
       timeoutMs,
     });
+
     if (outcome.ok) {
       return {
         bytes: outcome.bytes,
         mimeType: outcome.mimeType,
-        usedProvider: "gemini",
+        usedProvider: "openrouter",
         usedModel: outcome.usedModel,
         agentName: ipek.name,
         appliedRulesCount: ipek.rules.length,
       };
     }
-    if (outcome.isQuota) {
-      geminiHitQuota = true;
-    }
     lastError = outcome.error;
-    console.warn(`[ai/image-gen] Gemini (${model}) başarısız: ${outcome.error}`);
+    console.warn(`[ai/image-gen] OpenRouter (${model}) başarısız: ${outcome.error}`);
     return null;
   };
 
-  // 1) İpek'in Ajan Kadrosu'ndaki birincil seçili modeli (OpenRouter veya Gemini Direct)
-  const resolvedPrimaryModel =
-    ipek.model_id || (openrouterKey ? DEFAULT_OPENROUTER_IMAGE_MODEL : "");
+  // 1) Birincil sağlayıcı (varsayılan: Cloudflare Workers AI / flux-1-schnell)
+  const primaryHit = await attemptModel(
+    ipek.provider,
+    ipek.model_id,
+    PRIMARY_IMAGE_TIMEOUT_MS
+  );
+  if (primaryHit) return primaryHit;
 
-  if (resolvedPrimaryModel) {
-    const primaryProvider: AiProvider =
-      ipek.provider === "openrouter" || resolvedPrimaryModel.includes("/")
-        ? "openrouter"
-        : "gemini";
-    const primaryHit = await attemptModel(
-      primaryProvider,
-      resolvedPrimaryModel,
-      PRIMARY_IMAGE_TIMEOUT_MS
+  // 2) Tanımlı yedek model (yalnızca Cloudflare veya OpenRouter — Gemini Direct yok)
+  if (ipek.fallback_model_id && ipek.fallback_model_id !== ipek.model_id) {
+    const fbProvider: ImageProvider = isCloudflareModelId(ipek.fallback_model_id)
+      ? "cloudflare"
+      : "openrouter";
+    const fbHit = await attemptModel(
+      fbProvider,
+      ipek.fallback_model_id,
+      FALLBACK_IMAGE_TIMEOUT_MS
     );
-    if (primaryHit) return primaryHit;
+    if (fbHit) return fbHit;
   }
 
-  // 2) Gemini Direct kota (429 / RESOURCE_EXHAUSTED) hatası aldıysa anında OpenRouter'a düş
-  if (geminiHitQuota && openrouterKey) {
-    console.warn(
-      "[ai/image-gen] Gemini Direct kota/429 hatası verdi; otomatik olarak OpenRouter görsel modeline geçiliyor."
+  // 3) Birincil OpenRouter idiyse ücretsiz Cloudflare flux-1-schnell'e düş
+  if (!triedCloudflare.has(DEFAULT_CLOUDFLARE_IMAGE_MODEL)) {
+    const cfFallback = await attemptModel(
+      "cloudflare",
+      DEFAULT_CLOUDFLARE_IMAGE_MODEL,
+      FALLBACK_IMAGE_TIMEOUT_MS
     );
-    const openrouterCandidates = Array.from(
-      new Set([
-        ...(ipek.fallback_model_id && ipek.fallback_model_id.includes("/")
-          ? [ipek.fallback_model_id]
-          : []),
-        ...OPENROUTER_IMAGE_FALLBACK_MODELS,
-      ])
-    ).filter((id) => !triedOpenRouter.has(id));
-
-    for (const candidate of openrouterCandidates.slice(0, 2)) {
-      const hit = await attemptModel("openrouter", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
-      if (hit) return hit;
-    }
+    if (cfFallback) return cfFallback;
   }
 
-  // 3) İpek'in tanımlı yedek modeli (fallback_model_id)
-  if (ipek.fallback_model_id && ipek.fallback_model_id !== resolvedPrimaryModel) {
-    const fallbackProvider: AiProvider = ipek.fallback_model_id.includes("/")
-      ? "openrouter"
-      : "gemini";
-    if (!(fallbackProvider === "gemini" && geminiHitQuota)) {
-      const fallbackHit = await attemptModel(
-        fallbackProvider,
-        ipek.fallback_model_id,
-        FALLBACK_IMAGE_TIMEOUT_MS
-      );
-      if (fallbackHit) return fallbackHit;
-    }
-  }
-
-  // 4) OpenRouter varsayılan görsel yedek zinciri (OPENROUTER_API_KEY tanımlıysa)
-  if (openrouterKey && Date.now() - startedAt < TOTAL_IMAGE_BUDGET_MS - 10_000) {
-    const orCandidates = OPENROUTER_IMAGE_FALLBACK_MODELS.filter(
-      (id) => !triedOpenRouter.has(id)
+  // 4) Cloudflare başarısız olduysa ve OPENROUTER_API_KEY tanımlıysa OpenRouter görsel yedeği
+  if (openrouterKey && !triedOpenRouter.has(DEFAULT_OPENROUTER_IMAGE_MODEL)) {
+    const orFallback = await attemptModel(
+      "openrouter",
+      DEFAULT_OPENROUTER_IMAGE_MODEL,
+      FALLBACK_IMAGE_TIMEOUT_MS
     );
-    for (const candidate of orCandidates.slice(0, 2)) {
-      const hit = await attemptModel("openrouter", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
-      if (hit) return hit;
-    }
-  }
-
-  // 5) Son çare: Gemini Direct canlı görsel modelleri (kota hatası alınmadıysa)
-  if (
-    geminiKey &&
-    !geminiHitQuota &&
-    Date.now() - startedAt < TOTAL_IMAGE_BUDGET_MS - 10_000
-  ) {
-    const { models: liveImageModels } = await fetchLiveGeminiImageModels(geminiKey);
-    const fallbackCandidates = Array.from(
-      new Set([
-        ...liveImageModels.map((m) => m.id),
-        "gemini-2.5-flash-image",
-        "imagen-4.0-fast-generate-001",
-        "imagen-3.0-generate-002",
-      ])
-    ).filter((id) => !triedGemini.has(id));
-
-    for (const candidate of fallbackCandidates.slice(0, 2)) {
-      const hit = await attemptModel("gemini", candidate, FALLBACK_IMAGE_TIMEOUT_MS);
-      if (hit) return hit;
-      if (geminiHitQuota) break;
-    }
+    if (orFallback) return orFallback;
   }
 
   throw new Error(lastError);
@@ -827,7 +850,10 @@ export async function uploadImageToSupabaseStorage(
         fileSizeLimit: 10 * 1024 * 1024,
         allowedMimeTypes: ["image/png", "image/jpeg", "image/webp"],
       });
-      if (!createRes.error || createRes.error.message.toLowerCase().includes("already exists")) {
+      if (
+        !createRes.error ||
+        createRes.error.message.toLowerCase().includes("already exists")
+      ) {
         const retry = await tryUpload();
         error = retry.error;
       }
@@ -853,18 +879,19 @@ export async function uploadImageToSupabaseStorage(
 }
 
 // ---------------------------------------------------------------------------
-// EDİTORYAL PROMPT ŞABLONLARI (KAPAK GÖRSELİ & EKİP AVATARLARI)
+// İSVİÇRE EDİTORYAL STİL KİLİDİ (KAPAK GÖRSELİ 16:9 & EKİP AVATARLARI 1:1)
+// Renk Paleti: Kırık Beyaz (#F7F5F0) • Antrasit (#111111) • Mat Turuncu (#FF4D00)
 // ---------------------------------------------------------------------------
 
 const DESK_VISUAL_MOTIFS: Record<BeatKey, string> = {
   models_code:
-    "precision architectural glass prisms, dark brushed anodized aluminum geometry, subtle luminous optical fiber threads representing neural reasoning and code structure",
+    "minimalist 3D matte ceramic modular geometric cubes, dark anodized anthracite metal arches, and a single crisp matte orange (#FF4D00) precision sphere symbolizing reasoning architecture and software engineering",
   media_prod:
-    "cinematic volumetric light beam passing through sculptural dark studio lenses and translucent matte acrylic forms representing generative media and creative studio craft",
+    "sculptural 3D matte ceramic camera prism, layered anthracite anodized metal aperture rings, and warm matte orange (#FF4D00) studio paper folds symbolizing creative media production",
   science_edu:
-    "sculptural scientific glass spheres, fine brass-and-obsidian optical instruments, crisp geometric light refraction representing scientific discovery and deep learning",
+    "minimalist museum-grade matte ceramic scientific vessels, precision dark anthracite metal balance spheres, and a subtle matte orange (#FF4D00) geometric focal element symbolizing research and discovery",
   economy_eco:
-    "monolithic matte charcoal architectural blocks, warm sculptural copper-orange light lines on minimalist obsidian surfaces representing modern AI infrastructure and tech economy",
+    "clean architectural 3D matte ceramic stepped monoliths, brushed dark anthracite aluminum columns, and a restrained matte orange (#FF4D00) accent block symbolizing AI economy and infrastructure",
 };
 
 export function buildArticleCoverPrompt(params: {
@@ -878,28 +905,29 @@ export function buildArticleCoverPrompt(params: {
     ? DESK_VISUAL_MOTIFS[beatInfo.key]
     : DESK_VISUAL_MOTIFS.models_code;
 
-  const cleanTitle = params.title.replace(/\s+/g, " ").trim().slice(0, 180);
-  const cleanSummary = params.summary.replace(/\s+/g, " ").trim().slice(0, 320);
+  const cleanTitle = params.title.replace(/\s+/g, " ").trim().slice(0, 140);
+  const cleanSummary = params.summary.replace(/\s+/g, " ").trim().slice(0, 220);
 
   return [
-    "Create a widescreen 16:9 minimalist Swiss-editorial technology magazine cover photograph / 3D architectural studio artwork for SuperZeka.club.",
-    `Editorial subject to translate into a subtle, concrete visual metaphor (do NOT render any text): "${cleanTitle}". Context: "${cleanSummary}".`,
-    `Visual language: ${motif}.`,
-    "Aesthetic direction: deep obsidian and matte charcoal studio environment (#09090C), tactile frosted glass, brushed dark titanium, clean architectural shadows, and a restrained warm vermilion-orange (#FF4500) rim-light accent. Museum-grade industrial design photography, ultra-clean composition, shallow depth of field, high editorial restraint, zero cyberpunk clichés, zero neon clutter.",
-    "STRICT NEGATIVE CONSTRAINTS: ABSOLUTELY NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO TYPOGRAPHY, NO LOGOS, NO WATERMARKS, NO UI SCREENSHOTS, NO LABELS, NO SIGNATURES anywhere in the image.",
-  ].join("\n");
+    "Swiss editorial magazine cover artwork, wide 16:9 horizontal composition.",
+    `Abstract conceptual visual metaphor for: ${cleanTitle}. Context: ${cleanSummary}.`,
+    `Objects and form: ${motif}.`,
+    "Strict color palette: warm off-white paper studio background (#F7F5F0), deep matte anthracite charcoal (#111111), and restrained matte vermilion orange (#FF4D00) accents.",
+    "Style: minimalist 3D matte ceramic and brushed dark metal studio still life or ultra-clean Swiss Bauhaus editorial illustration, soft diffused architectural daylight, generous clean negative space, tactile paper-and-ceramic finish, high aesthetic restraint.",
+    "No neon, no cyberpunk, no sci-fi glow, no dark hacker clichés, no glowing grids, no human text, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS anywhere.",
+  ].join(" ");
 }
 
 const AGENT_PORTRAIT_BRIEFS: Record<string, string> = {
-  kaan: "confident Turkish male editor-in-chief in his late 30s, sharp minimalist dark charcoal turtleneck and tailored blazer, thoughtful editorial composure, clean glasses",
-  arda: "focused Turkish male fact-checker and investigative analyst in his early 30s, neat short dark hair, crisp dark slate overshirt, calm analytical expression",
-  defne: "sharp Turkish female AI & software engineering journalist in her late 20s, dark minimalist knitwear, poised intelligent gaze, modern understated elegance",
-  mert: "creative Turkish male generative media & visual tech reporter in his late 20s, contemporary matte black structured jacket, subtle creative confidence",
-  selin: "composed Turkish female science & research correspondent in her early 30s, refined dark monochrome blazer, warm intellectual presence",
-  tarik: "seasoned Turkish male tech economy & AI ecosystem analyst in his mid 30s, clean dark collared shirt and minimalist jacket, sharp journalistic focus",
-  ipek: "artistic Turkish female visual art director in her late 20s, sleek minimalist dark studio attire, subtle avant-garde sculptural silhouette, refined creative aura",
-  ece: "bright Turkish female community & club editor in her mid 20s, approachable modern dark knit sweater, friendly sharp editorial expression",
-  bora: "clever Turkish male social media & real-time pulse editor in his mid 20s, clean minimalist dark crewneck, alert energetic editorial gaze",
+  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, clean minimalist glasses, matte anthracite turtleneck and tailored jacket, calm authoritative editorial composure",
+  arda: "Turkish male investigative fact-checker in his early 30s, crisp short hair, matte anthracite overshirt, sharp analytical composed gaze",
+  defne: "Turkish female AI and software journalist in her late 20s, sleek dark hair, minimalist matte anthracite mock-neck knit, poised intelligent expression",
+  mert: "Turkish male creative media reporter in his late 20s, contemporary matte anthracite structured jacket, subtle creative confidence",
+  selin: "Turkish female science and research correspondent in her early 30s, refined matte anthracite blazer, warm intellectual composure",
+  tarik: "Turkish male tech economy analyst in his mid 30s, matte anthracite collared shirt and minimalist coat, sharp journalistic focus",
+  ipek: "Turkish female visual art director in her late 20s, chic architectural bob haircut, sculptural matte anthracite studio attire with a tiny matte orange (#FF4D00) lapel pin, refined artistic presence",
+  ece: "Turkish female community editor in her mid 20s, approachable modern matte anthracite sweater, warm intelligent editorial expression",
+  bora: "Turkish male social pulse editor in his mid 20s, clean minimalist matte anthracite crewneck, alert sharp editorial expression",
 };
 
 export function buildAgentAvatarPrompt(agent: {
@@ -919,12 +947,13 @@ export function buildAgentAvatarPrompt(agent: {
 
   const brief =
     AGENT_PORTRAIT_BRIEFS[key] ??
-    `modern Turkish editorial technology journalist (${agent.role || agent.desk || "AI editorial specialist"}), wearing sleek dark minimalist studio attire, composed intelligent expression`;
+    `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), wearing minimalist matte anthracite studio attire, poised expression`;
 
   return [
-    "Create a square 1:1 modern editorial studio portrait avatar for a flagship technology publication team (SuperZeka.club).",
+    "Square 1:1 minimalist Swiss editorial magazine portrait avatar, centered head-and-shoulders framing ideal for circular cropping.",
     `Subject: ${brief}.`,
-    "Unified series style: refined semi-stylized contemporary editorial portrait illustration with crisp painterly realism (Monocle / Wired / New Yorker digital magazine portrait aesthetic), centered head-and-shoulders framing ideal for circular avatar cropping, clean matte deep charcoal-obsidian studio backdrop (#101116), soft sculptural key lighting with a subtle warm vermilion-orange (#FF4500) rim light along one shoulder/cheek edge.",
-    "STRICT NEGATIVE CONSTRAINTS: ABSOLUTELY NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO BADGES, NO LOGOS, NO WATERMARKS, NO BORDERS anywhere in the image.",
-  ].join("\n");
+    "Strict color palette: clean warm off-white studio background (#F7F5F0), crisp matte anthracite charcoal (#111111) clothing and refined graphic shading, with a subtle warm matte orange (#FF4D00) geometric editorial light accent or collar detail.",
+    "Style: cohesive modern minimalist editorial illustration portrait (Monocle and Swiss design annual aesthetic), clean matte ceramic-like shading, soft architectural studio lighting, timeless understated taste.",
+    "No neon, no cyberpunk, no sci-fi glow, no busy background, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS, NO BORDERS anywhere.",
+  ].join(" ");
 }

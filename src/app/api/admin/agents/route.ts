@@ -69,20 +69,47 @@ export async function GET() {
       const slug = String(raw.slug ?? "");
       const isIpek = slug.toLowerCase() === "ipek";
       const rawModelId = String(raw.model_id ?? "").trim();
-      const provider =
-        raw.provider === "openrouter"
-          ? "openrouter"
-          : isIpek && (!raw.provider || !rawModelId)
+      const rawProvider = String(raw.provider ?? "").trim().toLowerCase();
+
+      let provider: "gemini" | "openrouter" | "cloudflare";
+      if (isIpek) {
+        // İpek için Gemini Direct tamamen devre dışı; varsayılan Cloudflare Workers AI
+        provider =
+          rawProvider === "openrouter" &&
+          rawModelId.includes("/") &&
+          !rawModelId.startsWith("@cf/")
             ? "openrouter"
-            : "gemini";
-      const modelId =
-        rawModelId || (isIpek ? "google/gemini-2.5-flash-image-preview" : "");
-      const fallbackModelId =
-        typeof raw.fallback_model_id === "string" && raw.fallback_model_id.trim()
-          ? raw.fallback_model_id.trim()
-          : isIpek
-            ? "black-forest-labs/flux.2-pro"
-            : "";
+            : "cloudflare";
+      } else {
+        provider =
+          rawProvider === "openrouter"
+            ? "openrouter"
+            : rawProvider === "cloudflare"
+              ? "cloudflare"
+              : "gemini";
+      }
+
+      const modelId = isIpek
+        ? provider === "cloudflare"
+          ? rawModelId.startsWith("@cf/") || rawModelId.startsWith("@hf/")
+            ? rawModelId
+            : "@cf/black-forest-labs/flux-1-schnell"
+          : rawModelId || "google/gemini-2.5-flash-image-preview"
+        : rawModelId;
+
+      const rawFallback =
+        typeof raw.fallback_model_id === "string" ? raw.fallback_model_id.trim() : "";
+      const fallbackModelId = isIpek
+        ? rawFallback &&
+          !rawFallback.toLowerCase().includes("gemini-3.1-flash-lite-image") &&
+          !(
+            !rawFallback.includes("/") &&
+            (rawFallback.toLowerCase().includes("gemini") ||
+              rawFallback.toLowerCase().includes("imagen"))
+          )
+          ? rawFallback
+          : ""
+        : rawFallback;
 
       return {
         id,

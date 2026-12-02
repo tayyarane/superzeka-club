@@ -45,7 +45,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     updated_at: new Date().toISOString(),
   };
 
-  if (body.provider === "gemini" || body.provider === "openrouter") {
+  if (
+    body.provider === "gemini" ||
+    body.provider === "openrouter" ||
+    body.provider === "cloudflare"
+  ) {
     updatePayload.provider = body.provider;
   }
   if (typeof body.model_id === "string") {
