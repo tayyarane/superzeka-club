@@ -1,0 +1,161 @@
+name: Autonomous Newsroom Cron (Every 2 Hours)
+
+on:
+  schedule:
+    # Her 2 saatte bir (UTC 00:00, 02:00, 04:00, ...)
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: superzeka-autonomous-cron
+  cancel-in-progress: false
+
+jobs:
+  run-pipeline:
+    name: Run Full Editorial Pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Trigger autonomous cron & drain full pipeline
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "::error::CRON_SECRET GitHub Secret tanımlı değil. Repo Settings -> Secrets -> Actions altından ekleyin."
+            exit 1
+          fi
+
+          RAW_URL="${SITE_URL:-https://superzeka.club}"
+          # Sondaki / veya yanlışlıkla eklenen endpoint yolunu temizle
+          BASE_URL="${RAW_URL%/}"
+          BASE_URL="${BASE_URL%/api/admin/pipeline/cron}"
+          BASE_URL="${BASE_URL%/api/admin/pipeline/tick}"
+
+          CRON_ENDPOINT="${BASE_URL}/api/admin/pipeline/cron"
+          TICK_ENDPOINT="${BASE_URL}/api/admin/pipeline/tick"
+
+          echo "▶ [1/2] Otonom Cron tetikleniyor: ${CRON_ENDPOINT}"
+
+          CRON_TMP="$(mktemp)"
+          CRON_HTTP_CODE="$(curl -sS -o "${CRON_TMP}" -w "%{http_code}" \
+            --max-time 60 \
+            -X POST "${CRON_ENDPOINT}" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "x-cron-source: github-actions" \
+            -H "Content-Type: application/json")"
+
+          echo "Cron HTTP: ${CRON_HTTP_CODE}"
+          cat "${CRON_TMP}"
+          echo ""
+
+          if [ "${CRON_HTTP_CODE}" != "200" ]; then
+            echo "::error::Cron endpoint HTTP 200 dönmedi (HTTP ${CRON_HTTP_CODE})."
+            rm -f "${CRON_TMP}"
+            exit 1
+          fi
+
+          SKIPPED="$(jq -r '.skipped // false' "${CRON_TMP}" 2>/dev/null || echo "false")"
+          REMAINING="$(jq -r '.remainingPending // 0' "${CRON_TMP}" 2>/dev/null || echo "0")"
+          rm -f "${CRON_TMP}"
+
+          if [ "${SKIPPED}" = "true" ]; then
+            echo "⏸ Otonom Cron admin panelinden duraklatılmış; akış güvenle atlandı."
+            exit 0
+          fi
+
+          echo "▶ [2/2] Boru hattı akıtılıyor (tara → doğrula → seç → yaz → görsel → sosyal)..."
+
+          MAX_TICKS=25
+          TICK=0
+          COMPLETED_TICKS=0
+          FAILED_TICKS=0
+          HAD_FATAL=0
+
+          while [ "${TICK}" -lt "${MAX_TICKS}" ] && [ "${REMAINING}" -gt 0 ]; do
+            TICK=$((TICK + 1))
+            TICK_TMP="$(mktemp)"
+
+            set +e
+            TICK_HTTP_CODE="$(curl -sS -o "${TICK_TMP}" -w "%{http_code}" \
+              --max-time 110 \
+              -X POST "${TICK_ENDPOINT}" \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "x-cron-source: github-actions" \
+              -H "Content-Type: application/json")"
+            CURL_EXIT=$?
+            set -e
+
+            if [ "${CURL_EXIT}" -ne 0 ]; then
+              echo "::error::Tick #${TICK} curl bağlantı/timeout hatası (exit ${CURL_EXIT})."
+              rm -f "${TICK_TMP}"
+              HAD_FATAL=1
+              break
+            fi
+
+            TICK_STATUS="$(jq -r '.status // "unknown"' "${TICK_TMP}" 2>/dev/null || echo "unknown")"
+            JOB_TYPE="$(jq -r '.jobType // "-"' "${TICK_TMP}" 2>/dev/null || echo "-")"
+            NEXT_REMAINING="$(jq -r '.remainingPending // -1' "${TICK_TMP}" 2>/dev/null || echo "-1")"
+            TICK_MSG="$(jq -r '.result.message // .message // .error // ""' "${TICK_TMP}" 2>/dev/null || echo "")"
+
+            echo "Tick #${TICK} | HTTP ${TICK_HTTP_CODE} | ${JOB_TYPE} | status=${TICK_STATUS} | remaining=${NEXT_REMAINING}"
+            if [ -n "${TICK_MSG}" ]; then
+              echo "  ↳ ${TICK_MSG}"
+            fi
+
+            if [ "${TICK_HTTP_CODE}" = "401" ] || [ "${TICK_HTTP_CODE}" = "403" ] || [ "${TICK_HTTP_CODE}" = "404" ]; then
+              echo "::error::Tick #${TICK} yetkilendirme/rota hatası (HTTP ${TICK_HTTP_CODE})."
+              cat "${TICK_TMP}"
+              rm -f "${TICK_TMP}"
+              exit 1
+            fi
+
+            if [ "${TICK_HTTP_CODE}" != "200" ]; then
+              FAILED_TICKS=$((FAILED_TICKS + 1))
+              echo "::warning::Tick #${TICK} (${JOB_TYPE}) HTTP ${TICK_HTTP_CODE} döndü."
+              cat "${TICK_TMP}"
+              echo ""
+              rm -f "${TICK_TMP}"
+
+              if [ "${NEXT_REMAINING}" -le 0 ]; then
+                break
+              fi
+              REMAINING="${NEXT_REMAINING}"
+              sleep 2
+              continue
+            fi
+
+            rm -f "${TICK_TMP}"
+
+            if [ "${TICK_STATUS}" = "idle" ]; then
+              echo "✓ Kuyruk tamamen boşaldı (idle)."
+              REMAINING=0
+              break
+            fi
+
+            COMPLETED_TICKS=$((COMPLETED_TICKS + 1))
+
+            if [ "${NEXT_REMAINING}" -ge 0 ]; then
+              REMAINING="${NEXT_REMAINING}"
+            else
+              REMAINING=0
+            fi
+
+            if [ "${REMAINING}" -gt 0 ]; then
+              sleep 2
+            fi
+          done
+
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "Tur özeti: toplam=${TICK}, başarılı=${COMPLETED_TICKS}, başarısız=${FAILED_TICKS}, kalan=${REMAINING}"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+          if [ "${HAD_FATAL}" -ne 0 ] || [ "${FAILED_TICKS}" -gt 0 ]; then
+            echo "::error::Pipeline turunda ${FAILED_TICKS} adım başarısız oldu (fatal=${HAD_FATAL})."
+            exit 1
+          fi
+
+          echo "✅ Otonom boru hattı turu hatasız tamamlandı."

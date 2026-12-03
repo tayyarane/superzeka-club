@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+
+export const maxDuration = 60;
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";

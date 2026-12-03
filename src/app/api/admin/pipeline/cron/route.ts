@@ -4,8 +4,11 @@ import { requireAdmin, requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert } from "@/lib/admin-db";
 
+export const maxDuration = 60;
+
 const CRON_SETTINGS_KEY = "autonomous_cron";
 const CRON_SCHEDULE = "0 */2 * * *";
+const STALE_PROCESSING_MS = 15 * 60 * 1000; // 15 dk takılı kalan processing işleri temizle
 
 interface CronSettingsValue {
   enabled: boolean;
@@ -173,8 +176,9 @@ export async function PATCH(request: Request) {
 }
 
 /**
- * Cloudflare Workers Cron Trigger (`0 *\/2 * * *`) tarafından tetiklenir.
- * Cron duraklatıldıysa atlar; aktifse ve bekleyen iş yoksa yeni `scan_sources` işi başlatır.
+ * GitHub Actions (`0 *\/2 * * *`) veya Cloudflare Workers Cron Trigger tarafından tetiklenir.
+ * `site_settings` tablosunu `service_role` (`getSupabaseAdminClient`) ile okur.
+ * Cron duraklatıldıysa atlar; aktifse takılı işleri temizler ve bekleyen iş yoksa yeni `scan_sources` işi başlatır.
  */
 export async function POST(request: Request) {
   const unauthorized = await requireAdminOrCron(request);
@@ -199,7 +203,19 @@ export async function POST(request: Request) {
     });
   }
 
-  // Hali hazırda bekleyen veya işlenen iş varsa yeni scan_sources yığma; mevcut kuyruğu erit
+  // 15 dakikadan uzun süredir `processing` durumunda takılı kalmış işleri temizle
+  const staleCutoffIso = new Date(Date.now() - STALE_PROCESSING_MS).toISOString();
+  await supabase
+    .from("pipeline_jobs")
+    .update({
+      status: "failed",
+      error_message: "Zaman aşımı nedeniyle takılı kalan iş otomatik sıfırlandı.",
+      completed_at: new Date().toISOString(),
+    })
+    .eq("status", "processing")
+    .lt("started_at", staleCutoffIso);
+
+  // Hali hazırda bekleyen iş varsa yeni scan_sources yığma; mevcut kuyruğu erit
   const { count: pendingCount } = await supabase
     .from("pipeline_jobs")
     .select("id", { count: "exact", head: true })
@@ -207,6 +223,9 @@ export async function POST(request: Request) {
 
   let remainingPending = typeof pendingCount === "number" ? pendingCount : 0;
   let createdJobId: string | null = null;
+  const triggerSource =
+    request.headers.get("x-cron-source")?.trim() ||
+    (request.headers.get("x-cloudflare-cron") ? "cloudflare_cron" : "external_cron");
 
   if (remainingPending === 0) {
     const { data, error } = await safeAdminInsert(supabase, "pipeline_jobs", {
@@ -214,7 +233,7 @@ export async function POST(request: Request) {
       type: "scan_sources",
       status: "pending",
       payload: {
-        triggered_by: "cloudflare_cron",
+        triggered_by: triggerSource,
         cron: request.headers.get("x-cloudflare-cron") ?? CRON_SCHEDULE,
         triggered_at: new Date().toISOString(),
       },
@@ -235,13 +254,16 @@ export async function POST(request: Request) {
     await saveCronSettings(supabase, {
       ...settings,
       last_run_at: new Date().toISOString(),
-      last_status: createdJobId ? "scan_enqueued" : "draining_pending",
+      last_status: createdJobId
+        ? `scan_enqueued (${triggerSource})`
+        : `draining_pending (${triggerSource})`,
     });
   }
 
   return NextResponse.json({
     status: "triggered",
     skipped: false,
+    triggeredBy: triggerSource,
     createdJobId,
     remainingPending,
   });
