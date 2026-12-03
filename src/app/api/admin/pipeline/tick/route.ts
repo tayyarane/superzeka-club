@@ -7,6 +7,7 @@ import { requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
 import { runAgentLLM } from "@/lib/ai/router";
+import { publishArticleToX } from "@/lib/x-client";
 import {
   buildArticleCoverPrompt,
   extensionForMimeType,
@@ -1451,15 +1452,56 @@ YALNIZCA şu JSON formatında yanıt ver:
     throw new Error(`Ece dağıtım paketi kaydedilemedi: ${updateErr.message}`);
   }
 
+  // Non-blocking: Makale yayındaysa Ece otomatik X paylaşımını dene (günde max 3, hata olursa boru hattını bozma)
+  let xPostSummary: Record<string, unknown> | null = null;
+  if (rec.status === "published") {
+    try {
+      const xRes = await publishArticleToX(supabase, articleId, { mode: "auto" });
+      if (xRes.ok) {
+        xPostSummary = {
+          posted: true,
+          tweetId: xRes.tweetId,
+          replyTweetId: xRes.replyTweetId ?? null,
+          mediaUploaded: Boolean(xRes.mediaUploaded),
+          tweetUrl: xRes.tweetUrl ?? null,
+        };
+      } else {
+        xPostSummary = {
+          posted: false,
+          skipped: Boolean(xRes.skipped),
+          reason: xRes.reason || xRes.error || "Atlandı",
+        };
+        if (xRes.error && !xRes.skipped) {
+          console.warn(
+            `[/api/admin/pipeline/tick] Ece otomatik X paylaşımı başarısız (${articleId}):`,
+            xRes.error
+          );
+        }
+      }
+    } catch (xErr) {
+      console.warn(
+        `[/api/admin/pipeline/tick] Ece otomatik X paylaşımı istisnası (${articleId}):`,
+        xErr
+      );
+      xPostSummary = {
+        posted: false,
+        reason: xErr instanceof Error ? xErr.message : "Beklenmeyen X hatası",
+      };
+    }
+  }
+
   return {
     result: {
-      message: `${llm.agentName || "Ece"} "${title}" için ${xThread.length} tweet'lik X akışı, LinkedIn metni ve bülten spotu hazırladı.`,
+      message: `${llm.agentName || "Ece"} "${title}" için ${xThread.length} tweet'lik X akışı, LinkedIn metni ve bülten spotu hazırladı${
+        xPostSummary?.posted ? " ve X'te otomatik paylaştı." : "."
+      }`,
       agent: llm.agentName || "Ece",
       usedProvider: llm.usedProvider,
       usedModel: llm.usedModel,
       appliedRulesCount: llm.appliedRulesCount,
       articleId,
       tweetCount: xThread.length,
+      ...(xPostSummary ? { xPost: xPostSummary } : {}),
     },
     nextJobsCreated: 0,
   };

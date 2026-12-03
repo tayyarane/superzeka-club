@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   Rss,
+  Send,
   Sparkles,
   Trash2,
   Users,
@@ -81,9 +82,21 @@ interface RawArticle {
   cover_image_url?: string | null;
   is_pinned?: boolean | null;
   views?: number | null;
+  x_posted_at?: string | null;
+  x_tweet_id?: string | null;
   status?: string;
   published_at?: string | null;
   created_at?: string | null;
+}
+
+interface XAutomationStatusState {
+  configured: boolean;
+  connected: boolean;
+  accountHandle: string | null;
+  autoPostEnabled: boolean;
+  postedToday: number;
+  dailyLimit: number;
+  tableMissing?: boolean;
 }
 
 interface RawTool {
@@ -185,6 +198,9 @@ export function AdminDashboard({
   const [subscribersTotal, setSubscribersTotal] = useState(0);
   const [rosterCount, setRosterCount] = useState<number | null>(null);
   const [sourcesCount, setSourcesCount] = useState<number | null>(null);
+  const [xStatus, setXStatus] = useState<XAutomationStatusState | null>(null);
+  const [xToggling, setXToggling] = useState(false);
+  const [xPostingId, setXPostingId] = useState<string | null>(null);
 
   // Filtreler & Silme onayı
   const [articleFilter, setArticleFilter] = useState<
@@ -236,10 +252,11 @@ export function AdminDashboard({
   const loadAllData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [artRes, toolRes, subRes] = await Promise.all([
+      const [artRes, toolRes, subRes, xRes] = await Promise.all([
         fetch("/api/admin/articles", { cache: "no-store" }),
         fetch("/api/admin/tools", { cache: "no-store" }),
         fetch("/api/admin/subscribers", { cache: "no-store" }),
+        fetch("/api/admin/x", { cache: "no-store" }),
       ]);
 
       if (artRes.status === 401 || toolRes.status === 401 || subRes.status === 401) {
@@ -247,10 +264,11 @@ export function AdminDashboard({
         return;
       }
 
-      const [artJson, toolJson, subJson] = await Promise.all([
+      const [artJson, toolJson, subJson, xJson] = await Promise.all([
         artRes.json(),
         toolRes.json(),
         subRes.json(),
+        xRes.json().catch(() => null),
       ]);
 
       if (artRes.ok) setArticles(artJson.articles ?? []);
@@ -258,6 +276,9 @@ export function AdminDashboard({
       if (subRes.ok) {
         setSubscribers(subJson.subscribers ?? []);
         setSubscribersTotal(subJson.total ?? (subJson.subscribers?.length ?? 0));
+      }
+      if (xRes.ok && xJson) {
+        setXStatus(xJson as XAutomationStatusState);
       }
 
       if (!artRes.ok && artJson.error) showToast("err", artJson.error);
@@ -267,6 +288,91 @@ export function AdminDashboard({
       setLoadingData(false);
     }
   }, [showToast]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const xResult = params.get("x");
+    if (xResult === "connected") {
+      showToast("ok", "X hesabı OAuth 2.0 ile başarıyla bağlandı!");
+      window.history.replaceState(null, "", "/admin");
+    } else if (xResult === "error") {
+      const reason = params.get("reason") || "X yetkilendirmesi tamamlanamadı.";
+      showToast("err", reason);
+      window.history.replaceState(null, "", "/admin");
+    }
+  }, [showToast]);
+
+  const handleToggleXAutoPost = async () => {
+    if (!xStatus?.connected || xToggling) return;
+    setXToggling(true);
+    try {
+      const next = !xStatus.autoPostEnabled;
+      const res = await fetch("/api/admin/x", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoPostEnabled: next }),
+      });
+      const json = (await res.json()) as XAutomationStatusState & { error?: string };
+      if (!res.ok) {
+        showToast("err", json.error ?? "X otomatik paylaşım durumu güncellenemedi.");
+        return;
+      }
+      setXStatus(json);
+      showToast(
+        "ok",
+        next ? "X otomatik paylaşım AÇIK." : "X otomatik paylaşım KAPALI."
+      );
+    } catch {
+      showToast("err", "X ayarı güncellenirken bağlantı hatası oluştu.");
+    } finally {
+      setXToggling(false);
+    }
+  };
+
+  const handlePostArticleToX = async (article: RawArticle) => {
+    if (xPostingId) return;
+    setXPostingId(article.id);
+    try {
+      const res = await fetch("/api/admin/x/post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ articleId: article.id }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        tweetId?: string;
+        mediaUploaded?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        showToast("err", json.error ?? "X paylaşımı başarısız oldu.");
+        return;
+      }
+      setArticles((prev) =>
+        prev.map((item) =>
+          item.id === article.id
+            ? {
+                ...item,
+                x_posted_at: new Date().toISOString(),
+                x_tweet_id: json.tweetId ?? item.x_tweet_id,
+              }
+            : item
+        )
+      );
+      setXStatus((prev) =>
+        prev ? { ...prev, postedToday: prev.postedToday + 1 } : prev
+      );
+      showToast(
+        "ok",
+        `X'te paylaşıldı${json.mediaUploaded ? " (16:9 görselli + yanıt linkli)" : " (metin + yanıt linkli)"}!`
+      );
+    } catch {
+      showToast("err", "X paylaşımı sırasında bağlantı hatası oluştu.");
+    } finally {
+      setXPostingId(null);
+    }
+  };
 
   useEffect(() => {
     if (authenticated) {
@@ -902,6 +1008,69 @@ export function AdminDashboard({
         </div>
       )}
 
+      {/* X Otomasyonu Durum Kutusu */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
+          <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-[0.14em] text-[var(--text-primary)]">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-3.5 w-3.5 fill-current"
+              aria-hidden="true"
+            >
+              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+            </svg>
+            <span>X Otomasyonu</span>
+          </span>
+
+          {xStatus?.connected ? (
+            <span className="border border-emerald-600/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              Bağlı • {xStatus.accountHandle ?? "@SuperZekaClub"}
+            </span>
+          ) : xStatus?.tableMissing ? (
+            <span className="border border-amber-600/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              SQL Migration Gerekli
+            </span>
+          ) : (
+            <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              Bağlı Değil
+            </span>
+          )}
+
+          {xStatus && (
+            <span className="text-[10.5px] text-[var(--text-muted)]">
+              Bugün: <strong className="text-[var(--text-primary)]">{xStatus.postedToday}/{xStatus.dailyLimit}</strong>
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {xStatus?.connected && (
+            <button
+              type="button"
+              disabled={xToggling}
+              onClick={() => void handleToggleXAutoPost()}
+              className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 ${
+                xStatus.autoPostEnabled
+                  ? "border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white"
+                  : "border-[var(--grid-line)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {xToggling && <Loader2 className="h-3 w-3 animate-spin" />}
+              <span>
+                Otomatik: {xStatus.autoPostEnabled ? "AÇIK" : "KAPALI"}
+              </span>
+            </button>
+          )}
+
+          <a
+            href="/api/x/auth"
+            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--text-primary)] bg-[var(--text-primary)] px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+          >
+            <span>{xStatus?.connected ? "X Hesabını Yenile" : "X Hesabını Bağla"}</span>
+          </a>
+        </div>
+      </div>
+
       {/* =================================================================== */}
       {/* SEKME 1: YAZILAR (NABIZ & ATÖLYE)                                    */}
       {/* =================================================================== */}
@@ -1349,6 +1518,23 @@ export function AdminDashboard({
                               Ece Dağıtım
                             </span>
                           )}
+                          {(article.x_posted_at || article.x_tweet_id) && (
+                            article.x_tweet_id ? (
+                              <a
+                                href={`https://x.com/i/status/${article.x_tweet_id}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 border border-[var(--text-primary)]/40 bg-[var(--bg-surface)] px-2 py-0.5 font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                              >
+                                <span>X&apos;te Yayında</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            ) : (
+                              <span className="border border-[var(--text-primary)]/40 bg-[var(--bg-surface)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
+                                X&apos;te Paylaşıldı
+                              </span>
+                            )
+                          )}
                           <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
                             <Eye className="h-3 w-3" />
                             {article.views ?? 0}
@@ -1387,6 +1573,23 @@ export function AdminDashboard({
 
                     {/* Aksiyonlar */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isPublished && !article.x_posted_at && !article.x_tweet_id && (
+                        <button
+                          type="button"
+                          disabled={busy || xPostingId === article.id}
+                          onClick={() => void handlePostArticleToX(article)}
+                          title="X API v2 ile kapak görseli + yanıt linkiyle paylaş"
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--text-primary)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:bg-[var(--text-primary)] hover:text-[var(--bg-canvas)] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {xPostingId === article.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Send className="h-3 w-3" />
+                          )}
+                          <span>X&apos;te Paylaş (Test)</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={busy}

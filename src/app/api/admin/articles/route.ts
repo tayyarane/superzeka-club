@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
+import { publishArticleToX } from "@/lib/x-client";
 import { slugifyTr } from "@/lib/slugify";
 import {
   inferCodeLanguage,
@@ -382,8 +383,34 @@ export async function PATCH(request: Request) {
       );
     }
 
+    // Non-blocking: Yayınlanan yazı için X otomatik paylaşımı (günde max 3, hata olursa yayını bozma)
+    let articleOut = data as Record<string, unknown> | null;
+    if (updatePayload.status === "published") {
+      try {
+        const xRes = await publishArticleToX(supabase, id, { mode: "auto" });
+        if (xRes.ok && articleOut) {
+          articleOut = {
+            ...articleOut,
+            x_posted_at: new Date().toISOString(),
+            x_tweet_id: xRes.tweetId,
+            x_reply_tweet_id: xRes.replyTweetId ?? null,
+          };
+        } else if (xRes.error && !xRes.skipped) {
+          console.warn(
+            `[/api/admin/articles PATCH] X otomatik paylaşım uyarısı (${id}):`,
+            xRes.error
+          );
+        }
+      } catch (xErr) {
+        console.warn(
+          `[/api/admin/articles PATCH] X otomatik paylaşım istisnası (${id}):`,
+          xErr
+        );
+      }
+    }
+
     revalidatePath("/", "layout");
-    return NextResponse.json({ article: data });
+    return NextResponse.json({ article: articleOut });
   } catch (err) {
     console.error("[/api/admin/articles PATCH] Beklenmeyen hata:", err);
     return NextResponse.json({ error: "Yazı güncellenirken hata oluştu." }, { status: 500 });

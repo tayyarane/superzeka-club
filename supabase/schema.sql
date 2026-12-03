@@ -21,6 +21,9 @@ create table if not exists public.articles (
   is_headline boolean default false,
   is_pinned boolean not null default false,
   views integer not null default 0,
+  x_posted_at timestamptz,
+  x_tweet_id text,
+  x_reply_tweet_id text,
   agent_meta jsonb,
   simple jsonb,
   technical jsonb,
@@ -178,6 +181,19 @@ create table if not exists public.site_settings (
 );
 
 alter table public.site_settings enable row level security;
+
+create table if not exists public.integration_tokens (
+  provider text primary key,
+  access_token text not null,
+  refresh_token text,
+  expires_at timestamptz not null,
+  account_handle text,
+  auto_post_enabled boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.integration_tokens enable row level security;
+revoke all on table public.integration_tokens from anon, authenticated;
 
 create or replace function public.match_articles_by_beat(
   query_embedding vector(768),
