@@ -3,12 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdmin, requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert } from "@/lib/admin-db";
+import { tryTriggerGithubNewsroomWorkflow } from "@/lib/github-dispatch";
+import { reapZombieJobs } from "@/lib/pipeline-engine";
 
 export const maxDuration = 60;
 
 const CRON_SETTINGS_KEY = "autonomous_cron";
 const CRON_SCHEDULE = "0 */2 * * *";
-const STALE_PROCESSING_MS = 15 * 60 * 1000; // 15 dk takılı kalan processing işleri temizle
 
 interface CronSettingsValue {
   enabled: boolean;
@@ -203,17 +204,28 @@ export async function POST(request: Request) {
     });
   }
 
-  // 15 dakikadan uzun süredir `processing` durumunda takılı kalmış işleri temizle
-  const staleCutoffIso = new Date(Date.now() - STALE_PROCESSING_MS).toISOString();
-  await supabase
-    .from("pipeline_jobs")
-    .update({
-      status: "failed",
-      error_message: "Zaman aşımı nedeniyle takılı kalan iş otomatik sıfırlandı.",
-      completed_at: new Date().toISOString(),
-    })
-    .eq("status", "processing")
-    .lt("started_at", staleCutoffIso);
+  // `GITHUB_PAT` ve `GITHUB_REPO` tanımlıysa doğrudan GitHub Actions motorunu tetikle
+  const dispatch = await tryTriggerGithubNewsroomWorkflow();
+  if (dispatch.configured && dispatch.dispatched) {
+    if (!tableMissing) {
+      await saveCronSettings(supabase, {
+        ...settings,
+        last_run_at: new Date().toISOString(),
+        last_status: `github_workflow_dispatched (${dispatch.repo})`,
+      });
+    }
+    return NextResponse.json({
+      status: "dispatched",
+      skipped: false,
+      triggeredBy: "github_workflow_dispatch",
+      repo: dispatch.repo,
+      workflow: dispatch.workflow,
+      remainingPending: 0,
+    });
+  }
+
+  // Takılı kalmış zombi `processing` işlerini Sıfır Zombi Reaper ile temizle
+  await reapZombieJobs(supabase);
 
   // Hali hazırda bekleyen iş varsa yeni scan_sources yığma; mevcut kuyruğu erit
   const { count: pendingCount } = await supabase

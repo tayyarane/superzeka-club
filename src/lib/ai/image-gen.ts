@@ -6,13 +6,15 @@ import { getBeatDescriptor, type BeatKey } from "@/lib/editorial-desks";
 export const DEFAULT_STORAGE_BUCKET = "article-covers";
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image";
+export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-2.5-flash-image";
 
 const CLOUDFLARE_MAX_PROMPT_CHARS = 1950;
-const PRIMARY_IMAGE_TIMEOUT_MS = 45_000;
-const FALLBACK_IMAGE_TIMEOUT_MS = 45_000;
-const TOTAL_IMAGE_BUDGET_MS = 90_000;
+const PRIMARY_IMAGE_TIMEOUT_MS = 90_000; // 90 sn
+const FALLBACK_IMAGE_TIMEOUT_MS = 90_000; // 90 sn
+const TOTAL_IMAGE_BUDGET_MS = 220_000;
+const IMAGE_BACKOFF_DELAYS_MS = [8_000, 20_000] as const; // 2 kez exponential backoff: 8 sn -> 20 sn
 
-export type ImageProvider = "cloudflare" | "openrouter";
+export type ImageProvider = "cloudflare" | "openrouter" | "google";
 export type ImageAspectRatio = "16:9" | "1:1";
 
 export interface GeneratedImageResult {
@@ -697,6 +699,121 @@ function appendActiveIpekRules(basePrompt: string, rules: string[]): string {
  *   Cloudflare Workers AI'ye düşer.
  * - Gemini Direct görsel çağrıları tamamen devre dışıdır.
  */
+function isTransientImageError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("503") ||
+    lower.includes("429") ||
+    lower.includes("500") ||
+    lower.includes("502") ||
+    lower.includes("529") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("rate limit") ||
+    lower.includes("resource exhausted") ||
+    lower.includes("zaman aşımı") ||
+    lower.includes("timeout") ||
+    lower.includes("fetch failed") ||
+    lower.includes("temporarily")
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGoogleDirectImage(params: {
+  apiKey: string;
+  model: string;
+  prompt: string;
+  aspectRatio: ImageAspectRatio;
+  timeoutMs: number;
+}): Promise<
+  | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
+  | { ok: false; error: string }
+> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+  const timeoutSec = Math.round(params.timeoutMs / 1000);
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    params.model
+  )}:generateContent`;
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: params.prompt }],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ["IMAGE", "TEXT"],
+          imageConfig: {
+            aspectRatio: params.aspectRatio,
+          },
+        },
+      }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            inlineData?: { mimeType?: string; data?: string };
+            inline_data?: { mime_type?: string; data?: string };
+          }>;
+        };
+      }>;
+      error?: { message?: string };
+    };
+
+    if (!res.ok || payload.error) {
+      return {
+        ok: false,
+        error:
+          payload.error?.message || `Google görsel API hatası (HTTP ${res.status})`,
+      };
+    }
+
+    const parts = payload.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      const b64 = part.inlineData?.data ?? part.inline_data?.data;
+      const mime = part.inlineData?.mimeType ?? part.inline_data?.mime_type;
+      if (typeof b64 === "string" && b64.length > 100) {
+        const bytes = decodeBase64ToBytes(b64);
+        return {
+          ok: true,
+          bytes,
+          mimeType: detectMimeTypeFromBytes(bytes, mime || "image/png"),
+          usedModel: params.model,
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      error: `Google görsel API (${params.model}) yanıtında görsel verisi bulunamadı.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: isTimeoutError(err)
+        ? `Google görsel API (${params.model}) ${timeoutSec} sn zaman aşımına uğradı.`
+        : getErrorMessage(err) || "Google görsel API bağlantı hatası",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function generateImageWithIpek(params: {
   prompt: string;
   aspectRatio: ImageAspectRatio;
@@ -708,12 +825,64 @@ export async function generateImageWithIpek(params: {
     throw new Error(`"${ipek.name}" görsel üretim ajanı şu anda pasif durumda.`);
   }
 
-  const openrouterKey = await getEnv("OPENROUTER_API_KEY");
+  const [openrouterKey, geminiKey, customGoogleImageModel] = await Promise.all([
+    getEnv("OPENROUTER_API_KEY"),
+    getEnv("GEMINI_API_KEY"),
+    getEnv("AI_IMAGE_MODEL"),
+  ]);
   const fullPrompt = appendActiveIpekRules(params.prompt, ipek.rules);
 
   let lastError = "Görsel üretilemedi.";
   const triedCloudflare = new Set<string>();
   const triedOpenRouter = new Set<string>();
+  const triedGoogle = new Set<string>();
+
+  const runWithBackoff = async (
+    label: string,
+    fn: (timeoutMs: number) => Promise<
+      | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
+      | { ok: false; error: string }
+    >,
+    baseTimeoutMs: number
+  ): Promise<
+    | { ok: true; bytes: Uint8Array; mimeType: string; usedModel: string }
+    | { ok: false; error: string }
+  > => {
+    let lastOutcome: { ok: false; error: string } = {
+      ok: false,
+      error: `${label} yanıt vermedi.`,
+    };
+
+    for (let attempt = 0; attempt <= IMAGE_BACKOFF_DELAYS_MS.length; attempt += 1) {
+      const remaining = TOTAL_IMAGE_BUDGET_MS - (Date.now() - startedAt);
+      if (remaining < 10_000) break;
+
+      if (attempt > 0) {
+        const delayMs = IMAGE_BACKOFF_DELAYS_MS[attempt - 1];
+        if (remaining - delayMs < 10_000) break;
+        console.warn(
+          `[ai/image-gen] ${label} geçici hata (${lastOutcome.error}); ${Math.round(
+            delayMs / 1000
+          )} sn bekleyip tekrar deneniyor (${attempt}/${IMAGE_BACKOFF_DELAYS_MS.length})...`
+        );
+        await sleepMs(delayMs);
+      }
+
+      const timeoutMs = Math.min(
+        baseTimeoutMs,
+        Math.max(10_000, TOTAL_IMAGE_BUDGET_MS - (Date.now() - startedAt))
+      );
+      const outcome = await fn(timeoutMs);
+      if (outcome.ok) return outcome;
+
+      lastOutcome = outcome;
+      if (!isTransientImageError(outcome.error)) {
+        break;
+      }
+    }
+
+    return lastOutcome;
+  };
 
   const attemptModel = async (
     provider: ImageProvider,
@@ -721,20 +890,24 @@ export async function generateImageWithIpek(params: {
     baseTimeoutMs: number
   ): Promise<GeneratedImageResult | null> => {
     const remaining = TOTAL_IMAGE_BUDGET_MS - (Date.now() - startedAt);
-    if (remaining < 8_000) return null;
-    const timeoutMs = Math.min(baseTimeoutMs, remaining);
+    if (remaining < 10_000) return null;
 
     if (provider === "cloudflare") {
       const cfModel = isCloudflareModelId(model) ? model : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
       if (triedCloudflare.has(cfModel)) return null;
       triedCloudflare.add(cfModel);
 
-      const outcome = await callCloudflareWorkersAiImage({
-        model: cfModel,
-        prompt: fullPrompt,
-        aspectRatio: params.aspectRatio,
-        timeoutMs,
-      });
+      const outcome = await runWithBackoff(
+        `Cloudflare AI (${cfModel})`,
+        (timeoutMs) =>
+          callCloudflareWorkersAiImage({
+            model: cfModel,
+            prompt: fullPrompt,
+            aspectRatio: params.aspectRatio,
+            timeoutMs,
+          }),
+        baseTimeoutMs
+      );
 
       if (outcome.ok) {
         return {
@@ -751,16 +924,53 @@ export async function generateImageWithIpek(params: {
       return null;
     }
 
+    if (provider === "google") {
+      if (!geminiKey || !model || triedGoogle.has(model)) return null;
+      triedGoogle.add(model);
+
+      const outcome = await runWithBackoff(
+        `Google Image (${model})`,
+        (timeoutMs) =>
+          callGoogleDirectImage({
+            apiKey: geminiKey,
+            model,
+            prompt: fullPrompt,
+            aspectRatio: params.aspectRatio,
+            timeoutMs,
+          }),
+        baseTimeoutMs
+      );
+
+      if (outcome.ok) {
+        return {
+          bytes: outcome.bytes,
+          mimeType: outcome.mimeType,
+          usedProvider: "google",
+          usedModel: outcome.usedModel,
+          agentName: ipek.name,
+          appliedRulesCount: ipek.rules.length,
+        };
+      }
+      lastError = outcome.error;
+      console.warn(`[ai/image-gen] Google Image (${model}) başarısız: ${outcome.error}`);
+      return null;
+    }
+
     if (!openrouterKey || !model || triedOpenRouter.has(model)) return null;
     triedOpenRouter.add(model);
 
-    const outcome = await callOpenRouterImage({
-      apiKey: openrouterKey,
-      model,
-      prompt: fullPrompt,
-      aspectRatio: params.aspectRatio,
-      timeoutMs,
-    });
+    const outcome = await runWithBackoff(
+      `OpenRouter (${model})`,
+      (timeoutMs) =>
+        callOpenRouterImage({
+          apiKey: openrouterKey,
+          model,
+          prompt: fullPrompt,
+          aspectRatio: params.aspectRatio,
+          timeoutMs,
+        }),
+      baseTimeoutMs
+    );
 
     if (outcome.ok) {
       return {
@@ -785,11 +995,13 @@ export async function generateImageWithIpek(params: {
   );
   if (primaryHit) return primaryHit;
 
-  // 2) Tanımlı yedek model (yalnızca Cloudflare veya OpenRouter — Gemini Direct yok)
+  // 2) Tanımlı yedek model
   if (ipek.fallback_model_id && ipek.fallback_model_id !== ipek.model_id) {
     const fbProvider: ImageProvider = isCloudflareModelId(ipek.fallback_model_id)
       ? "cloudflare"
-      : "openrouter";
+      : ipek.fallback_model_id.includes("/")
+        ? "openrouter"
+        : "google";
     const fbHit = await attemptModel(
       fbProvider,
       ipek.fallback_model_id,
@@ -808,7 +1020,7 @@ export async function generateImageWithIpek(params: {
     if (cfFallback) return cfFallback;
   }
 
-  // 4) Cloudflare başarısız olduysa ve OPENROUTER_API_KEY tanımlıysa OpenRouter görsel yedeği
+  // 4) OpenRouter görsel yedeği (`google/gemini-2.5-flash-image`)
   if (openrouterKey && !triedOpenRouter.has(DEFAULT_OPENROUTER_IMAGE_MODEL)) {
     const orFallback = await attemptModel(
       "openrouter",
@@ -816,6 +1028,17 @@ export async function generateImageWithIpek(params: {
       FALLBACK_IMAGE_TIMEOUT_MS
     );
     if (orFallback) return orFallback;
+  }
+
+  // 5) Google Gemini Direct 16:9 görsel yedeği (2x exponential backoff 8s -> 20s)
+  const googleModel = customGoogleImageModel?.trim() || DEFAULT_GOOGLE_IMAGE_MODEL;
+  if (geminiKey && !triedGoogle.has(googleModel)) {
+    const googleFallback = await attemptModel(
+      "google",
+      googleModel,
+      FALLBACK_IMAGE_TIMEOUT_MS
+    );
+    if (googleFallback) return googleFallback;
   }
 
   throw new Error(lastError);

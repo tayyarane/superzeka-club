@@ -6,9 +6,9 @@ import {
   DEFAULT_GEMINI_PRIMARY_MODEL,
 } from "@/lib/gemini-models";
 import {
-  OPENROUTER_SAFETY_MODEL,
+  DEFAULT_WRITER_FALLBACK_1,
   upgradeDeprecatedGeminiModel,
-} from "@/lib/ai/router";
+} from "@/lib/ai-router";
 import { getEnv } from "@/lib/env";
 import {
   sanitizeCodeSnippet,
@@ -193,8 +193,9 @@ async function callGeminiWithFallback(params: {
     }
   }
 
-  // Katman 3: OpenRouter güvenlik ağı (`google/gemini-2.5-flash-lite`)
+  // Katman 3: OpenRouter güvenlik ağı (`openai/gpt-4o`)
   if (shouldTryOpenRouter && params.openrouterKey) {
+    const openrouterFallbackModel = DEFAULT_WRITER_FALLBACK_1;
     try {
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -206,7 +207,7 @@ async function callGeminiWithFallback(params: {
           "X-Title": "SuperZeka.club Manual Generator",
         },
         body: JSON.stringify({
-          model: OPENROUTER_SAFETY_MODEL,
+          model: openrouterFallbackModel,
           temperature: params.temperature,
           response_format: { type: "json_object" },
           messages: [
@@ -227,16 +228,16 @@ async function callGeminiWithFallback(params: {
         return {
           ok: true,
           text,
-          usedModel: payload.model || OPENROUTER_SAFETY_MODEL,
+          usedModel: payload.model || openrouterFallbackModel,
         };
       }
 
       attemptedErrors.push(
-        `OpenRouter (${OPENROUTER_SAFETY_MODEL}): ${payload.error?.message || `HTTP ${res.status}`}`
+        `OpenRouter (${openrouterFallbackModel}): ${payload.error?.message || `HTTP ${res.status}`}`
       );
     } catch (err) {
       attemptedErrors.push(
-        `OpenRouter (${OPENROUTER_SAFETY_MODEL}): ${err instanceof Error ? err.message : "Ağ hatası"}`
+        `OpenRouter (${openrouterFallbackModel}): ${err instanceof Error ? err.message : "Ağ hatası"}`
       );
     }
   }

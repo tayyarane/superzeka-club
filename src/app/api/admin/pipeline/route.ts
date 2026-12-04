@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert } from "@/lib/admin-db";
+import { tryTriggerGithubNewsroomWorkflow } from "@/lib/github-dispatch";
 
 function normalizeJob(raw: Record<string, unknown>) {
   return {
@@ -93,10 +94,27 @@ export async function POST() {
   }
 
   try {
+    // `GITHUB_PAT` ve `GITHUB_REPO` tanımlıysa doğrudan GitHub Actions motorunu tetikle
+    const dispatch = await tryTriggerGithubNewsroomWorkflow();
+    if (dispatch.configured && dispatch.dispatched) {
+      return NextResponse.json(
+        {
+          dispatched: true,
+          mode: "github_workflow_dispatch",
+          repo: dispatch.repo,
+          workflow: dispatch.workflow,
+          message: `GitHub Actions haber motoru (${dispatch.repo}/${dispatch.workflow}) tetiklendi.`,
+        },
+        { status: 202 }
+      );
+    }
+
     const { data, error } = await safeAdminInsert(supabase, "pipeline_jobs", {
       job_type: "scan_sources",
       type: "scan_sources",
       status: "pending",
+      attempts: 0,
+      max_attempts: 3,
       payload: {
         triggered_by: "admin",
         triggered_at: new Date().toISOString(),

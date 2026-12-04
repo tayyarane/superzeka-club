@@ -126,7 +126,12 @@ create table if not exists public.sources (
   name text not null,
   url text unique not null,
   desk text not null default 'Modeller & Kod',
+  tier integer not null default 2,
+  weight numeric not null default 1.5,
   source_type text not null default 'rss',
+  keyword_filter boolean not null default false,
+  last_scanned_at timestamptz,
+  consecutive_failures integer not null default 0,
   is_active boolean not null default true,
   created_at timestamptz default now()
 );
@@ -164,11 +169,20 @@ create table if not exists public.pipeline_jobs (
   id uuid primary key default gen_random_uuid(),
   job_type text not null, -- 'scan_sources' | 'fact_check' | 'editor_select' | 'write_article' | 'generate_cover_image' | 'generate_distribution'
   status text not null default 'pending', -- 'pending' | 'processing' | 'completed' | 'failed'
+  attempts integer not null default 0,
+  max_attempts integer not null default 3,
+  locked_until timestamptz,
+  locked_by text,
+  next_retry_at timestamptz,
+  last_error text,
+  model_used text,
+  duration_ms integer,
   payload jsonb default '{}'::jsonb,
   result jsonb,
   error_message text,
   started_at timestamptz,
   completed_at timestamptz,
+  updated_at timestamptz default now(),
   created_at timestamptz default now()
 );
 

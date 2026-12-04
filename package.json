@@ -10,16 +10,20 @@
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "start": "next start -p 3003",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "newsroom:run": "tsx scripts/newsroom-runner.ts"
   },
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
     "@opennextjs/cloudflare": "^1.20.19",
     "@supabase/supabase-js": "^2.120.0",
     "framer-motion": "^14.14.0",
+    "linkedom": "^0.18.15",
     "lucide-react": "^0.511.0",
     "next": "^15.5.29",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.6",
@@ -28,6 +32,7 @@
     "@types/react-dom": "^19.1.4",
     "postcss": "^8.5.3",
     "tailwindcss": "^4.1.6",
+    "tsx": "^4.23.15",
     "typescript": "^5.8.3",
     "wrangler": "^4.148.0"
   }

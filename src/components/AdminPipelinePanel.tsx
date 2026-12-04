@@ -177,15 +177,27 @@ export function AdminPipelinePanel({
 
     try {
       const res = await fetch("/api/admin/pipeline", { method: "POST" });
-      const json = (await res.json()) as { job?: PipelineJobItem; error?: string };
+      const json = (await res.json()) as {
+        job?: PipelineJobItem;
+        dispatched?: boolean;
+        message?: string;
+        error?: string;
+      };
       if (!res.ok) {
         const msg = json.error ?? "Tarama başlatılamadı.";
         setError(msg);
         onToast("err", msg);
         return;
       }
-      setLiveStatusLine("Yeni scan_sources işi kuyruğa eklendi.");
-      onToast("ok", "Tarama işi kuyruğa eklendi. Adımları şimdi işleyebilirsiniz.");
+      if (json.dispatched) {
+        const msg =
+          json.message ?? "GitHub Actions otonom haber motoru tetiklendi.";
+        setLiveStatusLine(msg);
+        onToast("ok", msg);
+      } else {
+        setLiveStatusLine("Yeni scan_sources işi kuyruğa eklendi.");
+        onToast("ok", "Tarama işi kuyruğa eklendi. Adımları şimdi işleyebilirsiniz.");
+      }
       await loadJobs();
     } catch {
       onToast("err", "Tarama başlatılırken ağ hatası oluştu.");

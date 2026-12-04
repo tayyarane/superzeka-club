@@ -514,20 +514,23 @@ export async function setXAutoPostEnabled(
   return { ok: true };
 }
 
-function stripUrls(text: string): string {
+function stripUrlsAndNoise(text: string): string {
   return text
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\bsuperzeka\.club\S*/gi, "")
+    .replace(/#[\p{L}\p{N}_]+/gu, "")
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    .replace(/\uFE0F/g, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
 
-function truncateTweet(text: string, maxLen = 270): string {
+function truncateTweet(text: string, maxLen = 220): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
   const sliced = clean.slice(0, maxLen - 1);
   const lastSpace = sliced.lastIndexOf(" ");
-  return `${(lastSpace > 160 ? sliced.slice(0, lastSpace) : sliced).trimEnd()}…`;
+  return `${(lastSpace > 120 ? sliced.slice(0, lastSpace) : sliced).trimEnd()}…`;
 }
 
 export function buildLinkFreeHookAndReply(article: Record<string, unknown>): {
@@ -560,20 +563,22 @@ export function buildLinkFreeHookAndReply(article: Record<string, unknown>): {
             .distribution as Record<string, unknown>)
         : null;
 
-  const threadFirst =
-    dist && Array.isArray(dist.x_thread) && typeof dist.x_thread[0] === "string"
-      ? dist.x_thread[0].trim()
-      : "";
+  const hookFirst =
+    dist && typeof dist.x_hook === "string" && dist.x_hook.trim()
+      ? dist.x_hook.trim()
+      : dist && Array.isArray(dist.x_thread) && typeof dist.x_thread[0] === "string"
+        ? dist.x_thread[0].trim()
+        : "";
 
-  // Ana tweet'te link KESİNLİKLE olmamalı (X link cezası koruması)
+  // Ana tweet: maksimum 220 karakter, sıfır emoji, sıfır hashtag, sıfır link
   const rawHook =
-    stripUrls(threadFirst) ||
-    stripUrls(xSummary) ||
-    stripUrls(oneLiner) ||
-    stripUrls(title) ||
-    "Yapay zeka dünyasından yeni gelişme.";
+    stripUrlsAndNoise(hookFirst) ||
+    stripUrlsAndNoise(xSummary) ||
+    stripUrlsAndNoise(oneLiner) ||
+    stripUrlsAndNoise(title) ||
+    "Yapay zeka gündeminden yeni dosya yayında.";
 
-  const mainTweet = truncateTweet(rawHook, 270);
+  const mainTweet = truncateTweet(rawHook, 220);
   const replyTweet = `Sade Anlatım ve Derin Analiz'in tamamı:\n${articleUrl}`;
 
   return { mainTweet, replyTweet, articleUrl };
