@@ -172,3 +172,77 @@ export function formatBeatMemoryContext(matches: BeatMemoryMatch[]): string {
     )
     .join("\n");
 }
+
+/**
+ * Otomatik İç Linkleme (`pgvector`):
+ * Benzerliği 0.55–0.84 arasında olan (kopya olmayan ama konuyla anlamlı derecede ilgili)
+ * ve veritabanında `status = 'published'` durumundaki en alakalı 1–2 SüperZeka.club makalesini döner.
+ */
+export async function getInternalLinkCandidates(
+  beat: string,
+  queryText: string,
+  excludeArticleId?: string
+): Promise<BeatMemoryMatch[]> {
+  const supabase = await getSupabaseAdminClient();
+  if (!supabase || !beat.trim() || !queryText.trim()) return [];
+
+  const embedding = await createEmbedding(queryText);
+  if (!embedding) return [];
+
+  try {
+    const { data, error } = await supabase.rpc("match_articles_by_beat", {
+      query_embedding: embedding,
+      target_beat: beat,
+      match_count: 8,
+      match_threshold: 0.55,
+    });
+
+    if (error || !Array.isArray(data) || data.length === 0) return [];
+
+    const bandMatches = (data as Record<string, unknown>[])
+      .map((row) => ({
+        id: String(row.id ?? ""),
+        title: String(row.title ?? "").trim(),
+        slug: String(row.slug ?? "").trim(),
+        summary: String(row.summary ?? row.subtitle ?? "").trim(),
+        published_at:
+          typeof row.published_at === "string"
+            ? row.published_at
+            : typeof row.created_at === "string"
+              ? row.created_at
+              : null,
+        similarity:
+          typeof row.similarity === "number" ? Number(row.similarity.toFixed(3)) : 0,
+      }))
+      .filter(
+        (m) =>
+          m.id &&
+          m.title &&
+          m.slug &&
+          m.id !== excludeArticleId &&
+          m.similarity >= 0.55 &&
+          m.similarity <= 0.84
+      );
+
+    if (bandMatches.length === 0) return [];
+
+    // Yalnızca yayındaki (`published`) makalelere iç link ver (kırık link olmasın)
+    const ids = bandMatches.map((m) => m.id);
+    const { data: pubRows } = await supabase
+      .from("articles")
+      .select("id, section")
+      .in("id", ids)
+      .eq("status", "published");
+
+    const publishedIds = new Set(
+      ((pubRows ?? []) as Record<string, unknown>[])
+        .filter((r) => r.section !== "atolye")
+        .map((r) => String(r.id ?? ""))
+    );
+
+    return bandMatches.filter((m) => publishedIds.has(m.id)).slice(0, 2);
+  } catch (err) {
+    console.warn("[ai/memory] getInternalLinkCandidates uyarısı:", err);
+    return [];
+  }
+}

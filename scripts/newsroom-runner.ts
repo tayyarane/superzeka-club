@@ -8,7 +8,7 @@ import {
   reapZombieJobs,
 } from "../src/lib/pipeline-engine";
 
-const MAX_STEPS_PER_RUN = 35;
+const MAX_STEPS_PER_RUN = 50;
 const CRON_SETTINGS_KEY = "autonomous_cron";
 
 /**

@@ -67,6 +67,220 @@ function getAuthorInitials(name: string): string {
   return `${parts[0].slice(0, 1)}${parts[parts.length - 1].slice(0, 1)}`.toLocaleUpperCase("tr-TR");
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens: React.ReactNode[] = [];
+  const pattern =
+    /(\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|\*([^*]+)\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      tokens.push(text.slice(lastIndex, match.index));
+    }
+    if (match[2] && match[3]) {
+      const label = match[2];
+      const href = match[3];
+      const isInternal = href.startsWith("/");
+      tokens.push(
+        isInternal ? (
+          <Link
+            key={`lnk-${keyIdx++}`}
+            href={href}
+            className="font-medium text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-4 hover:decoration-[var(--accent)] transition-colors"
+          >
+            {label}
+          </Link>
+        ) : (
+          <a
+            key={`ext-${keyIdx++}`}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[var(--accent)] underline decoration-[var(--accent)]/40 underline-offset-4 hover:decoration-[var(--accent)] transition-colors"
+          >
+            {label}
+          </a>
+        )
+      );
+    } else if (match[4]) {
+      tokens.push(
+        <strong key={`b-${keyIdx++}`} className="font-semibold text-[var(--text-primary)]">
+          {match[4]}
+        </strong>
+      );
+    } else if (match[5]) {
+      tokens.push(
+        <code
+          key={`c-${keyIdx++}`}
+          className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[0.88em] text-[var(--text-primary)]"
+        >
+          {match[5]}
+        </code>
+      );
+    } else if (match[6]) {
+      tokens.push(
+        <em key={`i-${keyIdx++}`} className="italic text-[var(--text-secondary)]">
+          {match[6]}
+        </em>
+      );
+    }
+    lastIndex = pattern.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    tokens.push(text.slice(lastIndex));
+  }
+  return tokens;
+}
+
+function parseMarkdownTable(block: string): { headers: string[]; rows: string[][] } | null {
+  const lines = block
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+  if (!lines[0].includes("|") || !/^\|?[\s:-]+\|[\s|:-]*$/.test(lines[1])) return null;
+
+  const splitRow = (line: string) =>
+    line
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim());
+
+  const headers = splitRow(lines[0]);
+  if (headers.length < 2) return null;
+  const rows = lines.slice(2).map(splitRow).filter((r) => r.some(Boolean));
+  return { headers, rows };
+}
+
+function renderMarkdownBlock(
+  block: string,
+  index: number,
+  variant: "simple" | "technical"
+): React.ReactNode {
+  const trimmed = block.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith("### ")) {
+    return (
+      <h3
+        key={index}
+        className={`pt-2 font-display ${
+          variant === "simple" ? "text-lg" : "text-base"
+        } font-bold tracking-tight text-[var(--text-primary)]`}
+      >
+        {renderInlineMarkdown(trimmed.replace(/^###\s+/, ""))}
+      </h3>
+    );
+  }
+  if (trimmed.startsWith("## ")) {
+    return (
+      <h2
+        key={index}
+        className={`pt-3 font-display ${
+          variant === "simple" ? "text-xl" : "text-lg"
+        } font-bold tracking-tight text-[var(--text-primary)]`}
+      >
+        {renderInlineMarkdown(trimmed.replace(/^##\s+/, ""))}
+      </h2>
+    );
+  }
+
+  // Markdown Görsel + opsiyonel `*Kaynak: ...*` satırı
+  const imgLines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
+  const imgMatch = imgLines[0]?.match(/^!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)$/);
+  if (imgMatch) {
+    const altText = imgMatch[1]?.trim() || "Birincil kaynak görseli";
+    const imgUrl = imgMatch[2];
+    const captionLine = imgLines.slice(1).join(" ").replace(/^\*+|\*+$/g, "").trim();
+    return (
+      <figure
+        key={index}
+        className="my-5 overflow-hidden border border-[var(--grid-line)] bg-[var(--bg-surface)]"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={imgUrl}
+          alt={altText}
+          loading="lazy"
+          className="max-h-[460px] w-full object-contain bg-[var(--bg-canvas)]"
+        />
+        <figcaption className="border-t border-[var(--grid-line)] px-4 py-2.5 font-mono text-[11px] text-[var(--text-muted)]">
+          {captionLine || altText}
+        </figcaption>
+      </figure>
+    );
+  }
+
+  // Markdown Tablo
+  const table = parseMarkdownTable(trimmed);
+  if (table) {
+    return (
+      <div
+        key={index}
+        className="my-4 overflow-x-auto border border-[var(--grid-line)] bg-[var(--bg-surface)]"
+      >
+        <table className="w-full border-collapse text-left text-sm">
+          <thead>
+            <tr className="border-b border-[var(--grid-line)] bg-[var(--bg-canvas)]">
+              {table.headers.map((header, hi) => (
+                <th
+                  key={hi}
+                  className="px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)]"
+                >
+                  {renderInlineMarkdown(header)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--grid-line)]">
+            {table.rows.map((row, ri) => (
+              <tr key={ri} className="hover:bg-[var(--bg-canvas)]/50 transition-colors">
+                {table.headers.map((_, ci) => (
+                  <td
+                    key={ci}
+                    className="px-3.5 py-2.5 align-top text-[13.5px] leading-relaxed text-[var(--text-secondary)]"
+                  >
+                    {renderInlineMarkdown(row[ci] ?? "—")}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  // Liste bloğu
+  if (trimmed.split("\n").every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))) {
+    return (
+      <ul key={index} className="space-y-2 pl-1">
+        {trimmed.split("\n").map((line, li) => (
+          <li
+            key={li}
+            className={`flex items-start gap-2.5 ${
+              variant === "simple" ? "text-[15.5px]" : "text-sm"
+            }`}
+          >
+            <span
+              className={`${
+                variant === "simple" ? "mt-2.5" : "mt-2"
+              } h-1.5 w-1.5 shrink-0 bg-[var(--accent)]`}
+            />
+            <span>{renderInlineMarkdown(line.trim().replace(/^([-*]|\d+\.)\s+/, ""))}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return <p key={index}>{renderInlineMarkdown(trimmed)}</p>;
+}
+
 function parseSourceEntry(raw: string): { label: string; url: string | null } {
   const match = raw.match(/^(.*?)\s*\((https?:\/\/[^\s)]+)\)\s*$/);
   if (match) {
@@ -444,48 +658,11 @@ export function ModeReader({
                   </div>
                 )}
 
-                {/* Paragraflar (Markdown alt başlık ve maddeleri destekler) */}
+                {/* Paragraflar (Markdown alt başlık, liste, tablo, görsel ve link destekli) */}
                 <div className="space-y-5 text-[16px] leading-[1.85] text-[var(--text-primary)]/92">
-                  {simple.paragraphs.map((block, index) => {
-                    const trimmed = block.trim();
-                    if (trimmed.startsWith("### ")) {
-                      return (
-                        <h3
-                          key={index}
-                          className="pt-2 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
-                        >
-                          {trimmed.replace(/^###\s+/, "")}
-                        </h3>
-                      );
-                    }
-                    if (trimmed.startsWith("## ")) {
-                      return (
-                        <h2
-                          key={index}
-                          className="pt-3 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]"
-                        >
-                          {trimmed.replace(/^##\s+/, "")}
-                        </h2>
-                      );
-                    }
-                    if (
-                      trimmed
-                        .split("\n")
-                        .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
-                    ) {
-                      return (
-                        <ul key={index} className="space-y-2 pl-1">
-                          {trimmed.split("\n").map((line, li) => (
-                            <li key={li} className="flex items-start gap-2.5 text-[15.5px]">
-                              <span className="mt-2.5 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
-                              <span>{line.trim().replace(/^([-*]|\d+\.)\s+/, "")}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      );
-                    }
-                    return <p key={index}>{trimmed}</p>;
-                  })}
+                  {simple.paragraphs.map((block, index) =>
+                    renderMarkdownBlock(block, index, "simple")
+                  )}
                 </div>
 
                 {/* 30 Saniyede Nasıl Denersin? (Yalnızca gerçek adım varsa) */}
@@ -596,51 +773,12 @@ export function ModeReader({
                   </div>
                 )}
 
-                {/* Derin Analiz Gövdesi (Mimari, Pazar veya Stratejik Çözümleme) */}
+                {/* Derin Analiz Gövdesi (Tablo, Birincil Görsel, İç Link & Mimari Çözümleme) */}
                 {hasTechDeepAnalysis && (
                   <div className="space-y-4 text-[15.5px] leading-[1.82] text-[var(--text-primary)]/92">
-                    {techDeepParagraphs.map((block, index) => {
-                      const trimmed = block.trim();
-                      if (trimmed.startsWith("### ")) {
-                        return (
-                          <h3
-                            key={index}
-                            className="pt-2 font-display text-base font-bold tracking-tight text-[var(--text-primary)]"
-                          >
-                            {trimmed.replace(/^###\s+/, "")}
-                          </h3>
-                        );
-                      }
-                      if (trimmed.startsWith("## ")) {
-                        return (
-                          <h2
-                            key={index}
-                            className="pt-3 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]"
-                          >
-                            {trimmed.replace(/^##\s+/, "")}
-                          </h2>
-                        );
-                      }
-                      if (
-                        trimmed
-                          .split("\n")
-                          .every((line) => /^([-*]|\d+\.)\s+/.test(line.trim()))
-                      ) {
-                        return (
-                          <ul key={index} className="space-y-2 pl-1">
-                            {trimmed.split("\n").map((line, li) => (
-                              <li key={li} className="flex items-start gap-2.5 text-sm">
-                                <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-[var(--accent)]" />
-                                <span>
-                                  {line.trim().replace(/^([-*]|\d+\.)\s+/, "")}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        );
-                      }
-                      return <p key={index}>{trimmed}</p>;
-                    })}
+                    {techDeepParagraphs.map((block, index) =>
+                      renderMarkdownBlock(block, index, "technical")
+                    )}
                   </div>
                 )}
 

@@ -41,10 +41,12 @@ interface AdminPipelinePanelProps {
 const JOB_LABELS: Record<string, string> = {
   scan_sources: "01 / Kaynak Tara (RSS)",
   fact_check: "02 / Doğrula (Arda)",
-  editor_select: "03 / Seçki (Kaan GYM)",
-  write_article: "04 / Yazı Üret (Muhabir + Hafıza)",
-  generate_cover_image: "05 / Kapak Görseli (İpek)",
-  generate_distribution: "06 / Sosyal Dağıtım (Ece)",
+  editor_select: "03 / Seçki (Kaan GYY)",
+  research_topic: "04 / Araştırma Masası (Web + Kaynak)",
+  write_article: "05 / Yazı Üret (Muhabir + Hafıza)",
+  editor_review: "06 / GYY Son Onay (Kaan)",
+  generate_cover_image: "07 / Hibrit Kapak (İpek)",
+  generate_distribution: "08 / Sosyal Dağıtım (Ece)",
 };
 
 function formatTime(raw: string | null): string {

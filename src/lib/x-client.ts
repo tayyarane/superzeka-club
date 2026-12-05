@@ -7,7 +7,8 @@ export const X_PROVIDER_KEY = "x";
 export const X_OAUTH_PKCE_COOKIE = "sz_x_oauth_pkce";
 export const X_OAUTH_SCOPES =
   "tweet.read tweet.write users.read media.write offline.access";
-export const X_DAILY_AUTO_LIMIT = 3;
+export const X_DAILY_AUTO_LIMIT = 8;
+const X_SETTINGS_KEYS = ["x_automation", "social_distribution"] as const;
 
 const X_AUTHORIZE_URL = "https://x.com/i/oauth2/authorize";
 const X_TOKEN_URL = "https://api.x.com/2/oauth2/token";
@@ -433,19 +434,51 @@ export async function countXPostsToday(supabase: SupabaseClient): Promise<number
   return typeof count === "number" ? count : 0;
 }
 
+/**
+ * `site_settings` içinde özel günlük X paylaşım kotası tanımlıysa (`daily_limit`) onu okur;
+ * yoksa varsayılan `X_DAILY_AUTO_LIMIT` (8) değerini döner.
+ */
+export async function getXDailyAutoLimit(supabase: SupabaseClient): Promise<number> {
+  try {
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("key, value")
+      .in("key", [...X_SETTINGS_KEYS]);
+
+    if (!error && Array.isArray(data)) {
+      for (const key of X_SETTINGS_KEYS) {
+        const row = (data as Array<{ key?: string; value?: unknown }>).find(
+          (r) => r.key === key
+        );
+        if (row && row.value && typeof row.value === "object") {
+          const val = row.value as Record<string, unknown>;
+          const rawLimit = Number(val.daily_limit ?? val.x_daily_limit);
+          if (Number.isFinite(rawLimit) && rawLimit >= 1 && rawLimit <= 50) {
+            return Math.floor(rawLimit);
+          }
+        }
+      }
+    }
+  } catch {
+    // site_settings okunamazsa varsayılan 8 ile devam et
+  }
+  return X_DAILY_AUTO_LIMIT;
+}
+
 export async function getXAutomationStatus(
   supabase: SupabaseClient
 ): Promise<XAutomationStatus> {
   const { clientId } = await getXClientCredentials();
   const configured = Boolean(clientId);
 
-  const [{ data, error }, postedToday] = await Promise.all([
+  const [{ data, error }, postedToday, dailyLimit] = await Promise.all([
     supabase
       .from("integration_tokens")
       .select("provider, expires_at, account_handle, auto_post_enabled, updated_at")
       .eq("provider", X_PROVIDER_KEY)
       .maybeSingle(),
     countXPostsToday(supabase),
+    getXDailyAutoLimit(supabase),
   ]);
 
   if (error) {
@@ -455,7 +488,7 @@ export async function getXAutomationStatus(
       accountHandle: null,
       autoPostEnabled: false,
       postedToday,
-      dailyLimit: X_DAILY_AUTO_LIMIT,
+      dailyLimit,
       tokenExpiresAt: null,
       updatedAt: null,
       tableMissing: isMissingTokensTableError(error),
@@ -469,7 +502,7 @@ export async function getXAutomationStatus(
       accountHandle: null,
       autoPostEnabled: false,
       postedToday,
-      dailyLimit: X_DAILY_AUTO_LIMIT,
+      dailyLimit,
       tokenExpiresAt: null,
       updatedAt: null,
     };
@@ -485,7 +518,7 @@ export async function getXAutomationStatus(
         : "@SuperZekaClub",
     autoPostEnabled: rec.auto_post_enabled !== false,
     postedToday,
-    dailyLimit: X_DAILY_AUTO_LIMIT,
+    dailyLimit,
     tokenExpiresAt: typeof rec.expires_at === "string" ? rec.expires_at : null,
     updatedAt: typeof rec.updated_at === "string" ? rec.updated_at : null,
   };
@@ -776,12 +809,15 @@ export async function publishArticleToX(
       };
     }
 
-    const postedToday = await countXPostsToday(supabase);
-    if (postedToday >= X_DAILY_AUTO_LIMIT) {
+    const [postedToday, dailyLimit] = await Promise.all([
+      countXPostsToday(supabase),
+      getXDailyAutoLimit(supabase),
+    ]);
+    if (postedToday >= dailyLimit) {
       return {
         ok: false,
         skipped: true,
-        reason: `Günlük otomatik X paylaşım limitine (${X_DAILY_AUTO_LIMIT}/${X_DAILY_AUTO_LIMIT}) ulaşıldı.`,
+        reason: `Günlük otomatik X paylaşım limitine (${dailyLimit}/${dailyLimit}) ulaşıldı.`,
       };
     }
   }

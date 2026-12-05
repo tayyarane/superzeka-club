@@ -687,10 +687,24 @@ async function loadIpekConfig(): Promise<IpekConfig> {
   }
 }
 
+/**
+ * Görsel modellerinin hex renk kodlarını sahneye metin olarak basmasını önlemek için
+ * herhangi bir `#XXXXXX` veya `#XXX` kodunu prompttan tamamen temizler.
+ */
+function stripHexCodesFromPrompt(prompt: string): string {
+  return prompt
+    .replace(/\(\s*#[0-9a-fA-F]{3,8}(?:\s*,\s*#[0-9a-fA-F]{3,8})*\s*\)/g, "")
+    .replace(/#[0-9a-fA-F]{3,8}\b/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function appendActiveIpekRules(basePrompt: string, rules: string[]): string {
-  if (rules.length === 0) return basePrompt;
-  const compactRules = rules.slice(0, 4).join("; ").slice(0, 260);
-  return `${basePrompt} Additional editorial rules: ${compactRules}.`;
+  const cleanBase = stripHexCodesFromPrompt(basePrompt);
+  if (rules.length === 0) return cleanBase;
+  const compactRules = stripHexCodesFromPrompt(rules.slice(0, 4).join("; ").slice(0, 260));
+  if (!compactRules) return cleanBase;
+  return `${cleanBase} Additional editorial rules: ${compactRules}.`;
 }
 
 /**
@@ -1213,20 +1227,108 @@ export async function uploadImageToSupabaseStorage(
   };
 }
 
+/**
+ * Birincil kaynaktan (Tier 1 laboratuvar veya resmi proje ana sayfası) gelen yüksek kaliteli
+ * resmi lansman/grafik görselini indirir, boyut/MIME doğrulaması yapar ve Supabase Storage'a aynalar.
+ * Erişim/boyut/format sorununda null döner (İpek zarifçe kendi sıcak 16:9 kapağını üretir).
+ */
+export async function mirrorOfficialImageToSupabaseStorage(
+  supabase: SupabaseClient,
+  params: {
+    imageUrl: string;
+    slug: string;
+    timeoutMs?: number;
+  }
+): Promise<{ publicUrl: string; bucket: string; path: string; mimeType: string; bytesLength: number } | null> {
+  const rawUrl = params.imageUrl.trim();
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 20_000);
+
+  try {
+    const res = await fetch(rawUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (compatible; SuperZekaClubMedia/2.1; +https://superzeka.club)",
+        Accept: "image/webp,image/png,image/jpeg,image/*;q=0.8",
+      },
+    });
+
+    if (!res.ok) return null;
+
+    const headerMime = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (
+      headerMime &&
+      !headerMime.startsWith("image/") &&
+      headerMime !== "application/octet-stream"
+    ) {
+      return null;
+    }
+    if (headerMime.includes("svg") || headerMime.includes("gif") || headerMime.includes("icon")) {
+      return null;
+    }
+
+    const buf = await res.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    // Çok küçük ikon/thumbnail'leri (<18 KB) veya 10 MB üstünü reddet
+    if (bytes.byteLength < 18_000 || bytes.byteLength > 10 * 1024 * 1024) {
+      return null;
+    }
+
+    const detectedMime = detectMimeTypeFromBytes(bytes, headerMime || "image/jpeg");
+    if (
+      detectedMime !== "image/jpeg" &&
+      detectedMime !== "image/png" &&
+      detectedMime !== "image/webp"
+    ) {
+      return null;
+    }
+
+    const ext = extensionForMimeType(detectedMime);
+    const storagePath = `covers/official-${params.slug}-${Date.now()}.${ext}`;
+    const uploaded = await uploadImageToSupabaseStorage(supabase, {
+      path: storagePath,
+      bytes,
+      mimeType: detectedMime,
+    });
+
+    return {
+      publicUrl: uploaded.publicUrl,
+      bucket: uploaded.bucket,
+      path: uploaded.path,
+      mimeType: detectedMime,
+      bytesLength: bytes.byteLength,
+    };
+  } catch (err) {
+    console.warn(
+      `[ai/image-gen] Resmi birincil görsel aynalanamadı (${rawUrl}):`,
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // İPEK SICAK EDİTORYAL DERGİ KAPAĞI STİLİ (16:9 KAPAK & 1:1 AVATAR)
-// Renk Paleti: Sıcak Krem / Bej (#F7F3EA, #EAE1D2) • Amber / Terakota (#D97736, #FF4D00) • Sıcak Taş & Mimari Işık
+// Renk Paleti: Sıcak Keten Krem, Kumtaşı Bej, Kehribar, Terakota Turuncu & Sıcak Taş Işığı
+// KESİN KURAL: Promptlarda asla hex renk kodu veya marka/metin geçirmez.
 // ---------------------------------------------------------------------------
 
 const DESK_VISUAL_MOTIFS: Record<BeatKey, string> = {
   models_code:
-    "bespoke sculptural architectural 3D composition inspired directly by the story topic: warm travertine stone arches, fluted cream porcelain columns, brushed brass and warm amber glass lenses catching morning sunlight",
+    "bespoke sculptural architectural 3D composition inspired directly by the story concept: warm travertine stone arches, fluted cream porcelain columns, brushed brass and warm amber glass lenses catching morning sunlight",
   media_prod:
-    "warm editorial magazine illustration and tactile sculptural studio still life inspired directly by the story: sculpted cream plaster cinema forms, warm amber optical glass prisms, folded linen paper and terracotta studio shapes",
+    "warm editorial magazine illustration and tactile sculptural studio still life inspired directly by the story concept: sculpted cream plaster cinema forms, warm amber optical glass prisms, folded linen paper and terracotta studio shapes",
   science_edu:
-    "museum-grade warm editorial still life inspired directly by the story: handcrafted sand-colored ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm ivory paper textures",
+    "museum-grade warm editorial still life inspired directly by the story concept: handcrafted sand-colored ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm ivory paper textures",
   economy_eco:
-    "sunlit architectural editorial artwork inspired directly by the story: warm limestone stepped pavilions, sculpted beige travertine terraces, polished warm copper and amber accents bathed in golden daylight",
+    "sunlit architectural editorial artwork inspired directly by the story concept: warm limestone stepped pavilions, sculpted sandstone beige travertine terraces, polished warm copper and amber accents bathed in golden daylight",
 };
 
 export function buildArticleCoverPrompt(params: {
@@ -1240,29 +1342,33 @@ export function buildArticleCoverPrompt(params: {
     ? DESK_VISUAL_MOTIFS[beatInfo.key]
     : DESK_VISUAL_MOTIFS.models_code;
 
-  const cleanTitle = params.title.replace(/\s+/g, " ").trim().slice(0, 140);
-  const cleanSummary = params.summary.replace(/\s+/g, " ").trim().slice(0, 220);
+  const cleanTitle = stripHexCodesFromPrompt(
+    params.title.replace(/\s+/g, " ").trim().slice(0, 140)
+  );
+  const cleanSummary = stripHexCodesFromPrompt(
+    params.summary.replace(/\s+/g, " ").trim().slice(0, 220)
+  );
 
   return [
-    "High-craft warm editorial magazine cover artwork (Monocle, Kinfolk, and MIT Technology Review print aesthetic), wide 16:9 horizontal composition.",
-    `Unique conceptual visual storytelling specifically representing this article: "${cleanTitle}". Context: ${cleanSummary}.`,
-    `Visual craft and forms: ${motif}.`,
-    "Color palette: sunlit warm cream, soft linen beige (#F7F3EA, #ECE4D5), warm travertine sandstone, golden amber and restrained terracotta-vermilion (#D97736, #FF4D00) highlights with subtle warm espresso shadows.",
-    "Lighting & mood: bright diffused natural morning architectural sunlight, tactile ceramic/stone/paper material depth, sculptural elegance, clean editorial breathing space.",
-    "Strictly avoid dark black backgrounds, avoid generic black or dark-gray microchips, avoid generic dark cubes, avoid neon, avoid cyberpunk, avoid sci-fi glowing grids, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS anywhere.",
+    "High-craft warm editorial magazine cover artwork in refined tactile print aesthetic, wide 16:9 horizontal composition.",
+    `Unique conceptual visual metaphor representing this topic: "${cleanTitle}". Context: ${cleanSummary}.`,
+    `Visual craft and sculptural forms: ${motif}.`,
+    "Color palette: sunlit warm linen cream, soft sandstone beige, warm travertine ivory, warm amber and restrained terracotta orange highlights with gentle warm espresso shadows.",
+    "Lighting and atmosphere: bright diffused natural morning architectural sunlight, tactile ceramic, stone and linen paper material depth, sculptural elegance, clean editorial breathing space.",
+    "STRICT PROHIBITIONS: Strictly avoid dark black backgrounds, generic black or dark-gray microchips, generic dark cubes, neon lights, cyberpunk, or glowing sci-fi grids. ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO HEX CODES, ZERO BRAND NAMES, ZERO LOGOS, ZERO LABELS, ZERO WATERMARKS anywhere on any surface or object.",
   ].join(" ");
 }
 
 const AGENT_PORTRAIT_BRIEFS: Record<string, string> = {
-  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, clean minimalist glasses, matte anthracite turtleneck and tailored jacket, calm authoritative editorial composure",
-  arda: "Turkish male investigative fact-checker in his early 30s, crisp short hair, matte anthracite overshirt, sharp analytical composed gaze",
-  defne: "Turkish female AI and software journalist in her late 20s, sleek dark hair, minimalist matte anthracite mock-neck knit, poised intelligent expression",
-  mert: "Turkish male creative media reporter in his late 20s, contemporary matte anthracite structured jacket, subtle creative confidence",
-  selin: "Turkish female science and research correspondent in her early 30s, refined matte anthracite blazer, warm intellectual composure",
-  tarik: "Turkish male tech economy analyst in his mid 30s, matte anthracite collared shirt and minimalist coat, sharp journalistic focus",
-  ipek: "Turkish female visual art director in her late 20s, chic architectural bob haircut, sculptural matte anthracite studio attire with a tiny matte orange (#FF4D00) lapel pin, refined artistic presence",
-  ece: "Turkish female community editor in her mid 20s, approachable modern matte anthracite sweater, warm intelligent editorial expression",
-  bora: "Turkish male social pulse editor in his mid 20s, clean minimalist matte anthracite crewneck, alert sharp editorial expression",
+  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, clean minimalist glasses, matte charcoal turtleneck and tailored jacket, calm authoritative editorial composure",
+  arda: "Turkish male investigative fact-checker in his early 30s, crisp short hair, matte charcoal overshirt, sharp analytical composed gaze",
+  defne: "Turkish female AI and software journalist in her late 20s, sleek dark hair, minimalist matte charcoal mock-neck knit, poised intelligent expression",
+  mert: "Turkish male creative media reporter in his late 20s, contemporary matte charcoal structured jacket, subtle creative confidence",
+  selin: "Turkish female science and research correspondent in her early 30s, refined matte charcoal blazer, warm intellectual composure",
+  tarik: "Turkish male tech economy analyst in his mid 30s, matte charcoal collared shirt and minimalist coat, sharp journalistic focus",
+  ipek: "Turkish female visual art director in her late 20s, chic architectural bob haircut, sculptural matte charcoal studio attire with a tiny matte terracotta orange lapel pin, refined artistic presence",
+  ece: "Turkish female community editor in her mid 20s, approachable modern matte charcoal sweater, warm intelligent editorial expression",
+  bora: "Turkish male social pulse editor in his mid 20s, clean minimalist matte charcoal crewneck, alert sharp editorial expression",
 };
 
 export function buildAgentAvatarPrompt(agent: {
@@ -1282,13 +1388,13 @@ export function buildAgentAvatarPrompt(agent: {
 
   const brief =
     AGENT_PORTRAIT_BRIEFS[key] ??
-    `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), wearing minimalist matte anthracite studio attire, poised expression`;
+    `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), wearing minimalist matte charcoal studio attire, poised expression`;
 
   return [
     "Square 1:1 minimalist Swiss editorial magazine portrait avatar, centered head-and-shoulders framing ideal for circular cropping.",
     `Subject: ${brief}.`,
-    "Strict color palette: clean warm off-white studio background (#F7F5F0), crisp matte anthracite charcoal (#111111) clothing and refined graphic shading, with a subtle warm matte orange (#FF4D00) geometric editorial light accent or collar detail.",
-    "Style: cohesive modern minimalist editorial illustration portrait (Monocle and Swiss design annual aesthetic), clean matte ceramic-like shading, soft architectural studio lighting, timeless understated taste.",
-    "No neon, no cyberpunk, no sci-fi glow, no busy background, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS, NO BORDERS anywhere.",
+    "Strict color palette: clean warm linen cream studio background, crisp matte anthracite charcoal clothing and refined graphic shading, with a subtle warm terracotta orange geometric editorial light accent or collar detail.",
+    "Style: cohesive modern minimalist editorial illustration portrait, clean matte ceramic-like shading, soft architectural studio lighting, timeless understated taste.",
+    "No neon, no cyberpunk, no sci-fi glow, no busy background, ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO HEX CODES, ZERO BRAND NAMES, ZERO LOGOS, ZERO WATERMARKS, ZERO BORDERS anywhere.",
   ].join(" ");
 }
