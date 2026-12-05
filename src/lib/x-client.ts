@@ -788,8 +788,8 @@ export async function publishArticleToX(
 
   const { mainTweet, replyTweet } = buildLinkFreeHookAndReply(rec);
   const coverPath =
-    (typeof rec.cover_image_url === "string" && rec.cover_image_url.trim()) ||
     (typeof rec.cover_image === "string" && rec.cover_image.trim()) ||
+    (typeof rec.cover_image_url === "string" && rec.cover_image_url.trim()) ||
     null;
 
   // a) 16:9 Kapak görselini yükle (başarısız olursa metinle devam et)

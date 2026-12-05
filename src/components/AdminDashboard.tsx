@@ -481,9 +481,6 @@ export function AdminDashboard({
           source_name: artSourceName,
           source_url: artSourceUrl,
           cover_image: artCoverImage,
-          ...(artCoverImage.startsWith("http://") || artCoverImage.startsWith("https://")
-            ? { cover_image_url: artCoverImage }
-            : {}),
           status: artStatus,
         }),
       });
@@ -1508,7 +1505,7 @@ export function AdminDashboard({
                           <span className="border border-[var(--grid-line)] px-2 py-0.5 text-[var(--text-primary)]">
                             {sec === "atolye" ? "Atölye" : "Nabız"}
                           </span>
-                          {article.cover_image_url && (
+                          {(article.cover_image?.startsWith("http") || article.cover_image_url) && (
                             <span className="border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)]">
                               İpek Kapak
                             </span>

@@ -167,9 +167,6 @@ function buildArticleDbPayload(body: ArticleInput, isCreate: boolean) {
     source_name: sourceName || null,
     source_url: sourceUrl || null,
     cover_image: coverImage || "/images/editorial-edge.jpg",
-    ...(coverImage.startsWith("http://") || coverImage.startsWith("https://")
-      ? { cover_image_url: coverImage }
-      : {}),
     status,
     agent_meta: {
       compiledBy: sourceName || "SüperZeka Editörü",

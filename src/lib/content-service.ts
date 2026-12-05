@@ -651,7 +651,7 @@ function mapRowToNewsArticle(
     publishedTime: timeLabel,
     readTimeMinutes: asNumber(row.read_time_minutes ?? row.readTimeMinutes, 4),
     coverImage: asString(
-      row.cover_image_url ?? row.cover_image ?? row.coverImage,
+      row.cover_image ?? row.cover_image_url ?? row.coverImage,
       beatInfo?.coverImage ?? FALLBACK_COVERS[index % FALLBACK_COVERS.length]
     ),
     coverCaption: asString(
@@ -729,7 +729,7 @@ function mapRowToWorkshopGuide(
     publishedAt: dateLabel,
     publishedAtIso,
     coverImage: asString(
-      row.cover_image_url ?? row.cover_image ?? row.coverImage,
+      row.cover_image ?? row.cover_image_url ?? row.coverImage,
       beatInfo?.coverImage ?? FALLBACK_COVERS[index % FALLBACK_COVERS.length]
     ),
     coverCaption: asString(

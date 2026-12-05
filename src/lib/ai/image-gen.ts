@@ -6,7 +6,9 @@ import { getBeatDescriptor, type BeatKey } from "@/lib/editorial-desks";
 export const DEFAULT_STORAGE_BUCKET = "article-covers";
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image";
+export const DEFAULT_OPENROUTER_IMAGE_FALLBACK = "black-forest-labs/flux.2-pro";
 export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-2.5-flash-image";
+export const DEFAULT_GOOGLE_IMAGEN_FALLBACK = "imagen-3.0-generate-002";
 
 const CLOUDFLARE_MAX_PROMPT_CHARS = 1950;
 const PRIMARY_IMAGE_TIMEOUT_MS = 90_000; // 90 sn
@@ -735,11 +737,67 @@ async function callGoogleDirectImage(params: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs);
   const timeoutSec = Math.round(params.timeoutMs / 1000);
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    params.model
-  )}:generateContent`;
+  const isImagen = params.model.toLowerCase().includes("imagen");
 
   try {
+    if (isImagen) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        params.model
+      )}:predict`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": params.apiKey,
+        },
+        body: JSON.stringify({
+          instances: [{ prompt: params.prompt }],
+          parameters: {
+            sampleCount: 1,
+            aspectRatio: params.aspectRatio,
+            personGeneration: "allow_adult",
+          },
+        }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        predictions?: Array<{
+          bytesBase64Encoded?: string;
+          mimeType?: string;
+        }>;
+        error?: { message?: string };
+      };
+
+      if (!res.ok || payload.error) {
+        return {
+          ok: false,
+          error:
+            payload.error?.message || `Google Imagen API hatası (HTTP ${res.status})`,
+        };
+      }
+
+      const first = payload.predictions?.[0];
+      if (first?.bytesBase64Encoded && first.bytesBase64Encoded.length > 100) {
+        const bytes = decodeBase64ToBytes(first.bytesBase64Encoded);
+        return {
+          ok: true,
+          bytes,
+          mimeType: detectMimeTypeFromBytes(bytes, first.mimeType || "image/png"),
+          usedModel: params.model,
+        };
+      }
+
+      return {
+        ok: false,
+        error: `Google Imagen API (${params.model}) yanıtında görsel verisi bulunamadı.`,
+      };
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      params.model
+    )}:generateContent`;
+
     const res = await fetch(endpoint, {
       method: "POST",
       signal: controller.signal,
@@ -825,11 +883,23 @@ export async function generateImageWithIpek(params: {
     throw new Error(`"${ipek.name}" görsel üretim ajanı şu anda pasif durumda.`);
   }
 
-  const [openrouterKey, geminiKey, customGoogleImageModel] = await Promise.all([
+  const [
+    openrouterKey,
+    geminiKey,
+    customGoogleImageModel,
+    cfBinding,
+    cfAccountId,
+    cfApiToken,
+  ] = await Promise.all([
     getEnv("OPENROUTER_API_KEY"),
     getEnv("GEMINI_API_KEY"),
     getEnv("AI_IMAGE_MODEL"),
+    getCloudflareAiBinding(),
+    getEnv("CLOUDFLARE_ACCOUNT_ID"),
+    getEnv("CLOUDFLARE_API_TOKEN"),
   ]);
+
+  const hasCloudflareAi = Boolean(cfBinding || (cfAccountId && cfApiToken));
   const fullPrompt = appendActiveIpekRules(params.prompt, ipek.rules);
 
   let lastError = "Görsel üretilemedi.";
@@ -893,6 +963,7 @@ export async function generateImageWithIpek(params: {
     if (remaining < 10_000) return null;
 
     if (provider === "cloudflare") {
+      if (!hasCloudflareAi) return null;
       const cfModel = isCloudflareModelId(model) ? model : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
       if (triedCloudflare.has(cfModel)) return null;
       triedCloudflare.add(cfModel);
@@ -910,6 +981,7 @@ export async function generateImageWithIpek(params: {
       );
 
       if (outcome.ok) {
+        console.log(`[ai/image-gen] İpek görsel üretti -> cloudflare/${outcome.usedModel}`);
         return {
           bytes: outcome.bytes,
           mimeType: outcome.mimeType,
@@ -942,6 +1014,7 @@ export async function generateImageWithIpek(params: {
       );
 
       if (outcome.ok) {
+        console.log(`[ai/image-gen] İpek görsel üretti -> google/${outcome.usedModel}`);
         return {
           bytes: outcome.bytes,
           mimeType: outcome.mimeType,
@@ -973,6 +1046,7 @@ export async function generateImageWithIpek(params: {
     );
 
     if (outcome.ok) {
+      console.log(`[ai/image-gen] İpek görsel üretti -> openrouter/${outcome.usedModel}`);
       return {
         bytes: outcome.bytes,
         mimeType: outcome.mimeType,
@@ -987,7 +1061,48 @@ export async function generateImageWithIpek(params: {
     return null;
   };
 
-  // 1) Birincil sağlayıcı (varsayılan: Cloudflare Workers AI / flux-1-schnell)
+  // GitHub Actions (Cloudflare binding/token yok): Birincil = GEMINI_API_KEY (Google 16:9 görsel),
+  // Yedek = OPENROUTER_API_KEY (google/gemini-2.5-flash-image -> flux.2-pro).
+  // Cloudflare ortamında da Google/OpenRouter otomatik yedek olarak çalışır.
+  const googlePrimary = customGoogleImageModel?.trim() || DEFAULT_GOOGLE_IMAGE_MODEL;
+
+  if (!hasCloudflareAi) {
+    // 1) Birincil: Google Direct (`GEMINI_API_KEY`) — gemini-2.5-flash-image -> imagen-3.0-generate-002
+    if (geminiKey) {
+      const g1 = await attemptModel("google", googlePrimary, PRIMARY_IMAGE_TIMEOUT_MS);
+      if (g1) return g1;
+
+      if (googlePrimary !== DEFAULT_GOOGLE_IMAGEN_FALLBACK) {
+        const g2 = await attemptModel(
+          "google",
+          DEFAULT_GOOGLE_IMAGEN_FALLBACK,
+          FALLBACK_IMAGE_TIMEOUT_MS
+        );
+        if (g2) return g2;
+      }
+    }
+
+    // 2) Yedek: OpenRouter (`OPENROUTER_API_KEY`) — google/gemini-2.5-flash-image -> black-forest-labs/flux.2-pro
+    if (openrouterKey) {
+      const orPrimary =
+        ipek.provider === "openrouter" && ipek.model_id
+          ? ipek.model_id
+          : DEFAULT_OPENROUTER_IMAGE_MODEL;
+      const or1 = await attemptModel("openrouter", orPrimary, FALLBACK_IMAGE_TIMEOUT_MS);
+      if (or1) return or1;
+
+      const or2 = await attemptModel(
+        "openrouter",
+        DEFAULT_OPENROUTER_IMAGE_FALLBACK,
+        FALLBACK_IMAGE_TIMEOUT_MS
+      );
+      if (or2) return or2;
+    }
+
+    throw new Error(lastError);
+  }
+
+  // Cloudflare ortamı: İpek'in seçili sağlayıcısı -> Google Direct -> OpenRouter
   const primaryHit = await attemptModel(
     ipek.provider,
     ipek.model_id,
@@ -995,7 +1110,6 @@ export async function generateImageWithIpek(params: {
   );
   if (primaryHit) return primaryHit;
 
-  // 2) Tanımlı yedek model
   if (ipek.fallback_model_id && ipek.fallback_model_id !== ipek.model_id) {
     const fbProvider: ImageProvider = isCloudflareModelId(ipek.fallback_model_id)
       ? "cloudflare"
@@ -1010,35 +1124,30 @@ export async function generateImageWithIpek(params: {
     if (fbHit) return fbHit;
   }
 
-  // 3) Birincil OpenRouter idiyse ücretsiz Cloudflare flux-1-schnell'e düş
-  if (!triedCloudflare.has(DEFAULT_CLOUDFLARE_IMAGE_MODEL)) {
-    const cfFallback = await attemptModel(
-      "cloudflare",
-      DEFAULT_CLOUDFLARE_IMAGE_MODEL,
+  if (geminiKey) {
+    const g1 = await attemptModel("google", googlePrimary, FALLBACK_IMAGE_TIMEOUT_MS);
+    if (g1) return g1;
+    const g2 = await attemptModel(
+      "google",
+      DEFAULT_GOOGLE_IMAGEN_FALLBACK,
       FALLBACK_IMAGE_TIMEOUT_MS
     );
-    if (cfFallback) return cfFallback;
+    if (g2) return g2;
   }
 
-  // 4) OpenRouter görsel yedeği (`google/gemini-2.5-flash-image`)
-  if (openrouterKey && !triedOpenRouter.has(DEFAULT_OPENROUTER_IMAGE_MODEL)) {
-    const orFallback = await attemptModel(
+  if (openrouterKey) {
+    const or1 = await attemptModel(
       "openrouter",
       DEFAULT_OPENROUTER_IMAGE_MODEL,
       FALLBACK_IMAGE_TIMEOUT_MS
     );
-    if (orFallback) return orFallback;
-  }
-
-  // 5) Google Gemini Direct 16:9 görsel yedeği (2x exponential backoff 8s -> 20s)
-  const googleModel = customGoogleImageModel?.trim() || DEFAULT_GOOGLE_IMAGE_MODEL;
-  if (geminiKey && !triedGoogle.has(googleModel)) {
-    const googleFallback = await attemptModel(
-      "google",
-      googleModel,
+    if (or1) return or1;
+    const or2 = await attemptModel(
+      "openrouter",
+      DEFAULT_OPENROUTER_IMAGE_FALLBACK,
       FALLBACK_IMAGE_TIMEOUT_MS
     );
-    if (googleFallback) return googleFallback;
+    if (or2) return or2;
   }
 
   throw new Error(lastError);
@@ -1105,19 +1214,19 @@ export async function uploadImageToSupabaseStorage(
 }
 
 // ---------------------------------------------------------------------------
-// İSVİÇRE EDİTORYAL STİL KİLİDİ (KAPAK GÖRSELİ 16:9 & EKİP AVATARLARI 1:1)
-// Renk Paleti: Kırık Beyaz (#F7F5F0) • Antrasit (#111111) • Mat Turuncu (#FF4D00)
+// İPEK SICAK EDİTORYAL DERGİ KAPAĞI STİLİ (16:9 KAPAK & 1:1 AVATAR)
+// Renk Paleti: Sıcak Krem / Bej (#F7F3EA, #EAE1D2) • Amber / Terakota (#D97736, #FF4D00) • Sıcak Taş & Mimari Işık
 // ---------------------------------------------------------------------------
 
 const DESK_VISUAL_MOTIFS: Record<BeatKey, string> = {
   models_code:
-    "minimalist 3D matte ceramic modular geometric cubes, dark anodized anthracite metal arches, and a single crisp matte orange (#FF4D00) precision sphere symbolizing reasoning architecture and software engineering",
+    "bespoke sculptural architectural 3D composition inspired directly by the story topic: warm travertine stone arches, fluted cream porcelain columns, brushed brass and warm amber glass lenses catching morning sunlight",
   media_prod:
-    "sculptural 3D matte ceramic camera prism, layered anthracite anodized metal aperture rings, and warm matte orange (#FF4D00) studio paper folds symbolizing creative media production",
+    "warm editorial magazine illustration and tactile sculptural studio still life inspired directly by the story: sculpted cream plaster cinema forms, warm amber optical glass prisms, folded linen paper and terracotta studio shapes",
   science_edu:
-    "minimalist museum-grade matte ceramic scientific vessels, precision dark anthracite metal balance spheres, and a subtle matte orange (#FF4D00) geometric focal element symbolizing research and discovery",
+    "museum-grade warm editorial still life inspired directly by the story: handcrafted sand-colored ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm ivory paper textures",
   economy_eco:
-    "clean architectural 3D matte ceramic stepped monoliths, brushed dark anthracite aluminum columns, and a restrained matte orange (#FF4D00) accent block symbolizing AI economy and infrastructure",
+    "sunlit architectural editorial artwork inspired directly by the story: warm limestone stepped pavilions, sculpted beige travertine terraces, polished warm copper and amber accents bathed in golden daylight",
 };
 
 export function buildArticleCoverPrompt(params: {
@@ -1135,12 +1244,12 @@ export function buildArticleCoverPrompt(params: {
   const cleanSummary = params.summary.replace(/\s+/g, " ").trim().slice(0, 220);
 
   return [
-    "Swiss editorial magazine cover artwork, wide 16:9 horizontal composition.",
-    `Abstract conceptual visual metaphor for: ${cleanTitle}. Context: ${cleanSummary}.`,
-    `Objects and form: ${motif}.`,
-    "Strict color palette: warm off-white paper studio background (#F7F5F0), deep matte anthracite charcoal (#111111), and restrained matte vermilion orange (#FF4D00) accents.",
-    "Style: minimalist 3D matte ceramic and brushed dark metal studio still life or ultra-clean Swiss Bauhaus editorial illustration, soft diffused architectural daylight, generous clean negative space, tactile paper-and-ceramic finish, high aesthetic restraint.",
-    "No neon, no cyberpunk, no sci-fi glow, no dark hacker clichés, no glowing grids, no human text, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS anywhere.",
+    "High-craft warm editorial magazine cover artwork (Monocle, Kinfolk, and MIT Technology Review print aesthetic), wide 16:9 horizontal composition.",
+    `Unique conceptual visual storytelling specifically representing this article: "${cleanTitle}". Context: ${cleanSummary}.`,
+    `Visual craft and forms: ${motif}.`,
+    "Color palette: sunlit warm cream, soft linen beige (#F7F3EA, #ECE4D5), warm travertine sandstone, golden amber and restrained terracotta-vermilion (#D97736, #FF4D00) highlights with subtle warm espresso shadows.",
+    "Lighting & mood: bright diffused natural morning architectural sunlight, tactile ceramic/stone/paper material depth, sculptural elegance, clean editorial breathing space.",
+    "Strictly avoid dark black backgrounds, avoid generic black or dark-gray microchips, avoid generic dark cubes, avoid neon, avoid cyberpunk, avoid sci-fi glowing grids, absolutely NO TEXT, NO LETTERS, NO WORDS, NO NUMBERS, NO LOGOS, NO WATERMARKS anywhere.",
   ].join(" ");
 }
 

@@ -58,7 +58,8 @@ const ALLOWED_REPORTER_SLUGS = new Set([
 const NATURAL_TURKISH_QUALITY_SHIELD = `ZORUNLU EDİTORYAL KALİTE KALKANI:
 1. DOĞRUDAN KAYNAĞA DAYANMA: Verilen tam metin ve kaynak özetlerindeki gerçek rakamları, benchmark skorlarını, fiyat/maliyet verilerini ve somut teknik detayları kullan. Kaynakta geçmeyen hiçbir rakamı, özelliği veya iddiayı ASLA uydurma.
 2. SIFIR ÇEVİRİ TÜRKÇESİ — KESİN YASAKLI KALIPLAR: İngilizce Silikon Vadisi jargonunu birebir Türkçeye çevirme. Şu ifadeleri HİÇBİR YERDE kullanma: "form faktörü", "dağıtım gücü", "oyun değiştirici", "devrim niteliğinde", "paradigma kayması", "yeni bir çağ başlatıyor", "yapay zeka dünyasında heyecan verici", "hızla değişen dünyada", "çığır açan", "sonuç olarak", "özetlemek gerekirse".
-3. DOĞAL VE KESKİN RİTİM: Kısa, net, tek nefeste okunan modern Türkçe kur. Dolgu giriş cümlelerini at; hem Sade Anlatım'da hem Derin Analiz'de ilk cümleden doğrudan olaya, kanıta ve gerçek etkisine gir.`;
+3. BAŞLIK KLİŞE KALKANI (KESİN YASAK): Makale başlığında ("title") şu boş kalıpları ASLA kullanma: "Yeni Bir Dönem", "... Dönemi", "Dönem Başlıyor", "Çığır Açan". Başlık somut gelişmeyi, gerçek sayıyı, ürün/model adını veya tekniği doğrudan söylesin.
+4. DOĞAL VE KESKİN RİTİM: Kısa, net, tek nefeste okunan modern Türkçe kur. Dolgu giriş cümlelerini at; hem Sade Anlatım'da hem Derin Analiz'de ilk cümleden doğrudan olaya, kanıta ve gerçek etkisine gir.`;
 
 // ----------------------------------------------------------------------------
 // Zod Doğrulama Şemaları (AI Router v2)
@@ -272,6 +273,129 @@ function normalizeCompareText(raw: string): string {
 
 function normalizeUrlForCompare(raw: string): string {
   return raw.trim().toLowerCase().replace(/\/+$/, "");
+}
+
+function normalizeTitleForSimilarity(raw: string): string {
+  return raw
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-z0-9çğıöşü\s]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function diceBigramSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const bigramsA = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    const bg = a.slice(i, i + 2);
+    bigramsA.set(bg, (bigramsA.get(bg) ?? 0) + 1);
+  }
+  let matches = 0;
+  for (let i = 0; i < b.length - 1; i += 1) {
+    const bg = b.slice(i, i + 2);
+    const count = bigramsA.get(bg) ?? 0;
+    if (count > 0) {
+      bigramsA.set(bg, count - 1);
+      matches += 1;
+    }
+  }
+  return (2 * matches) / (a.length - 1 + (b.length - 1));
+}
+
+function tokenJaccardSimilarity(a: string, b: string): number {
+  const tokA = new Set(a.split(" ").filter((t) => t.length >= 2));
+  const tokB = new Set(b.split(" ").filter((t) => t.length >= 2));
+  if (tokA.size === 0 || tokB.size === 0) return 0;
+  let inter = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) inter += 1;
+  }
+  const union = tokA.size + tokB.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
+function computeNormalizedTitleSimilarity(titleA: string, titleB: string): number {
+  const normA = normalizeTitleForSimilarity(titleA);
+  const normB = normalizeTitleForSimilarity(titleB);
+  if (!normA || !normB) return 0;
+  if (normA === normB) return 1;
+  return Math.max(
+    diceBigramSimilarity(normA, normB),
+    tokenJaccardSimilarity(normA, normB)
+  );
+}
+
+async function findDuplicateArticleInDb(
+  supabase: SupabaseClient,
+  params: { sourceUrl?: string; candidateTitle: string; candidateSlug?: string }
+): Promise<{ id: string; slug: string; title: string; reason: string } | null> {
+  const normUrl = params.sourceUrl ? normalizeUrlForCompare(params.sourceUrl) : "";
+
+  // 1) Aynı `source_url` kontrolü (son 500 makale içinde)
+  if (normUrl) {
+    const { data: urlRows } = await supabase
+      .from("articles")
+      .select("id, slug, title, source_url")
+      .not("source_url", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(500);
+
+    for (const row of (urlRows ?? []) as Record<string, unknown>[]) {
+      const existingUrl =
+        typeof row.source_url === "string"
+          ? normalizeUrlForCompare(row.source_url)
+          : "";
+      if (existingUrl && existingUrl === normUrl) {
+        return {
+          id: String(row.id ?? ""),
+          slug: String(row.slug ?? ""),
+          title: String(row.title ?? ""),
+          reason: `aynı source_url (${params.sourceUrl})`,
+        };
+      }
+    }
+  }
+
+  // 2) Son 24 saat içinde normalize edilmiş başlık benzerliği >= %80 veya aynı baz slug
+  const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data: recentRows } = await supabase
+    .from("articles")
+    .select("id, slug, title, created_at")
+    .gte("created_at", since24hIso)
+    .order("created_at", { ascending: false })
+    .limit(150);
+
+  for (const row of (recentRows ?? []) as Record<string, unknown>[]) {
+    const existingTitle = typeof row.title === "string" ? row.title : "";
+    const existingSlug = typeof row.slug === "string" ? row.slug : "";
+    const sim = computeNormalizedTitleSimilarity(params.candidateTitle, existingTitle);
+
+    if (sim >= 0.8) {
+      return {
+        id: String(row.id ?? ""),
+        slug: existingSlug,
+        title: existingTitle,
+        reason: `son 24 saatte %${Math.round(sim * 100)} başlık benzerliği ("${existingTitle}")`,
+      };
+    }
+
+    if (
+      params.candidateSlug &&
+      existingSlug &&
+      existingSlug === params.candidateSlug
+    ) {
+      return {
+        id: String(row.id ?? ""),
+        slug: existingSlug,
+        title: existingTitle,
+        reason: `son 24 saatte aynı slug (${existingSlug})`,
+      };
+    }
+  }
+
+  return null;
 }
 
 function truncateText(raw: string | undefined | null, maxLen: number): string {
@@ -967,6 +1091,27 @@ async function executeWriteArticle(
       : "Global Kaynak";
   const sourceUrl = typeof story.url === "string" ? story.url.trim() : "";
 
+  // Çift makale koruması (LLM maliyeti harcamadan önce): aynı source_url veya 24 saatte >=%80 başlık benzerliği
+  const preDup = await findDuplicateArticleInDb(supabase, {
+    sourceUrl,
+    candidateTitle: title,
+  });
+  if (preDup) {
+    console.log(
+      `[pipeline-engine] Çift makale engellendi (pre-check): "${title}" -> ${preDup.reason} (mevcut: ${preDup.slug})`
+    );
+    return {
+      result: {
+        message: `Mükerrer makale atlandı (duplicate skipped): ${preDup.reason}.`,
+        skipped: true,
+        duplicateOfId: preDup.id,
+        duplicateOfSlug: preDup.slug,
+        duplicateOfTitle: preDup.title,
+      },
+      nextJobsCreated: 0,
+    };
+  }
+
   // 1) Readability ile orijinal kaynak tam metnini oku (en zengin 2 kaynak, 10 sn timeout, maks 8000 karakter)
   const candidateUrls = [
     ...(sourceUrl ? [sourceUrl] : []),
@@ -1211,6 +1356,29 @@ YALNIZCA geçerli JSON döndür.`;
       ).slice(0, 5)
     : [beatInfo.deskLabel];
 
+  // Kayıt öncesi ikinci çift makale kontrolü (üretilen Türkçe başlık & baz slug 24 saatte >=%80 benzer mi?)
+  const postDup = await findDuplicateArticleInDb(supabase, {
+    sourceUrl,
+    candidateTitle: finalTitle,
+    candidateSlug: baseSlug,
+  });
+  if (postDup) {
+    console.log(
+      `[pipeline-engine] Çift makale engellendi (post-check): "${finalTitle}" -> ${postDup.reason} (mevcut: ${postDup.slug})`
+    );
+    return {
+      modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
+      result: {
+        message: `Mükerrer makale atlandı (duplicate skipped): ${postDup.reason}.`,
+        skipped: true,
+        duplicateOfId: postDup.id,
+        duplicateOfSlug: postDup.slug,
+        duplicateOfTitle: postDup.title,
+      },
+      nextJobsCreated: 0,
+    };
+  }
+
   // Benzersiz slug
   let uniqueSlug = baseSlug;
   const { data: existingSlug } = await supabase
@@ -1403,7 +1571,7 @@ async function executeGenerateCoverImage(
 
   const { data: articleRow, error: artErr } = await supabase
     .from("articles")
-    .select("id, slug, title, summary, summary_simple, subtitle, beat, cover_image_url")
+    .select("id, slug, title, summary, summary_simple, subtitle, beat, cover_image")
     .eq("id", articleId)
     .maybeSingle();
 
@@ -1414,6 +1582,10 @@ async function executeGenerateCoverImage(
   }
 
   const rec = articleRow as Record<string, unknown>;
+  const existingCover =
+    typeof rec.cover_image === "string" ? rec.cover_image.trim() : "";
+  const isFallbackOrEmptyCover =
+    !existingCover || existingCover.startsWith("/images/");
   const title =
     (typeof rec.title === "string" && rec.title.trim()) ||
     (typeof payload.title === "string" && payload.title.trim()) ||
@@ -1456,14 +1628,14 @@ async function executeGenerateCoverImage(
       mimeType: generated.mimeType,
     });
 
+    // Gerçek kolon adı `cover_image` — null veya varsayılan `/images/...` kapağın üzerine yazar
     const { error: updateErr } = await safeAdminUpdate(supabase, "articles", articleId, {
-      cover_image_url: uploaded.publicUrl,
       cover_image: uploaded.publicUrl,
     });
 
     if (updateErr) {
       throw new Error(
-        `Görsel yüklendi ancak makale cover_image_url güncellenemedi: ${updateErr.message}`
+        `Görsel yüklendi ancak makale cover_image kolonu güncellenemedi: ${updateErr.message}`
       );
     }
 
@@ -1482,17 +1654,20 @@ async function executeGenerateCoverImage(
       );
     }
 
+    const imageModelTag = `${generated.usedProvider}/${generated.usedModel}`;
+
     return {
-      modelUsed: `${generated.usedProvider}/${generated.usedModel}`,
+      modelUsed: imageModelTag,
       result: {
-        message: `${generated.agentName} "${title}" için 16:9 kapak görselini üretti${
-          distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."
-        }`,
+        message: `${generated.agentName} [${imageModelTag}] "${title}" için 16:9 kapak görselini üretti (${
+          isFallbackOrEmptyCover ? "varsayılan kapak yenilendi" : "kapak güncellendi"
+        })${distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."}`,
         agent: generated.agentName,
         usedProvider: generated.usedProvider,
         usedModel: generated.usedModel,
         articleId,
-        coverImageUrl: uploaded.publicUrl,
+        coverImage: uploaded.publicUrl,
+        replacedFallback: isFallbackOrEmptyCover,
         bucket: uploaded.bucket,
         storagePath: uploaded.path,
         distributionJobId,
