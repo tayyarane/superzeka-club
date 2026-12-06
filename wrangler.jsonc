@@ -7,9 +7,6 @@
     "nodejs_compat",
     "global_fetch_strictly_public"
   ],
-  "triggers": {
-    "crons": ["0 */2 * * *"]
-  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

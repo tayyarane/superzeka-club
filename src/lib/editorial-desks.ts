@@ -1,6 +1,21 @@
 import type { NewsCategory, WorkshopTrack } from "@/types/content";
 
-export type BeatKey = "models_code" | "media_prod" | "science_edu" | "economy_eco";
+export type BeatKey =
+  | "models_code"
+  | "media_prod"
+  | "science_edu"
+  | "economy_eco"
+  | "hardware_robotics"
+  | "policy_society";
+
+export const ALL_BEAT_KEYS: readonly BeatKey[] = [
+  "models_code",
+  "media_prod",
+  "science_edu",
+  "economy_eco",
+  "hardware_robotics",
+  "policy_society",
+] as const;
 
 export interface BeatDescriptor {
   key: BeatKey;
@@ -19,7 +34,7 @@ export const BEAT_DESCRIPTORS: Record<BeatKey, BeatDescriptor> = {
     deskLabel: "Modeller & Kod",
     reporterSlug: "defne",
     defaultReporterName: "Defne",
-    defaultReporterRole: "Modeller & Kod Muhabiri",
+    defaultReporterRole: "Modeller & Kod Masası Muhabiri",
     nabizCategory: "Modeller",
     defaultAtolyeTrack: "Üretim Masası",
     coverImage: "/images/editorial-edge.jpg",
@@ -29,35 +44,59 @@ export const BEAT_DESCRIPTORS: Record<BeatKey, BeatDescriptor> = {
     deskLabel: "Medya & Üretim",
     reporterSlug: "mert",
     defaultReporterName: "Mert",
-    defaultReporterRole: "Medya & Üretim Muhabiri",
+    defaultReporterRole: "Medya & Üretim Masası Muhabiri",
     nabizCategory: "Girişim",
     defaultAtolyeTrack: "Üretim Masası",
     coverImage: "/images/editorial-agents.jpg",
   },
   science_edu: {
     key: "science_edu",
-    deskLabel: "Bilim & Eğitim",
+    deskLabel: "Bilim, Sağlık & Eğitim",
     reporterSlug: "selin",
     defaultReporterName: "Selin",
-    defaultReporterRole: "Bilim & Eğitim Muhabiri",
+    defaultReporterRole: "Bilim, Sağlık & Eğitim Masası Muhabiri",
     nabizCategory: "Modeller",
     defaultAtolyeTrack: "Günlük Hayat",
     coverImage: "/images/editorial-hero.jpg",
   },
   economy_eco: {
     key: "economy_eco",
-    deskLabel: "Ekonomi & Dizin",
+    deskLabel: "Ekonomi, Ekosistem & Dizin",
     reporterSlug: "tarik",
     defaultReporterName: "Tarık",
-    defaultReporterRole: "Ekonomi & Dizin Muhabiri",
+    defaultReporterRole: "Ekonomi, Ekosistem & Dizin Masası Analisti",
     nabizCategory: "Girişim",
     defaultAtolyeTrack: "Günlük Hayat",
     coverImage: "/images/editorial-hardware.jpg",
   },
+  hardware_robotics: {
+    key: "hardware_robotics",
+    deskLabel: "Donanım, Robotik & Fiziksel AI",
+    reporterSlug: "emre",
+    defaultReporterName: "Emre",
+    defaultReporterRole: "Donanım, Robotik & Fiziksel AI Masası Muhabiri",
+    nabizCategory: "Donanım",
+    defaultAtolyeTrack: "Üretim Masası",
+    coverImage: "/images/editorial-hardware.jpg",
+  },
+  policy_society: {
+    key: "policy_society",
+    deskLabel: "Politika, Güvenlik, Telif & Toplum",
+    reporterSlug: "zeynep",
+    defaultReporterName: "Zeynep",
+    defaultReporterRole: "Politika, Güvenlik, Telif & Toplum Masası Muhabiri",
+    nabizCategory: "Girişim",
+    defaultAtolyeTrack: "Günlük Hayat",
+    coverImage: "/images/editorial-hero.jpg",
+  },
 };
 
+export const ALL_DESK_LABELS: readonly string[] = ALL_BEAT_KEYS.map(
+  (k) => BEAT_DESCRIPTORS[k].deskLabel
+);
+
 /**
- * Gelen ham beat/masa değerini kanonik BeatKey'e dönüştürür.
+ * Gelen ham beat/masa değerini kanonik 6 BeatKey'den birine dönüştürür.
  * Eşleşmezse null döner (varsayılan zorlaması çağıran tarafa bırakılır).
  */
 export function parseBeatKey(raw: unknown): BeatKey | null {
@@ -65,6 +104,39 @@ export function parseBeatKey(raw: unknown): BeatKey | null {
   const val = raw.trim().toLocaleLowerCase("tr-TR");
   if (!val) return null;
 
+  if (
+    val === "hardware_robotics" ||
+    val.includes("donanım") ||
+    val.includes("donanim") ||
+    val.includes("robotik") ||
+    val.includes("robot") ||
+    val.includes("fiziksel") ||
+    val.includes("hardware") ||
+    val.includes("çip") ||
+    val.includes("chip") ||
+    val.includes("gpu") ||
+    val.includes("asic")
+  ) {
+    return "hardware_robotics";
+  }
+  if (
+    val === "policy_society" ||
+    val.includes("politika") ||
+    val.includes("güvenlik") ||
+    val.includes("guvenlik") ||
+    val.includes("telif") ||
+    val.includes("toplum") ||
+    val.includes("hukuk") ||
+    val.includes("regülasyon") ||
+    val.includes("regulasyon") ||
+    val.includes("policy") ||
+    val.includes("safety") ||
+    val.includes("security") ||
+    val.includes("society") ||
+    val.includes("alignment")
+  ) {
+    return "policy_society";
+  }
   if (
     val === "models_code" ||
     val.includes("modeller") ||
@@ -79,17 +151,22 @@ export function parseBeatKey(raw: unknown): BeatKey | null {
     val.includes("medya") ||
     val.includes("media") ||
     val.includes("üretim") ||
-    val.includes("uretim")
+    val.includes("uretim") ||
+    val.includes("tasarım") ||
+    val.includes("tasarim")
   ) {
     return "media_prod";
   }
   if (
     val === "science_edu" ||
     val.includes("bilim") ||
+    val.includes("sağlık") ||
+    val.includes("saglik") ||
     val.includes("science") ||
     val.includes("eğitim") ||
     val.includes("egitim") ||
-    val.includes("edu")
+    val.includes("edu") ||
+    val.includes("health")
   ) {
     return "science_edu";
   }
@@ -97,6 +174,7 @@ export function parseBeatKey(raw: unknown): BeatKey | null {
     val === "economy_eco" ||
     val === "econ_tools" ||
     val.includes("ekonomi") ||
+    val.includes("ekosistem") ||
     val.includes("economy") ||
     val.includes("econ") ||
     val.includes("dizin") ||

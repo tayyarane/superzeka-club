@@ -11,7 +11,8 @@
     "start": "next start -p 3003",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "newsroom:run": "tsx scripts/newsroom-runner.ts"
+    "newsroom:run": "tsx scripts/newsroom-runner.ts",
+    "newsroom:test-single": "tsx scripts/test-single-story.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

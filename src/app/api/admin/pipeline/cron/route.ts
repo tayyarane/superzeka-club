@@ -2,9 +2,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireAdmin, requireAdminOrCron } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
-import { safeAdminInsert } from "@/lib/admin-db";
 import { tryTriggerGithubNewsroomWorkflow } from "@/lib/github-dispatch";
-import { reapZombieJobs } from "@/lib/pipeline-engine";
 
 export const maxDuration = 60;
 
@@ -204,7 +202,8 @@ export async function POST(request: Request) {
     });
   }
 
-  // `GITHUB_PAT` ve `GITHUB_REPO` tanımlıysa doğrudan GitHub Actions motorunu tetikle
+  // Tek Patron Kuralı: Cloudflare edge üzerinden ağır `scan_sources` başlatılmaz.
+  // Yalnızca yetkili GitHub Actions dispatch denenir; yapılandırılmamışsa hafif durum döner.
   const dispatch = await tryTriggerGithubNewsroomWorkflow();
   if (dispatch.configured && dispatch.dispatched) {
     if (!tableMissing) {
@@ -224,59 +223,13 @@ export async function POST(request: Request) {
     });
   }
 
-  // Takılı kalmış zombi `processing` işlerini Sıfır Zombi Reaper ile temizle
-  await reapZombieJobs(supabase);
-
-  // Hali hazırda bekleyen iş varsa yeni scan_sources yığma; mevcut kuyruğu erit
-  const { count: pendingCount } = await supabase
-    .from("pipeline_jobs")
-    .select("id", { count: "exact", head: true })
-    .eq("status", "pending");
-
-  let remainingPending = typeof pendingCount === "number" ? pendingCount : 0;
-  let createdJobId: string | null = null;
-  const triggerSource =
-    request.headers.get("x-cron-source")?.trim() ||
-    (request.headers.get("x-cloudflare-cron") ? "cloudflare_cron" : "external_cron");
-
-  if (remainingPending === 0) {
-    const { data, error } = await safeAdminInsert(supabase, "pipeline_jobs", {
-      job_type: "scan_sources",
-      type: "scan_sources",
-      status: "pending",
-      payload: {
-        triggered_by: triggerSource,
-        cron: request.headers.get("x-cloudflare-cron") ?? CRON_SCHEDULE,
-        triggered_at: new Date().toISOString(),
-      },
-    });
-
-    if (error) {
-      return NextResponse.json(
-        { error: `Cron tarama işi eklenemedi: ${error.message}` },
-        { status: 500 }
-      );
-    }
-
-    createdJobId = String((data as Record<string, unknown>)?.id ?? "");
-    remainingPending = 1;
-  }
-
-  if (!tableMissing) {
-    await saveCronSettings(supabase, {
-      ...settings,
-      last_run_at: new Date().toISOString(),
-      last_status: createdJobId
-        ? `scan_enqueued (${triggerSource})`
-        : `draining_pending (${triggerSource})`,
-    });
-  }
-
   return NextResponse.json({
-    status: "triggered",
-    skipped: false,
-    triggeredBy: triggerSource,
-    createdJobId,
-    remainingPending,
+    status: "noop_github_actions_only",
+    skipped: true,
+    reason:
+      "Tek Patron Kuralı: Otonom haber motoru yalnızca GitHub Actions üzerinden çalışır; Cloudflare edge üzerinden scan_sources eklenmez.",
+    githubDispatchConfigured: dispatch.configured,
+    ...(dispatch.error ? { dispatchError: dispatch.error } : {}),
+    remainingPending: 0,
   });
 }

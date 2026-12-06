@@ -2,13 +2,9 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { safeAdminInsert, safeAdminUpdate } from "@/lib/admin-db";
+import { ALL_DESK_LABELS, BEAT_DESCRIPTORS, normalizeBeatKey } from "@/lib/editorial-desks";
 
-const VALID_DESKS = [
-  "Modeller & Kod",
-  "Medya & Üretim",
-  "Bilim & Eğitim",
-  "Ekonomi & Dizin",
-] as const;
+const VALID_DESKS = ALL_DESK_LABELS;
 
 function normalizeSourceRow(raw: Record<string, unknown>) {
   return {
@@ -92,9 +88,10 @@ export async function POST(request: Request) {
   const name = typeof body.name === "string" ? body.name.trim() : "";
   const url = typeof body.url === "string" ? body.url.trim() : "";
   const rawDesk = typeof body.desk === "string" ? body.desk.trim() : "";
+  const beat = normalizeBeatKey(rawDesk);
   const desk = (VALID_DESKS as readonly string[]).includes(rawDesk)
     ? rawDesk
-    : rawDesk || "Modeller & Kod";
+    : BEAT_DESCRIPTORS[beat].deskLabel;
   const sourceType =
     typeof body.source_type === "string" && body.source_type.trim()
       ? body.source_type.trim()
@@ -112,6 +109,7 @@ export async function POST(request: Request) {
       name,
       url,
       feed_url: url,
+      beat,
       desk,
       category: desk,
       source_type: sourceType,

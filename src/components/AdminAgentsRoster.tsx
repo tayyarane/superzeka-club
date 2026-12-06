@@ -112,15 +112,18 @@ function getAgentInitials(name: string): string {
 
 const CUSTOM_SENTINEL = "__custom__";
 
-// 9 ana editoryal ajanın kanonik sıralaması
+// 12 ana editoryal ajanın kanonik sıralaması
 const CANONICAL_ORDER = [
   "kaan",
+  "kerem",
   "arda",
   "defne",
   "mert",
   "selin",
   "tarik",
   "tarık",
+  "emre",
+  "zeynep",
   "ipek",
   "ece",
   "bora",

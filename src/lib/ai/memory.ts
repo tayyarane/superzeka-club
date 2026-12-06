@@ -174,9 +174,11 @@ export function formatBeatMemoryContext(matches: BeatMemoryMatch[]): string {
 }
 
 /**
- * Otomatik İç Linkleme (`pgvector`):
- * Benzerliği 0.55–0.84 arasında olan (kopya olmayan ama konuyla anlamlı derecede ilgili)
- * ve veritabanında `status = 'published'` durumundaki en alakalı 1–2 SüperZeka.club makalesini döner.
+ * Otomatik İç Linkleme (`pgvector` + SQL Fallback):
+ * 1) Önce `pgvector` benzerlik aramasıyla 0.45–0.85 aralığındaki (kopya olmayan ama ilgili)
+ *    yayındaki (`published`) en alakalı 1–2 SüperZeka.club makalesini çeker.
+ * 2) pgvector 0 sonuç dönerse (ör. yeni masa veya az arşiv), aynı masadan (yoksa tüm siteden)
+ *    en güncel 2 `published` makaleyi SQL fallback ile aday olarak döndürür.
  */
 export async function getInternalLinkCandidates(
   beat: string,
@@ -186,20 +188,8 @@ export async function getInternalLinkCandidates(
   const supabase = await getSupabaseAdminClient();
   if (!supabase || !beat.trim() || !queryText.trim()) return [];
 
-  const embedding = await createEmbedding(queryText);
-  if (!embedding) return [];
-
-  try {
-    const { data, error } = await supabase.rpc("match_articles_by_beat", {
-      query_embedding: embedding,
-      target_beat: beat,
-      match_count: 8,
-      match_threshold: 0.55,
-    });
-
-    if (error || !Array.isArray(data) || data.length === 0) return [];
-
-    const bandMatches = (data as Record<string, unknown>[])
+  const toMatches = (rows: Record<string, unknown>[], fallbackSim: number): BeatMemoryMatch[] =>
+    rows
       .map((row) => ({
         id: String(row.id ?? ""),
         title: String(row.title ?? "").trim(),
@@ -212,37 +202,92 @@ export async function getInternalLinkCandidates(
               ? row.created_at
               : null,
         similarity:
-          typeof row.similarity === "number" ? Number(row.similarity.toFixed(3)) : 0,
+          typeof row.similarity === "number"
+            ? Number(row.similarity.toFixed(3))
+            : fallbackSim,
       }))
-      .filter(
-        (m) =>
-          m.id &&
-          m.title &&
-          m.slug &&
-          m.id !== excludeArticleId &&
-          m.similarity >= 0.55 &&
-          m.similarity <= 0.84
-      );
+      .filter((m) => m.id && m.title && m.slug && m.id !== excludeArticleId);
 
-    if (bandMatches.length === 0) return [];
+  // 1) pgvector araması (0.45–0.85 bandı)
+  try {
+    const embedding = await createEmbedding(queryText);
+    if (embedding) {
+      const { data, error } = await supabase.rpc("match_articles_by_beat", {
+        query_embedding: embedding,
+        target_beat: beat,
+        match_count: 8,
+        match_threshold: 0.45,
+      });
 
-    // Yalnızca yayındaki (`published`) makalelere iç link ver (kırık link olmasın)
-    const ids = bandMatches.map((m) => m.id);
-    const { data: pubRows } = await supabase
-      .from("articles")
-      .select("id, section")
-      .in("id", ids)
-      .eq("status", "published");
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const bandMatches = toMatches(data as Record<string, unknown>[], 0.5).filter(
+          (m) => m.similarity >= 0.45 && m.similarity <= 0.85
+        );
 
-    const publishedIds = new Set(
-      ((pubRows ?? []) as Record<string, unknown>[])
-        .filter((r) => r.section !== "atolye")
-        .map((r) => String(r.id ?? ""))
-    );
+        if (bandMatches.length > 0) {
+          const ids = bandMatches.map((m) => m.id);
+          const { data: pubRows } = await supabase
+            .from("articles")
+            .select("id, section")
+            .in("id", ids)
+            .eq("status", "published");
 
-    return bandMatches.filter((m) => publishedIds.has(m.id)).slice(0, 2);
+          const publishedIds = new Set(
+            ((pubRows ?? []) as Record<string, unknown>[])
+              .filter((r) => r.section !== "atolye")
+              .map((r) => String(r.id ?? ""))
+          );
+
+          const verified = bandMatches.filter((m) => publishedIds.has(m.id)).slice(0, 2);
+          if (verified.length > 0) {
+            return verified;
+          }
+        }
+      }
+    }
   } catch (err) {
-    console.warn("[ai/memory] getInternalLinkCandidates uyarısı:", err);
+    console.warn("[ai/memory] getInternalLinkCandidates pgvector uyarısı:", err);
+  }
+
+  // 2) SQL Fallback: Aynı masadan en güncel 2 yayındaki makale
+  try {
+    const { data: sameBeatRows } = await supabase
+      .from("articles")
+      .select("id, title, slug, summary, subtitle, published_at, created_at")
+      .eq("status", "published")
+      .eq("section", "nabiz")
+      .eq("beat", beat)
+      .order("published_at", { ascending: false })
+      .limit(4);
+
+    const sameBeat = toMatches((sameBeatRows ?? []) as Record<string, unknown>[], 0.46).slice(
+      0,
+      2
+    );
+    if (sameBeat.length >= 2) {
+      return sameBeat;
+    }
+
+    // 3) Site geneli SQL Fallback: Eksik kalanı tüm siteden en güncel yayındaki makalelerle tamamla
+    const { data: globalRows } = await supabase
+      .from("articles")
+      .select("id, title, slug, summary, subtitle, published_at, created_at")
+      .eq("status", "published")
+      .eq("section", "nabiz")
+      .order("published_at", { ascending: false })
+      .limit(6);
+
+    const seen = new Set(sameBeat.map((m) => m.id));
+    const merged = [...sameBeat];
+    for (const item of toMatches((globalRows ?? []) as Record<string, unknown>[], 0.45)) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+      if (merged.length >= 2) break;
+    }
+    return merged;
+  } catch (err) {
+    console.warn("[ai/memory] getInternalLinkCandidates SQL fallback uyarısı:", err);
     return [];
   }
 }

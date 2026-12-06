@@ -37,17 +37,47 @@ export interface DiscoveredToolCandidate {
   isOpenWeights: boolean;
 }
 
+export type GroundingStatusTag =
+  | "aktif"
+  | "atlandi_birincil_yeterli"
+  | `hata:${string}`;
+
+/**
+ * Kerem'in 5 Kutulu Kilitli Araştırma Dosyası (Dossier):
+ * - box1_facts_chronology      : Ham gerçekler, aktörler, tarih (yorum sıfır)
+ * - box2_verified_numbers      : Kaynakta birebir geçen sayılar veya kilitli "VERİ YOK"
+ * - box3_mechanism_constraints : Teknik/stratejik mekanizma ve kaynakta geçen somut kısıtlar
+ * - box4_primary_links         : Doğrulanmış, paywallsız birincil URL havuzu
+ * - box5_official_media        : Yalnızca birincil kaynaklardan alınan telifsiz resmi görseller
+ */
 export interface ResearchDossier {
+  researcher: "kerem";
   topicTitle: string;
   originalUrl: string;
   originalSourceName: string;
   isOriginalTier1Primary: boolean;
   fetchedPrimaryUrls: string[];
+  filteredGarbageUrls: string[];
+
+  // 5 Zorunlu Kilitli Kutu
+  box1_facts_chronology: string[];
+  box2_verified_numbers: string[] | "VERİ YOK";
+  box3_mechanism_constraints: string[];
+  box4_primary_links: PrimaryLink[];
+  box5_official_media: PrimaryMediaAsset[];
+
+  // Kill Switch Metriği (<600 karakter ise haber yazılmadan öldürülür)
+  totalVerifiedChars: number;
+  killedByInsufficientSources: boolean;
+  killReason: string | null;
+
+  // Geriye dönük ve kolay erişim alanları
   primaryLinks: PrimaryLink[];
   youtubeDemoUrl: string | null;
   officialMedia: PrimaryMediaAsset[];
   primarySourceExcerpt: string;
   groundingUsed: boolean;
+  groundingStatus: GroundingStatusTag;
   groundingModel: string | null;
   groundingError: string | null;
   groundingSummary: string;
@@ -71,10 +101,33 @@ export interface ResearchTopicInput {
   editorial_angle?: string;
 }
 
+export const KEREM_MIN_VERIFIED_CHARS = 600;
+const MIN_READABLE_PAGE_CHARS = 300;
 const FETCH_TIMEOUT_MS = 12_000;
 const GROUNDING_TIMEOUT_MS = 45_000;
 const MAX_HTML_BYTES = 1_500_000;
-const MAX_PRIMARY_EXCERPT_CHARS = 6_500;
+const MAX_PRIMARY_EXCERPT_CHARS = 7_500;
+
+/**
+ * Paywall, oturum yönlendirme ve çöp URL kalıpları — Kerem bunları kesinlikle eler.
+ */
+const PAYWALL_AND_GARBAGE_URL_PATTERNS = [
+  /(^|[./-])idp\./i,
+  /\/transit(\/|\?|$)/i,
+  /[?&]redirect_uri=/i,
+  /\/(login|signin|sign-in|signup|sign-up|register|subscribe|subscription|paywall|checkout|pricing|oauth|sso|consent|account|privacy|terms|cookie|contact|about|careers|jobs|advertise|newsletter|author|tag|category|search)\b/i,
+  /\.(css|js|ico|svg|woff2?|ttf|eot|xml|json|rss|atom|zip|tar|gz|dmg|exe)(\?|$)/i,
+];
+
+const PAYWALL_TEXT_SIGNALS = [
+  "subscribe to continue reading",
+  "already a subscriber? sign in",
+  "create a free account to continue",
+  "please enable javascript to view",
+  "access to this page has been denied",
+  "verify you are human",
+  "checking your browser before accessing",
+];
 
 /**
  * Üçüncü parti haber/basın/toplayıcı alan adları — TELİF KURALI GEREĞİ bu alan adlarından
@@ -110,6 +163,11 @@ const THIRD_PARTY_PRESS_DOMAINS = [
   "siliconangle.com",
   "theregister.com",
   "tomshardware.com",
+  "servethehome.com",
+  "petapixel.com",
+  "80.lv",
+  "blendernation.com",
+  "therobotreport.com",
   "9to5mac.com",
   "9to5google.com",
   "macrumors.com",
@@ -152,7 +210,7 @@ const THIRD_PARTY_PRESS_DOMAINS = [
 ];
 
 /**
- * Tier 1 resmi yapay zeka laboratuvarları, araştırma kurumları ve açık kaynak barındırıcıları.
+ * Tier 1 resmi yapay zeka laboratuvarları, donanım/robotik üreticileri, politika kurumları ve açık kaynak barındırıcıları.
  */
 const TIER1_PRIMARY_DOMAINS = [
   "openai.com",
@@ -170,6 +228,11 @@ const TIER1_PRIMARY_DOMAINS = [
   "developer.nvidia.com",
   "blogs.nvidia.com",
   "nvidianews.nvidia.com",
+  "amd.com",
+  "rocm.blogs.amd.com",
+  "qualcomm.com",
+  "bostondynamics.com",
+  "figure.ai",
   "microsoft.com",
   "blogs.microsoft.com",
   "azure.microsoft.com",
@@ -196,6 +259,8 @@ const TIER1_PRIMARY_DOMAINS = [
   "stability.ai",
   "bfl.ai",
   "blackforestlabs.ai",
+  "fal.ai",
+  "blog.fal.ai",
   "runwayml.com",
   "elevenlabs.io",
   "midjourney.com",
@@ -212,11 +277,10 @@ const TIER1_PRIMARY_DOMAINS = [
   "mit.edu",
   "berkeley.edu",
   "cmu.edu",
-];
-
-const NON_CONTENT_PATH_PATTERNS = [
-  /\/(login|signin|sign-in|signup|sign-up|register|subscribe|pricing|privacy|terms|cookie|contact|about|careers|jobs|advertise|newsletter|author|tag|category|search)\b/i,
-  /\.(css|js|ico|svg|woff2?|ttf|eot|xml|json|rss|atom|zip|tar|gz|dmg|exe)(\?|$)/i,
+  "eff.org",
+  "oecd.ai",
+  "brookings.edu",
+  "partnershiponai.org",
 ];
 
 const BAD_IMAGE_URL_PATTERNS = [
@@ -254,6 +318,11 @@ function hostMatchesList(host: string, list: string[]): boolean {
   return list.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
+export function isGarbageOrPaywallUrl(rawUrl: string): boolean {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl.trim())) return true;
+  return PAYWALL_AND_GARBAGE_URL_PATTERNS.some((re) => re.test(rawUrl));
+}
+
 export function isThirdPartyPressUrl(rawUrl: string): boolean {
   const host = extractHostname(rawUrl);
   if (!host) return true;
@@ -272,6 +341,7 @@ export function isTier1PrimaryUrl(rawUrl: string): boolean {
  */
 export function isPrimaryMediaAllowedPage(pageUrl: string, imageUrl: string): boolean {
   if (!pageUrl || !imageUrl) return false;
+  if (isGarbageOrPaywallUrl(pageUrl)) return false;
   if (isThirdPartyPressUrl(pageUrl)) return false;
   if (isThirdPartyPressUrl(imageUrl)) return false;
   if (BAD_IMAGE_URL_PATTERNS.some((re) => re.test(imageUrl))) return false;
@@ -287,8 +357,16 @@ function resolveAbsoluteUrl(href: string, baseUrl: string): string | null {
     const resolved = new URL(trimmed, baseUrl);
     if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
     resolved.hash = "";
-    // Tracking parametrelerini temizle
-    for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "fbclid", "gclid"]) {
+    for (const key of [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content",
+      "ref",
+      "fbclid",
+      "gclid",
+    ]) {
       resolved.searchParams.delete(key);
     }
     return resolved.toString();
@@ -298,9 +376,9 @@ function resolveAbsoluteUrl(href: string, baseUrl: string): string | null {
 }
 
 function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: number } | null {
+  if (isGarbageOrPaywallUrl(url)) return null;
   const host = extractHostname(url);
   if (!host) return null;
-  if (NON_CONTENT_PATH_PATTERNS.some((re) => re.test(url))) return null;
 
   if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
     if (/(\/watch\?v=|youtu\.be\/|\/shorts\/|\/live\/)/i.test(url)) {
@@ -314,8 +392,12 @@ function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: nu
   if (host === "github.com") {
     const pathname = new URL(url).pathname.replace(/^\/+|\/+$/g, "");
     const segs = pathname.split("/").filter(Boolean);
-    // En az org/repo formatı olsun (örn. github.com/owner/repo)
-    if (segs.length >= 2 && !["topics", "explore", "features", "pricing", "login", "sponsors", "orgs"].includes(segs[0])) {
+    if (
+      segs.length >= 2 &&
+      !["topics", "explore", "features", "pricing", "login", "sponsors", "orgs"].includes(
+        segs[0]
+      )
+    ) {
       return { kind: "github", priority: 100 };
     }
     return null;
@@ -360,6 +442,15 @@ function cleanText(raw: string): string {
     .trim();
 }
 
+function looksLikePaywallOrBotWall(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (text.length < MIN_READABLE_PAGE_CHARS) return true;
+  if (text.length < 900 && PAYWALL_TEXT_SIGNALS.some((sig) => lower.includes(sig))) {
+    return true;
+  }
+  return false;
+}
+
 interface ParsedPageResult {
   url: string;
   finalUrl: string;
@@ -371,14 +462,20 @@ interface ParsedPageResult {
 
 async function fetchAndParsePage(
   rawUrl: string,
-  sourceLabelHint?: string
+  sourceLabelHint: string | undefined,
+  filteredGarbageUrls: string[]
 ): Promise<ParsedPageResult | null> {
   if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
-  // PDF yerine arXiv abs/html sayfasına yönlendir
   let targetUrl = rawUrl.trim();
-  const arxivPdfMatch = targetUrl.match(/^https?:\/\/arxiv\.org\/pdf\/(\d{4}\.\d+(?:v\d+)?)(?:\.pdf)?/i);
+  const arxivPdfMatch = targetUrl.match(
+    /^https?:\/\/arxiv\.org\/pdf\/(\d{4}\.\d+(?:v\d+)?)(?:\.pdf)?/i
+  );
   if (arxivPdfMatch) {
     targetUrl = `https://arxiv.org/abs/${arxivPdfMatch[1]}`;
+  }
+  if (isGarbageOrPaywallUrl(targetUrl)) {
+    filteredGarbageUrls.push(targetUrl);
+    return null;
   }
   if (/\.(pdf|zip|png|jpg|jpeg|webp|gif|mp4|webm)(\?|$)/i.test(targetUrl)) return null;
 
@@ -392,11 +489,17 @@ async function fetchAndParsePage(
       signal: controller.signal,
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (compatible; SuperZekaClubResearcher/2.1; +https://superzeka.club)",
+          "Mozilla/5.0 (compatible; SuperZekaClubKerem/3.0; +https://superzeka.club)",
         Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
         "Accept-Language": "en-US,en;q=0.9,tr;q=0.8",
       },
     });
+
+    const finalUrl = res.url || targetUrl;
+    if (isGarbageOrPaywallUrl(finalUrl)) {
+      filteredGarbageUrls.push(finalUrl);
+      return null;
+    }
 
     if (!res.ok) return null;
     const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
@@ -404,15 +507,14 @@ async function fetchAndParsePage(
       return null;
     }
 
-    const finalUrl = res.url || targetUrl;
     const html = (await res.text()).slice(0, MAX_HTML_BYTES);
-    if (html.length < 250) return null;
+    if (html.length < 300) return null;
 
     const { document } = parseHTML(html);
     const pageHost = extractHostname(finalUrl);
     const sourceName = sourceLabelHint?.trim() || pageHost || "Resmi Kaynak";
 
-    // 1) Birincil proje linklerini çıkar (Readability DOM'u değiştirmeden önce)
+    // 1) Paywallsız birincil proje linklerini ayıkla
     const linkMap = new Map<string, PrimaryLink & { priority: number }>();
     const anchors = Array.from(document.querySelectorAll("a[href]"));
 
@@ -420,9 +522,9 @@ async function fetchAndParsePage(
       const href = anchor.getAttribute("href") ?? "";
       const absUrl = resolveAbsoluteUrl(href, finalUrl);
       if (!absUrl || absUrl === finalUrl) continue;
+      if (isGarbageOrPaywallUrl(absUrl)) continue;
 
       const absHost = extractHostname(absUrl);
-      // Aynı üçüncü parti sitenin kendi iç navigasyon linklerini alma
       if (absHost === pageHost && isThirdPartyPressUrl(finalUrl)) continue;
 
       const classified = classifyPrimaryLink(absUrl);
@@ -448,7 +550,7 @@ async function fetchAndParsePage(
       }
     }
 
-    // 2) Resmi medya çıkarımı — YALNIZCA birincil kaynak sayfalarından (3. parti basın kesinlikle yasak!)
+    // 2) Resmi medya çıkarımı — YALNIZCA birincil kaynak sayfalarından (3. parti basın ASLA değil)
     const media: PrimaryMediaAsset[] = [];
     const seenImgUrls = new Set<string>();
 
@@ -462,18 +564,17 @@ async function fetchAndParsePage(
         const absImg = resolveAbsoluteUrl(rawImg, finalUrl);
         if (!absImg || seenImgUrls.has(absImg)) return;
         if (!isPrimaryMediaAllowedPage(finalUrl, absImg)) return;
-        // GitHub repo'larında otomatik opengraph avatar kartlarını yalnızca alternatif yoksa kullan
         seenImgUrls.add(absImg);
         media.push({
           imageUrl: absImg,
-          caption: caption.replace(/\s+/g, " ").trim().slice(0, 180) || `${sourceName} resmi görseli`,
+          caption:
+            caption.replace(/\s+/g, " ").trim().slice(0, 180) || `${sourceName} resmi görseli`,
           sourceName,
           sourceUrl: finalUrl,
           isOfficialHero,
         });
       };
 
-      // og:image / twitter:image
       const ogImage =
         document.querySelector('meta[property="og:image"]')?.getAttribute("content") ??
         document.querySelector('meta[name="twitter:image"]')?.getAttribute("content") ??
@@ -483,7 +584,6 @@ async function fetchAndParsePage(
         document.querySelector("title")?.textContent ??
         sourceName;
 
-      // arXiv/GitHub avatar gibi jenerik og:image'ları filtrele; resmi blog/proje hero'ları koru
       if (
         ogImage &&
         !/opengraph\.githubassets\.com/i.test(ogImage) &&
@@ -492,7 +592,6 @@ async function fetchAndParsePage(
         addMediaCandidate(ogImage, `${ogTitle} — Resmi Lansman Görseli`, true);
       }
 
-      // <figure> ve ana içerik <img> etiketleri (grafik/diyagram/benchmark)
       const imgNodes = Array.from(
         document.querySelectorAll("article img, main img, figure img, .markdown-body img")
       ).slice(0, 25);
@@ -522,7 +621,7 @@ async function fetchAndParsePage(
       }
     }
 
-    // 3) Readability ile temiz ana metin çıkar
+    // 3) Readability ana metin (<300 krk veya paywall duvarı ise reddet)
     const reader = new Readability(document as unknown as Document);
     const article = reader.parse();
     const extractedTitle = (
@@ -531,6 +630,11 @@ async function fetchAndParsePage(
       ""
     ).trim();
     const bodyText = cleanText(article?.textContent ?? "");
+
+    if (looksLikePaywallOrBotWall(bodyText)) {
+      filteredGarbageUrls.push(`${finalUrl} (metin<300 veya paywall)`);
+      return null;
+    }
 
     return {
       url: targetUrl,
@@ -542,7 +646,7 @@ async function fetchAndParsePage(
     };
   } catch (err) {
     console.warn(
-      `[researcher] Sayfa okunamadı (${targetUrl}): ${
+      `[kerem/researcher] Sayfa okunamadı (${targetUrl}): ${
         err instanceof Error ? err.message : "hata"
       }`
     );
@@ -568,7 +672,8 @@ interface GeminiGroundingApiResponse {
 
 interface GroundingParsedPayload {
   summary?: string;
-  benchmarks_and_numbers?: string[];
+  facts_chronology?: string[];
+  benchmarks_and_numbers?: string[] | string;
   technical_methodology?: string[];
   limitations_and_risks?: string[];
   official_urls?: string[];
@@ -604,9 +709,19 @@ function normalizeToolPricing(
   return "Freemium";
 }
 
+function compactReasonSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 36) || "unknown";
+}
+
 /**
- * Mevcut GEMINI_API_KEY ile Gemini Google Search Grounding (`tools: [{ google_search: {} }]`)
- * çalıştırır. Kota/model/ağ hatasında ASLA pipeline'ı kırmaz; null + hata notu döner.
+ * Kerem Canlı Web Taraması — Gemini Google Search Grounding (`tools: [{ google_search: {} }]`).
+ * Geçerli kararlı modeller: `gemini-2.5-flash` (birincil) -> `gemini-2.0-flash` (yedek).
+ * Var olmayan `gemini-3.5-*` model adları kesinlikle kullanılmaz.
+ * Sonuç etiketi: `aktif` veya `hata:<http_status>:<kısa_sebep>`.
  */
 async function runGeminiWebGrounding(params: {
   topicTitle: string;
@@ -616,9 +731,11 @@ async function runGeminiWebGrounding(params: {
   knownLinks: string[];
 }): Promise<{
   ok: boolean;
+  statusTag: GroundingStatusTag;
   model: string | null;
   error: string | null;
   summary: string;
+  factsChronology: string[];
   benchmarksAndNumbers: string[];
   technicalMethodology: string[];
   limitationsAndRisks: string[];
@@ -630,9 +747,11 @@ async function runGeminiWebGrounding(params: {
   if (!apiKey) {
     return {
       ok: false,
+      statusTag: "hata:0:missing_gemini_api_key",
       model: null,
-      error: "GEMINI_API_KEY tanımlı değil; grounding atlandı.",
+      error: "GEMINI_API_KEY tanımlı değil.",
       summary: "",
+      factsChronology: [],
       benchmarksAndNumbers: [],
       technicalMethodology: [],
       limitationsAndRisks: [],
@@ -648,38 +767,39 @@ async function runGeminiWebGrounding(params: {
       [
         customGroundingModel?.trim() || "",
         "gemini-2.5-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-      ].filter(Boolean)
+        "gemini-2.0-flash",
+      ].filter((m) => m.length > 0 && !m.toLowerCase().startsWith("gemini-3.5-"))
     )
   );
 
-  const prompt = `Sen SüperZeka.club'ın teknik araştırma uzmanısın. Google Search kullanarak aşağıdaki yapay zeka/teknoloji haberinin BİRİNCİL verilerini doğrula ve eksiklerini tamamla.
+  const prompt = `Sen Kerem, SüperZeka.club Saha ve Belge Araştırma Şefisin. Google Search kullanarak aşağıdaki haberin BİRİNCİL verilerini topla ve 5 kutulu Kilitli Dossier'a malzeme çıkar. Yorum yapma, uydurma yapma.
 
 HABER BAŞLIĞI: ${params.topicTitle}
 KAYNAK: ${params.sourceName} (${params.originalUrl})
-MEVCUT ÖZET: ${params.existingSummary.slice(0, 700)}
+MEVCUT ÖZET: ${params.existingSummary.slice(0, 750)}
 BİLİNEN LİNKLER: ${params.knownLinks.slice(0, 5).join(", ") || "Yok"}
 
-ARAŞTIRMA GÖREVİ:
-1. Projenin resmi web sitesi, resmi duyuru blogu, GitHub deposu, arXiv/alphaXiv makalesi veya Hugging Face sayfasını bul.
-2. Somut benchmark skorlarını, liderlik tablosu karşılaştırmalarını, parametre/bağlam uzunluğu/fiyat/hız gibi gerçek sayıları çıkar (uydurma yok!).
-3. Teknik metodoloji / mimari çalışma prensibini ve bilinen kısıtları, donanım gereksinimlerini veya tartışmalı yönleri özetle.
-4. Varsa resmi YouTube demo videosunu bul.
-5. Haberde somut, yeni bir AI aracı/modeli/platformu tanıtılıyorsa "candidate_tool" alanını doldur, yoksa null bırak.
+KURALLAR:
+1. "facts_chronology": Yalnızca doğrulanmış ham gerçekler, aktörler ve tarihler (yorum sıfır).
+2. "benchmarks_and_numbers": Kaynakta birebir geçen benchmark, parametre, fiyat, VRAM, watt, gecikme, yüzde ve karşılaştırma sayıları. Kaynakta somut sayısal veri/karşılaştırma YOKSA boş dizi [] dön (ASLA uydurma!).
+3. "technical_methodology" ve "limitations_and_risks": Teknik/stratejik çalışma mekanizması ve kaynakta belirtilen gerçek kısıtlar.
+4. "official_urls": Paywall/login içermeyen resmi site, duyuru blogu, GitHub, arXiv/alphaXiv veya Hugging Face URL'leri.
+5. "candidate_tool": Yalnızca haberde somut yeni bir AI aracı/modeli/platformu tanıtılıyorsa doldur, yoksa null dön.
 
-YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
+YALNIZCA geçerli JSON döndür:
 {
   "summary": "Türkçe 3-4 cümlelik somut araştırma özeti",
-  "benchmarks_and_numbers": ["Somut sayı/benchmark 1", "Somut sayı/benchmark 2"],
-  "technical_methodology": ["Mimari/yöntem bulgusu 1", "Mimari/yöntem bulgusu 2"],
-  "limitations_and_risks": ["Kısıt/risk/maliyet bulgusu 1", "Kısıt/risk/maliyet bulgusu 2"],
+  "facts_chronology": ["Somut olgu/tarih 1", "Somut olgu/tarih 2"],
+  "benchmarks_and_numbers": ["Somut sayı/benchmark 1"],
+  "technical_methodology": ["Mekanizma 1"],
+  "limitations_and_risks": ["Kısıt/risk 1"],
   "official_urls": ["https://..."],
   "youtube_demo_url": null,
   "candidate_tool": null
 }`;
 
-  let lastError = "Grounding başarısız.";
+  let lastStatus = 0;
+  let lastError = "grounding_failed";
 
   for (const model of modelCandidates) {
     const controller = new AbortController();
@@ -700,7 +820,7 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           tools: [{ google_search: {} }],
           generationConfig: {
-            temperature: 0.2,
+            temperature: 0.15,
             maxOutputTokens: 2048,
           },
         }),
@@ -708,8 +828,9 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
 
       const payload = (await res.json().catch(() => ({}))) as GeminiGroundingApiResponse;
       if (!res.ok || payload.error) {
-        lastError = payload.error?.message || `HTTP ${res.status} (${model})`;
-        console.warn(`[researcher] Gemini Grounding (${model}) başarısız: ${lastError}`);
+        lastStatus = res.status;
+        lastError = payload.error?.message || `http_${res.status}`;
+        console.warn(`[kerem/grounding] (${model}) HTTP ${res.status}: ${lastError}`);
         continue;
       }
 
@@ -726,13 +847,18 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
           .join("")
           .trim();
 
-      // Grounding chunk'larından gerçek web URL'lerini topla
       const chunkUrls = (candidate?.groundingMetadata?.groundingChunks ?? [])
         .map((c) => c.web?.uri?.trim() ?? "")
-        .filter((u) => /^https?:\/\//i.test(u) && !u.includes("vertexaisearch.cloud.google.com"));
+        .filter(
+          (u) =>
+            /^https?:\/\//i.test(u) &&
+            !u.includes("vertexaisearch.cloud.google.com") &&
+            !isGarbageOrPaywallUrl(u)
+        );
 
       if (!rawText) {
-        lastError = `Gemini Grounding (${model}) boş yanıt döndürdü.`;
+        lastStatus = 200;
+        lastError = "empty_response";
         continue;
       }
 
@@ -740,7 +866,6 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
       try {
         parsed = JSON.parse(cleanJsonPayload(rawText)) as GroundingParsedPayload;
       } catch {
-        // JSON formatına tam uymasa bile düz metni özet olarak kurtar
         parsed = {
           summary: rawText.slice(0, 1200),
           official_urls: chunkUrls,
@@ -751,13 +876,23 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
         Array.isArray(arr)
           ? arr
               .filter((x): x is string => typeof x === "string" && x.trim().length > 4)
-              .map((x) => x.trim().slice(0, 260))
-              .slice(0, 8)
+              .map((x) => x.trim().slice(0, 280))
+              .slice(0, 10)
           : [];
+
+      const rawBenchmarks =
+        typeof parsed.benchmarks_and_numbers === "string" &&
+        parsed.benchmarks_and_numbers.trim().toUpperCase() === "VERİ YOK"
+          ? []
+          : toStrList(parsed.benchmarks_and_numbers).filter(
+              (b) => !/^veri\s*yok$/i.test(b.trim())
+            );
 
       const officialUrls = Array.from(
         new Set([
-          ...toStrList(parsed.official_urls).filter((u) => /^https?:\/\//i.test(u)),
+          ...toStrList(parsed.official_urls).filter(
+            (u) => /^https?:\/\//i.test(u) && !isGarbageOrPaywallUrl(u)
+          ),
           ...chunkUrls,
         ])
       )
@@ -791,17 +926,17 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
       }
 
       console.log(
-        `[researcher] Gemini Grounding başarılı (${model}) — ${officialUrls.length} resmi URL, ${
-          toStrList(parsed.benchmarks_and_numbers).length
-        } sayısal bulgu.`
+        `[kerem/grounding] aktif (${model}) — ${officialUrls.length} resmi URL, ${rawBenchmarks.length} sayısal veri.`
       );
 
       return {
         ok: true,
+        statusTag: "aktif",
         model,
         error: null,
         summary: typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 1400) : "",
-        benchmarksAndNumbers: toStrList(parsed.benchmarks_and_numbers),
+        factsChronology: toStrList(parsed.facts_chronology),
+        benchmarksAndNumbers: rawBenchmarks,
         technicalMethodology: toStrList(parsed.technical_methodology),
         limitationsAndRisks: toStrList(parsed.limitations_and_risks),
         officialAnnouncementUrls: officialUrls,
@@ -809,8 +944,9 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
         candidateTool,
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : "Grounding ağ/timeout hatası";
-      console.warn(`[researcher] Gemini Grounding (${model}) istisnası: ${lastError}`);
+      lastStatus = 0;
+      lastError = err instanceof Error ? err.message : "network_or_timeout";
+      console.warn(`[kerem/grounding] (${model}) istisna: ${lastError}`);
     } finally {
       clearTimeout(timer);
     }
@@ -818,9 +954,11 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
 
   return {
     ok: false,
+    statusTag: `hata:${lastStatus}:${compactReasonSlug(lastError)}`,
     model: null,
     error: lastError,
     summary: "",
+    factsChronology: [],
     benchmarksAndNumbers: [],
     technicalMethodology: [],
     limitationsAndRisks: [],
@@ -830,18 +968,45 @@ YALNIZCA aşağıdaki JSON formatında yanıt ver (başka açıklama yazma):
   };
 }
 
+function extractNumericEvidenceSentences(text: string): string[] {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter((s) => s.length >= 28 && s.length <= 260);
+
+  const numericPattern =
+    /\b\d+(?:[.,]\d+)?\s*(%|ms|s\b|gb|tb|mb|vram|w\b|kw|mw|gw|tops|tflops|b\b|m\b|k\b|x\b|fps|tok\/s|tokens?|params?|billion|million|\$|usd|eur|₺)/i;
+
+  const hits: string[] = [];
+  const seen = new Set<string>();
+  for (const s of sentences) {
+    if (!numericPattern.test(s)) continue;
+    const key = s.toLowerCase().slice(0, 80);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    hits.push(s);
+    if (hits.length >= 8) break;
+  }
+  return hits;
+}
+
 function hasStrongNumericSignals(text: string): boolean {
-  const matches = text.match(/\b(\d+(?:[.,]\d+)?\s*(%|ms|gb|tb|mb|b|m|k|x|fps|tok\/s|tokens?|\$))/gi);
+  const matches = text.match(
+    /\b(\d+(?:[.,]\d+)?\s*(%|ms|gb|tb|mb|b|m|k|x|fps|tok\/s|tokens?|\$|w\b|tops))/gi
+  );
   return (matches?.length ?? 0) >= 4;
 }
 
 /**
- * Web Taramalı Araştırma Ajanı (`research_topic` motoru):
- * 1) Kaynak HTML'i okuyup birincil proje linklerini (GitHub, arXiv, alphaXiv, HF, resmi site, YouTube) çıkarır.
- * 2) En alakalı 2 birincil sayfayı 1-adım takip ederek Readability ile okur.
- * 3) Tier 1 resmi duyuru değilse veya benchmark/sayısal veri zayıfsa mevcut GEMINI_API_KEY ile
- *    Gemini Google Search Grounding çalıştırır (hata durumunda zarifçe link takibiyle devam eder).
- * 4) Yalnızca birincil kaynaklardan (3. parti basın ASLA değil) resmi medya URL'lerini toplar.
+ * Kerem — Saha & Belge Araştırma Şefi (`research_topic` motoru):
+ * 1) Paywall / login / idp / <300 karakter çöp sayfaları eler.
+ * 2) Kaynak HTML'den birincil proje linklerini çıkarıp en alakalı 2 birincil sayfayı 1-adım takip eder.
+ * 3) Gerekirse Gemini Google Search Grounding (`gemini-2.5-flash` -> `gemini-2.0-flash`) çalıştırır
+ *    ve sonucu `aktif` | `atlandi_birincil_yeterli` | `hata:<status>:<sebep>` olarak loglar.
+ * 4) 5 Kutulu Kilitli Araştırma Dosyası (Dossier) çıkarır; `box2_verified_numbers` sayısal veri
+ *    bulunamazsa açıkça `"VERİ YOK"` olarak kilitlenir.
+ * 5) Kill Switch: Toplam doğrulanmış birincil içerik + grounding özeti `<600` karakterse
+ *    `killedByInsufficientSources = true` döner; haber yazılmadan öldürülür.
  */
 export async function researchTopic(
   input: ResearchTopicInput
@@ -852,6 +1017,7 @@ export async function researchTopic(
     isTier1PrimaryUrl(originalUrl) || (input.tier === 1 && !isThirdPartyPressUrl(originalUrl));
 
   const fetchedPrimaryUrls: string[] = [];
+  const filteredGarbageUrls: string[] = [];
   const excerptBlocks: string[] = [];
   const primaryLinkMap = new Map<string, PrimaryLink & { priority: number }>();
   const officialMediaMap = new Map<string, PrimaryMediaAsset>();
@@ -859,8 +1025,9 @@ export async function researchTopic(
 
   const mergeLinks = (links: Array<PrimaryLink & { priority: number }>) => {
     for (const link of links) {
-      if (link.kind === "youtube") {
-        if (!youtubeDemoUrl) youtubeDemoUrl = link.url;
+      if (isGarbageOrPaywallUrl(link.url)) continue;
+      if (link.kind === "youtube" && !youtubeDemoUrl) {
+        youtubeDemoUrl = link.url;
       }
       const prev = primaryLinkMap.get(link.url);
       if (!prev || link.priority > prev.priority) {
@@ -877,7 +1044,7 @@ export async function researchTopic(
     }
   };
 
-  // A) Orijinal haber sayfasını (+ varsa kümedeki en yüksek öncelikli 1 ek kaynağı) parse et
+  // A) Orijinal sayfa + varsa kümedeki en yüksek öncelikli 1 ek kaynağı parse et
   const seedUrls = Array.from(
     new Set([
       ...(originalUrl ? [originalUrl] : []),
@@ -889,7 +1056,7 @@ export async function researchTopic(
 
   const seedPages = await Promise.all(
     seedUrls.map((u, idx) =>
-      fetchAndParsePage(u, idx === 0 ? originalSourceName : undefined)
+      fetchAndParsePage(u, idx === 0 ? originalSourceName : undefined, filteredGarbageUrls)
     )
   );
 
@@ -898,15 +1065,25 @@ export async function researchTopic(
     fetchedPrimaryUrls.push(page.finalUrl);
     mergeLinks(page.links);
     mergeMedia(page.media);
-
-    if (page.text.length >= 160) {
-      excerptBlocks.push(
-        `[KAYNAK SAYFA: ${page.finalUrl}]\n${page.title ? `Başlık: ${page.title}\n` : ""}${page.text.slice(0, 2400)}`
-      );
+    if (!isThirdPartyPressUrl(page.finalUrl)) {
+      const classified = classifyPrimaryLink(page.finalUrl);
+      if (classified) {
+        mergeLinks([
+          {
+            label: page.title.slice(0, 80) || originalSourceName,
+            url: page.finalUrl,
+            kind: classified.kind,
+            priority: classified.priority + 15,
+          },
+        ]);
+      }
     }
+    excerptBlocks.push(
+      `[KAYNAK SAYFA: ${page.finalUrl}]\n${page.title ? `Başlık: ${page.title}\n` : ""}${page.text.slice(0, 2600)}`
+    );
   }
 
-  // B) 1-Adım Birincil Kaynak Takibi: En alakalı 2 birincil proje sayfasını doğrudan oku
+  // B) 1-Adım Birincil Kaynak Takibi (en alakalı 2 birincil proje sayfası)
   const alreadyFetched = new Set(
     [...seedUrls, ...fetchedPrimaryUrls].map((u) => u.replace(/\/+$/, "").toLowerCase())
   );
@@ -920,49 +1097,39 @@ export async function researchTopic(
   let hopsRead = 0;
   for (const candidate of hopCandidates) {
     if (hopsRead >= 2) break;
-    const hopped = await fetchAndParsePage(candidate.url, candidate.label);
+    const hopped = await fetchAndParsePage(candidate.url, candidate.label, filteredGarbageUrls);
     if (!hopped) continue;
 
     hopsRead += 1;
     fetchedPrimaryUrls.push(hopped.finalUrl);
     mergeMedia(hopped.media);
-
-    // Birincil sayfadaki YouTube demo / GitHub / arXiv linklerini de ekle
     mergeLinks(
       hopped.links.filter((l) =>
         ["github", "arxiv", "alphaxiv", "huggingface", "youtube"].includes(l.kind)
       )
     );
 
-    if (hopped.text.length >= 140) {
-      excerptBlocks.push(
-        `[BİRİNCİL KAYNAK TAKİBİ (${candidate.kind.toUpperCase()}): ${hopped.finalUrl}]\n${
-          hopped.title ? `Başlık: ${hopped.title}\n` : ""
-        }${hopped.text.slice(0, 2600)}`
-      );
-    }
+    excerptBlocks.push(
+      `[BİRİNCİL KAYNAK TAKİBİ (${candidate.kind.toUpperCase()}): ${hopped.finalUrl}]\n${
+        hopped.title ? `Başlık: ${hopped.title}\n` : ""
+      }${hopped.text.slice(0, 2600)}`
+    );
   }
 
-  let combinedExcerpt = excerptBlocks.join("\n\n---\n\n");
-  if (!combinedExcerpt.trim()) {
-    const fallbackSummaries = [
-      ...(input.summary ? [`${originalSourceName}: ${input.summary}`] : []),
-      ...(Array.isArray(input.combined_summaries) ? input.combined_summaries : []),
-    ];
-    combinedExcerpt = fallbackSummaries.join("\n\n");
-  }
+  let verifiedReadableExcerpt = excerptBlocks.join("\n\n---\n\n");
 
   // C) Canlı Web Taraması (Gemini Google Search Grounding)
-  // Kaynak Tier 1 resmi duyuru değilse VEYA elde edilen birincil metin/sayısal veri zayıfsa çalıştır.
   const shouldRunGrounding =
     !isOriginalTier1Primary ||
-    combinedExcerpt.length < 2200 ||
-    !hasStrongNumericSignals(combinedExcerpt);
+    verifiedReadableExcerpt.length < 2200 ||
+    !hasStrongNumericSignals(verifiedReadableExcerpt);
 
   let groundingUsed = false;
+  let groundingStatus: GroundingStatusTag = "atlandi_birincil_yeterli";
   let groundingModel: string | null = null;
   let groundingError: string | null = null;
   let groundingSummary = "";
+  let factsChronology: string[] = [];
   let benchmarksAndNumbers: string[] = [];
   let technicalMethodology: string[] = [];
   let limitationsAndRisks: string[] = [];
@@ -974,14 +1141,16 @@ export async function researchTopic(
       topicTitle: input.title,
       sourceName: originalSourceName,
       originalUrl,
-      existingSummary: `${input.summary ?? ""}\n${combinedExcerpt.slice(0, 900)}`,
+      existingSummary: `${input.summary ?? ""}\n${verifiedReadableExcerpt.slice(0, 900)}`,
       knownLinks: Array.from(primaryLinkMap.keys()),
     });
 
     groundingUsed = grounding.ok;
+    groundingStatus = grounding.statusTag;
     groundingModel = grounding.model;
     groundingError = grounding.error;
     groundingSummary = grounding.summary;
+    factsChronology = grounding.factsChronology;
     benchmarksAndNumbers = grounding.benchmarksAndNumbers;
     technicalMethodology = grounding.technicalMethodology;
     limitationsAndRisks = grounding.limitationsAndRisks;
@@ -992,7 +1161,6 @@ export async function researchTopic(
       youtubeDemoUrl = grounding.youtubeDemoUrl;
     }
 
-    // Grounding'in bulduğu yeni resmi URL'leri primaryLinks'e ekle ve henüz medya yoksa ilk resmi sayfadan medya dene
     for (const gUrl of grounding.officialAnnouncementUrls) {
       const classified = classifyPrimaryLink(gUrl);
       if (classified && !primaryLinkMap.has(gUrl)) {
@@ -1005,45 +1173,112 @@ export async function researchTopic(
       }
     }
 
-    if (officialMediaMap.size === 0 && grounding.officialAnnouncementUrls.length > 0) {
+    // Grounding'in bulduğu ilk resmi sayfadan ek tam metin ve medya dene
+    if (grounding.officialAnnouncementUrls.length > 0) {
       const firstOfficial = grounding.officialAnnouncementUrls.find(
         (u) => !alreadyFetched.has(u.replace(/\/+$/, "").toLowerCase())
       );
       if (firstOfficial) {
-        const officialPage = await fetchAndParsePage(firstOfficial);
+        const officialPage = await fetchAndParsePage(
+          firstOfficial,
+          undefined,
+          filteredGarbageUrls
+        );
         if (officialPage) {
           fetchedPrimaryUrls.push(officialPage.finalUrl);
           mergeMedia(officialPage.media);
-          if (officialPage.text.length >= 160 && combinedExcerpt.length < MAX_PRIMARY_EXCERPT_CHARS) {
-            combinedExcerpt = `${combinedExcerpt}\n\n---\n\n[GROUNDING RESMİ SAYFA: ${officialPage.finalUrl}]\n${officialPage.text.slice(0, 2000)}`;
-          }
+          verifiedReadableExcerpt = [
+            verifiedReadableExcerpt,
+            `[GROUNDING RESMİ SAYFA: ${officialPage.finalUrl}]\n${officialPage.text.slice(0, 2200)}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n---\n\n");
         }
       }
     }
   }
 
-  const finalPrimaryLinks: PrimaryLink[] = Array.from(primaryLinkMap.values())
+  // D) Kill Switch Kontrolü: Doğrulanmış birincil içerik + grounding özeti < 600 karakterse ÖLDÜR
+  const totalVerifiedChars =
+    verifiedReadableExcerpt.trim().length +
+    groundingSummary.trim().length +
+    factsChronology.join(" ").length +
+    benchmarksAndNumbers.join(" ").length +
+    technicalMethodology.join(" ").length;
+
+  const killedByInsufficientSources = totalVerifiedChars < KEREM_MIN_VERIFIED_CHARS;
+  const killReason = killedByInsufficientSources
+    ? `Kerem: yetersiz birincil kaynak (${totalVerifiedChars} < ${KEREM_MIN_VERIFIED_CHARS} krk; grounding=${groundingStatus}, elenen=${filteredGarbageUrls.length}), haber yazılmadan iptal edildi.`
+    : null;
+
+  // E) 5 Kutulu Kilitli Dossier Derlemesi
+  const excerptNumericHits = extractNumericEvidenceSentences(verifiedReadableExcerpt);
+  const mergedNumbers = Array.from(
+    new Set([...benchmarksAndNumbers, ...excerptNumericHits])
+  ).slice(0, 10);
+
+  const box1Facts =
+    factsChronology.length > 0
+      ? factsChronology
+      : [
+          `Haber Başlığı: ${input.title}`,
+          `Kaynak: ${originalSourceName}${originalUrl ? ` (${originalUrl})` : ""}`,
+          ...(groundingSummary ? [groundingSummary] : []),
+        ];
+
+  const box2VerifiedNumbers: string[] | "VERİ YOK" =
+    mergedNumbers.length > 0 ? mergedNumbers : "VERİ YOK";
+
+  const box3MechanismConstraints = Array.from(
+    new Set([
+      ...technicalMethodology.map((m) => `Mekanizma: ${m}`),
+      ...limitationsAndRisks.map((l) => `Kısıt/Risk: ${l}`),
+    ])
+  ).slice(0, 10);
+
+  const box4PrimaryLinks: PrimaryLink[] = Array.from(primaryLinkMap.values())
+    .filter((l) => !isGarbageOrPaywallUrl(l.url))
     .sort((a, b) => b.priority - a.priority)
     .slice(0, 6)
     .map(({ label, url, kind }) => ({ label, url, kind }));
 
-  const finalOfficialMedia = Array.from(officialMediaMap.values()).slice(0, 3);
+  const box5OfficialMedia: PrimaryMediaAsset[] = Array.from(
+    officialMediaMap.values()
+  ).slice(0, 3);
+
+  const primarySourceExcerpt = verifiedReadableExcerpt
+    .trim()
+    .slice(0, MAX_PRIMARY_EXCERPT_CHARS);
 
   return {
+    researcher: "kerem",
     topicTitle: input.title,
     originalUrl,
     originalSourceName,
     isOriginalTier1Primary,
     fetchedPrimaryUrls: Array.from(new Set(fetchedPrimaryUrls)).slice(0, 6),
-    primaryLinks: finalPrimaryLinks,
+    filteredGarbageUrls: filteredGarbageUrls.slice(0, 8),
+
+    box1_facts_chronology: box1Facts,
+    box2_verified_numbers: box2VerifiedNumbers,
+    box3_mechanism_constraints: box3MechanismConstraints,
+    box4_primary_links: box4PrimaryLinks,
+    box5_official_media: box5OfficialMedia,
+
+    totalVerifiedChars,
+    killedByInsufficientSources,
+    killReason,
+
+    primaryLinks: box4PrimaryLinks,
     youtubeDemoUrl,
-    officialMedia: finalOfficialMedia,
-    primarySourceExcerpt: combinedExcerpt.slice(0, MAX_PRIMARY_EXCERPT_CHARS),
+    officialMedia: box5OfficialMedia,
+    primarySourceExcerpt,
     groundingUsed,
+    groundingStatus,
     groundingModel,
     groundingError,
     groundingSummary,
-    benchmarksAndNumbers,
+    benchmarksAndNumbers: mergedNumbers,
     technicalMethodology,
     limitationsAndRisks,
     officialAnnouncementUrls,

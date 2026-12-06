@@ -30,8 +30,10 @@ interface AdminSourcesTabProps {
 const DESKS = [
   "Modeller & Kod",
   "Medya & Üretim",
-  "Bilim & Eğitim",
-  "Ekonomi & Dizin",
+  "Bilim, Sağlık & Eğitim",
+  "Ekonomi, Ekosistem & Dizin",
+  "Donanım, Robotik & Fiziksel AI",
+  "Politika, Güvenlik, Telif & Toplum",
 ] as const;
 
 const SOURCE_TYPES = [

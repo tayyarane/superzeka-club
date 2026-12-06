@@ -44,8 +44,12 @@ jobs:
           AI_FAST_PRIMARY: ${{ secrets.AI_FAST_PRIMARY }}
           AI_FAST_FALLBACK_1: ${{ secrets.AI_FAST_FALLBACK_1 }}
           AI_FAST_FALLBACK_2: ${{ secrets.AI_FAST_FALLBACK_2 }}
+          AI_REASONING_PRIMARY: ${{ secrets.AI_REASONING_PRIMARY }}
+          AI_REASONING_FALLBACK_1: ${{ secrets.AI_REASONING_FALLBACK_1 }}
+          AI_REASONING_FALLBACK_2: ${{ secrets.AI_REASONING_FALLBACK_2 }}
           AI_WRITER_PRIMARY: ${{ secrets.AI_WRITER_PRIMARY }}
           AI_WRITER_FALLBACK_1: ${{ secrets.AI_WRITER_FALLBACK_1 }}
           AI_WRITER_FALLBACK_2: ${{ secrets.AI_WRITER_FALLBACK_2 }}
+          AI_GROUNDING_MODEL: ${{ secrets.AI_GROUNDING_MODEL }}
           AI_IMAGE_MODEL: ${{ secrets.AI_IMAGE_MODEL }}
         run: npm run newsroom:run

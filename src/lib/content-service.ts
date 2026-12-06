@@ -32,11 +32,14 @@ export const LAUNCH_MANIFESTO_SLUG =
 
 const CANONICAL_ROSTER_ORDER = [
   "kaan",
+  "kerem",
   "arda",
   "defne",
   "mert",
   "selin",
   "tarik",
+  "emre",
+  "zeynep",
   "ipek",
   "ece",
   "bora",
@@ -44,14 +47,17 @@ const CANONICAL_ROSTER_ORDER = [
 
 const DEFAULT_ROSTER_FALLBACK: ArticleAuthor[] = [
   { slug: "kaan", name: "Kaan", role: "Genel Yayın Yönetmeni", desk: "Yayın Yönetimi", avatarUrl: null },
-  { slug: "arda", name: "Arda", role: "Doğrulama & Fact-Check", desk: "Doğrulama", avatarUrl: null },
-  { slug: "defne", name: "Defne", role: "Modeller & Kod Muhabiri", desk: "Modeller & Kod", avatarUrl: null },
-  { slug: "mert", name: "Mert", role: "Medya & Üretim Muhabiri", desk: "Medya & Üretim", avatarUrl: null },
-  { slug: "selin", name: "Selin", role: "Bilim & Eğitim Muhabiri", desk: "Bilim & Eğitim", avatarUrl: null },
-  { slug: "tarik", name: "Tarık", role: "Ekonomi & Dizin Muhabiri", desk: "Ekonomi & Dizin", avatarUrl: null },
-  { slug: "ipek", name: "İpek", role: "Görsel Sanat Yönetmeni", desk: "Görsel Tasarım", avatarUrl: null },
-  { slug: "ece", name: "Ece", role: "Dağıtım & Topluluk Editörü", desk: "Sosyal & Bülten", avatarUrl: null },
-  { slug: "bora", name: "Bora", role: "Nabız & Sosyal Akış Editörü", desk: "Canlı Nabız", avatarUrl: null },
+  { slug: "kerem", name: "Kerem", role: "Saha & Belge Araştırma Şefi", desk: "Araştırma Masası", avatarUrl: null },
+  { slug: "arda", name: "Arda", role: "Fact-Check Denetçisi", desk: "Doğrulama Masası", avatarUrl: null },
+  { slug: "defne", name: "Defne", role: "Modeller & Kod Masası Muhabiri", desk: "Modeller & Kod", avatarUrl: null },
+  { slug: "mert", name: "Mert", role: "Medya & Üretim Masası Muhabiri", desk: "Medya & Üretim", avatarUrl: null },
+  { slug: "selin", name: "Selin", role: "Bilim, Sağlık & Eğitim Masası Muhabiri", desk: "Bilim, Sağlık & Eğitim", avatarUrl: null },
+  { slug: "tarik", name: "Tarık", role: "Ekonomi, Ekosistem & Dizin Masası Analisti", desk: "Ekonomi, Ekosistem & Dizin", avatarUrl: null },
+  { slug: "emre", name: "Emre", role: "Donanım, Robotik & Fiziksel AI Masası", desk: "Donanım, Robotik & Fiziksel AI", avatarUrl: null },
+  { slug: "zeynep", name: "Zeynep", role: "Politika, Güvenlik, Telif & Toplum Masası", desk: "Politika, Güvenlik, Telif & Toplum", avatarUrl: null },
+  { slug: "ipek", name: "İpek", role: "Görsel Yönetmen", desk: "Görsel & Medya", avatarUrl: null },
+  { slug: "ece", name: "Ece", role: "Sosyal Medya & Dağıtım Direktörü", desk: "Dağıtım & Büyüme", avatarUrl: null },
+  { slug: "bora", name: "Bora", role: "Analitik & Büyüme Direktörü", desk: "Analitik & Büyüme", avatarUrl: null },
 ];
 
 type DbRow = Record<string, unknown>;

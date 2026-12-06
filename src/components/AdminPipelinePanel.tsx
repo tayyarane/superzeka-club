@@ -39,14 +39,15 @@ interface AdminPipelinePanelProps {
 }
 
 const JOB_LABELS: Record<string, string> = {
-  scan_sources: "01 / Kaynak Tara (RSS)",
-  fact_check: "02 / Doğrula (Arda)",
-  editor_select: "03 / Seçki (Kaan GYY)",
-  research_topic: "04 / Araştırma Masası (Web + Kaynak)",
-  write_article: "05 / Yazı Üret (Muhabir + Hafıza)",
-  editor_review: "06 / GYY Son Onay (Kaan)",
-  generate_cover_image: "07 / Hibrit Kapak (İpek)",
-  generate_distribution: "08 / Sosyal Dağıtım (Ece)",
+  scan_sources: "01 / Kaynak Tara (RSS + Bora)",
+  fact_check: "02 / Ön Doğrulama (Arda)",
+  editor_select: "03 / Sabah Seçkisi (Kaan GYY)",
+  research_topic: "04 / 5 Kutulu Dossier (Kerem)",
+  write_article: "05 / İhtisas Yazımı (6 Masa)",
+  post_fact_check: "06 / T1–T2 Doğrulama (Arda)",
+  editor_review: "07 / K1–K6 Baskı Onayı (Kaan)",
+  generate_cover_image: "08 / Hibrit Kapak (İpek)",
+  generate_distribution: "09 / Sosyal Dağıtım (Ece)",
 };
 
 function formatTime(raw: string | null): string {

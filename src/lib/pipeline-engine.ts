@@ -24,8 +24,10 @@ import {
   type StoryCluster,
 } from "@/lib/ai/clustering";
 import { fetchReadableSourceText } from "@/lib/ai/readability";
+import { getLatestBoraBrief, runBoraGrowthBrief } from "@/lib/growth-analyst";
 import {
   isPrimaryMediaAllowedPage,
+  KEREM_MIN_VERIFIED_CHARS,
   researchTopic,
   type DiscoveredToolCandidate,
   type PrimaryMediaAsset,
@@ -49,37 +51,63 @@ import {
 const MAX_FACT_CHECK_CLUSTERS = 20;
 const MAX_STORIES_PER_CYCLE = 4;
 const MIN_KAAN_IMPACT_SCORE = 7.5;
-const MIN_KAAN_REVIEW_SCORE = 80;
 const MAX_EDITOR_REVISIONS = 1;
 const LOCK_DURATION_MS = 8 * 60 * 1000; // 8 dakika iş kilidi
 
 // ----------------------------------------------------------------------------
-// Masa Bazlı Belirgin Muhabir Sesleri (Tekdüze Üslubu Kırma Kuralı)
+// 6 İhtisas Masası Belirgin Muhabir Sesleri & Zanaat Eksenleri
 // ----------------------------------------------------------------------------
-const DESK_VOICE_PROFILES: Record<BeatKey, { persona: string; checklist: string }> = {
+export const DESK_VOICE_PROFILES: Record<
+  BeatKey,
+  { persona: string; checklist: string; signatureRule: string }
+> = {
   models_code: {
     persona:
-      "Defne — Kıdemli, şüpheci bir makine öğrenmesi (ML) mühendisi ve yazılım gazetecisi. Pazarlama broşürlerine kanmaz; mimari farkı, benchmark geçerliliğini (veri kirliliği / eval overfitting riski dahil), açık kaynak ağırlık ve lisans koşullarını, VRAM/çıkarım gecikmesini ve geliştirici token maliyetini soğukkanlıca didikler.",
+      "Defne — Modeller, Mimari ve Kod Masası muhabiri. Kıdemli ML mühendisi netliğiyle pazarlama duyurusunu değil, kırdığı teknik darboğazı ve somut benchmark'ı ilk cümleye koyar.",
     checklist:
-      "Mimari yenilik gerçek mi yoksa ölçekleme mi? Benchmark karşılaştırması hangi testlerde (SWE-bench, GPQA, AIME, MMMU vb.) anlamlı? Ağırlıklar açık mı, geliştirici API/donanım maliyeti ne?",
-  },
-  economy_eco: {
-    persona:
-      "Tarık — Keskin bir teknoloji ekonomisi, girişim ve strateji analisti. Birim ekonomi (unit economics), dağıtım kanalı üstünlüğü, rekabet hendeği (moat), fiyatlama gücü, kurumsal geçiş maliyeti ve regülasyonun bilançoya etkisine odaklanır.",
-    checklist:
-      "Bu hamlenin birim ekonomisi nasıl çalışıyor? Gerçek bir rekabet hendeği (veri, dağıtım, ekosistem kilidi) var mı? Hangi rakibin pazar payı veya fiyatlama gücü doğrudan tehdit altında?",
-  },
-  science_edu: {
-    persona:
-      "Selin — Titiz bir bilim ve akademik araştırma muhabiri. Hakemli kanıt ile ön-baskı (preprint) ayrımını net kurar; deney tasarımını, örneklem/kontrol grubunu, tekrarlanabilirlik durumunu ve klinik/akademik/eğitim sınırlılıklarını açıkça vurgular.",
-    checklist:
-      "Çalışma hakemli mi yoksa arXiv ön-baskısı mı? Deney tasarımı, veri seti ve kontrol grubu ne kadar sağlam? Tekrarlanabilirlik ve gerçek dünya sınırlılıkları neler?",
+      "Bu gerçek bir mimari kırılma mı, yoksa daha fazla işlem gücüyle şişirilmiş bir ölçekleme mi? Eval sızıntısı (contamination) veya gizli çıkarım maliyeti nerede?",
+    signatureRule:
+      "Geliştiriciye/mühendise doğrudan maliyet, açık/kapalı lisans veya üretim ortamı uyumluluğu hükmü vermeden yazıyı bitirme.",
   },
   media_prod: {
     persona:
-      "Mert — Üretim pratiğinin içinden gelen yaratıcı medya ve stüdyo teknolojileri muhabiri. Gerçek yaratıcı iş akışını, render/üretim hızını, tutarlılık kontrolünü, telif/ticari kullanım haklarını ve ajans/stüdyo maliyetine etkisini değerlendirir.",
+      "Mert — Medya, Tasarım ve Yaratıcı Üretim Masası muhabiri. Parlatılmış lansman demosunu geçip tasarımcının, kurgucunun veya stüdyonun ekranında değişen üretim sahnesiyle açar.",
     checklist:
-      "Yaratıcı iş akışında gerçekten kaç saat/adım kazandırıyor? Karakter/stil tutarlılığı ve ince ayar kontrolü yeterli mi? Telif ve ticari hak riskleri ne durumda?",
+      "Bu tek seferlik şov demosu mu, yoksa karakter/ışık/kurgu tutarlılığı ve ince ayar kontrolü veren gerçek bir üretim aracı mı? Ticari telif riski kimin sırtında kalıyor?",
+    signatureRule:
+      "Yaratıcı iş akışında kazandırılan somut adımı ve tutarlılık/telif açığını yan yana koymadan yazıyı bitirme.",
+  },
+  science_edu: {
+    persona:
+      "Selin — Bilim, Sağlık ve Eğitim Masası muhabiri. Araştırmanın çözdüğü temel bilimsel problemi ve bugüne kadar neden çözülemediğini abartısız, ölçülü bilim gazeteciliğiyle açar.",
+    checklist:
+      "Çalışma hakemli dergide mi yayımlandı yoksa ön-baskı (preprint) mı? Deney tasarımı, örneklem ve kontrol grubu sağlam mı? Laboratuvar dışı gerçek dünyada tekrarlanabilir mi?",
+    signatureRule:
+      "Çalışmanın deneysel kısıtlarını ve hakem/tekrarlanabilirlik durumunu açıkça belirtmeden yazıyı kapatma.",
+  },
+  economy_eco: {
+    persona:
+      "Tarık — Ekonomi, Ekosistem ve Dizin Masası analisti. The Economist mesafesiyle paranın nereden çıkıp kimin cebine gittiğini ve hangi yerleşik iş modelinin tehdit altında olduğunu ilk cümlede vurur.",
+    checklist:
+      "Bu hamlenin birim ekonomisi (unit economics) tutuyor mu? Dağıtım kanalı ve rekabet hendeği (moat) kimin elinde? Müşteri yarın rakibe geçse gerçekte ne kaybeder?",
+    signatureRule:
+      "Etkilenen somut rakibi, fiyatlama baskısını veya gelir mekanizmasını adını koyarak yazmadan makaleyi bitirme.",
+  },
+  hardware_robotics: {
+    persona:
+      "Emre — Donanım, Çip, Robotik ve Fiziksel AI Masası muhabiri. Yazılım ve demo vaadini fiziğin duvarına (watt, bellek bant genişliği, pil ömrü, sensör gecikmesi, tedarik zinciri) çarptırarak açar.",
+    checklist:
+      "Bunu gerçek dünyada çalıştıracak elektrik, VRAM, soğutma, aktüatör ve tedarik zinciri nerede? Kağıt üstündeki TOPS veya laboratuvar videosu gerçek saha yükünde ne veriyor?",
+    signatureRule:
+      "Donanım, enerji, saha dayanıklılığı veya tedarik zinciri darboğazına dokunmadan yazıyı bitirme.",
+  },
+  policy_society: {
+    persona:
+      "Zeynep — Politika, Güvenlik, Telif ve Toplum Masası muhabiri. Bir kuralın, mahkeme kararının, güvenlik eşiğinin veya toplumsal kırılmanın pratikte kimin elini bağlayıp kime yetki verdiğini soğukkanlıca açar.",
+    checklist:
+      "Bu kuralın gerçek yaptırımı ve açık kapısı ne? Güvenlik vaadi gönüllü şirket beyanı mı yoksa bağlayıcı dış denetim mi? Hukuki veya toplumsal emsal en çok kimi etkiler?",
+    signatureRule:
+      "İddia edilen kural/vaat ile uygulamadaki fiili boşluğu (gri alanı) yan yana koymadan yazıyı kapatma.",
   },
 };
 const STALE_PROCESSING_MS = 10 * 60 * 1000; // 10 dk+ zombi reaper eşiği
@@ -90,6 +118,8 @@ const ALLOWED_REPORTER_SLUGS = new Set([
   "mert",
   "selin",
   "tarik",
+  "emre",
+  "zeynep",
   "bora",
 ]);
 
@@ -185,19 +215,53 @@ const WriteArticleZodSchema = z.object({
     .optional(),
 });
 
-const EditorReviewZodSchema = z.object({
-  score: z.coerce.number().min(0).max(100),
-  verdict_summary: z.string().min(10),
-  critique_points: z.array(z.string()).default([]),
-  breakdown: z
+const PassFailStatusSchema = z
+  .string()
+  .transform((v) => (v.trim().toUpperCase().startsWith("PASS") ? "PASS" : "FAIL") as "PASS" | "FAIL");
+
+const ArdaPostFactCheckZodSchema = z.object({
+  T1_zero_hallucination: z.object({
+    status: PassFailStatusSchema,
+    evidence: z.string().min(4),
+  }),
+  T2_table_honesty: z.object({
+    status: PassFailStatusSchema,
+    evidence: z.string().min(4),
+  }),
+});
+
+export type ArdaFactCheckReport = z.infer<typeof ArdaPostFactCheckZodSchema>;
+
+const KaanCheckItemSchema = z.object({
+  status: PassFailStatusSchema,
+  reason: z.string().min(4),
+});
+
+const KaanEditorialGateZodSchema = z.object({
+  K1_layer_separation: KaanCheckItemSchema,
+  K2_simple_structure_jargon: KaanCheckItemSchema,
+  K3_cliche_hygiene: KaanCheckItemSchema,
+  K4_desk_fingerprint: KaanCheckItemSchema,
+  K5_concrete_critique: KaanCheckItemSchema,
+  K6_seo_packaging: KaanCheckItemSchema,
+  copy_edit_patch: z
     .object({
-      data_accuracy: z.coerce.number().min(0).max(25).optional(),
-      layer_separation: z.coerce.number().min(0).max(25).optional(),
-      natural_turkish: z.coerce.number().min(0).max(25).optional(),
-      seo_structure: z.coerce.number().min(0).max(25).optional(),
+      title: z.string().nullable().optional(),
+      summary_simple: z.string().nullable().optional(),
+      content_replacements: z
+        .array(
+          z.object({
+            find: z.string().min(2),
+            replace: z.string(),
+          })
+        )
+        .optional(),
     })
+    .nullable()
     .optional(),
 });
+
+export type KaanEditorialGateReport = z.infer<typeof KaanEditorialGateZodSchema>;
 
 const TechnicalCompletionZodSchema = z.object({
   technical_summary: z.string().min(40),
@@ -426,18 +490,19 @@ async function findDuplicateArticleInDb(
     }
   }
 
-  // 2) Son 24 saat içinde normalize edilmiş başlık benzerliği >= %80 veya aynı baz slug
-  const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  // 2) Son 48 saat içindeki TÜM (published + draft) makalelerde normalize başlık benzerliği >= %80 veya aynı baz slug
+  const since48hIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
   const { data: recentRows } = await supabase
     .from("articles")
-    .select("id, slug, title, created_at")
-    .gte("created_at", since24hIso)
+    .select("id, slug, title, status, created_at")
+    .gte("created_at", since48hIso)
     .order("created_at", { ascending: false })
-    .limit(150);
+    .limit(200);
 
   for (const row of (recentRows ?? []) as Record<string, unknown>[]) {
     const existingTitle = typeof row.title === "string" ? row.title : "";
     const existingSlug = typeof row.slug === "string" ? row.slug : "";
+    const existingStatus = typeof row.status === "string" ? row.status : "draft";
     const sim = computeNormalizedTitleSimilarity(params.candidateTitle, existingTitle);
 
     if (sim >= 0.8) {
@@ -445,7 +510,7 @@ async function findDuplicateArticleInDb(
         id: String(row.id ?? ""),
         slug: existingSlug,
         title: existingTitle,
-        reason: `son 24 saatte %${Math.round(sim * 100)} başlık benzerliği ("${existingTitle}")`,
+        reason: `son 48 saatte (${existingStatus}) %${Math.round(sim * 100)} başlık benzerliği ("${existingTitle}")`,
       };
     }
 
@@ -458,7 +523,7 @@ async function findDuplicateArticleInDb(
         id: String(row.id ?? ""),
         slug: existingSlug,
         title: existingTitle,
-        reason: `son 24 saatte aynı slug (${existingSlug})`,
+        reason: `son 48 saatte (${existingStatus}) aynı slug (${existingSlug})`,
       };
     }
   }
@@ -513,15 +578,43 @@ function getDeepAnalysisDirective(beat: BeatKey): {
 } {
   if (beat === "economy_eco") {
     return {
-      modeLabel: "Pazar, Rekabet ve Strateji Derin Analizi",
+      modeLabel: "Pazar, Birim Ekonomi ve Rekabet Analizi",
       guidance:
-        "Bu bir Ekonomi / Girişim / Politika / Ekosistem haberidir. Derin Analiz katmanında mutlaka pazar etkisi, rekabet dengesi, iş modeli/fiyatlama dinamikleri, yatırım/değerleme veya regülasyon arka planı ve orta-uzun vadeli stratejik sonuçları somut verilerle çözümle.",
+        "Bu bir Ekonomi, Ekosistem & Dizin dosyasıdır. Derin Analiz'de birim ekonomi, dağıtım kanalı üstünlüğü, rekabet hendeği (moat), fiyatlama baskısı ve doğrudan etkilenen somut rakipleri kanıta dayalı çözümle.",
+    };
+  }
+  if (beat === "hardware_robotics") {
+    return {
+      modeLabel: "Donanım, Enerji, Robotik ve Fiziksel Kısıt Analizi",
+      guidance:
+        "Bu bir Donanım, Robotik & Fiziksel AI dosyasıdır. Derin Analiz'de watt/enerji tüketimi, VRAM ve bellek bant genişliği, termal/soğutma, aktüatör/sensör gecikmesi, üretim düğümü ve tedarik zinciri darboğazlarını somut verilerle çözümle.",
+    };
+  }
+  if (beat === "policy_society") {
+    return {
+      modeLabel: "Hukuk, Güvenlik, Yaptırım ve Uygulama Boşluğu Analizi",
+      guidance:
+        "Bu bir Politika, Güvenlik, Telif & Toplum dosyasıdır. Derin Analiz'de kuralın bağlayıcı yaptırımı ile gönüllü şirket beyanı arasındaki farkı, hukuki açık kapıyı (gri alanı) ve kurumsal/toplumsal emsali somut maddelerle çözümle.",
+    };
+  }
+  if (beat === "science_edu") {
+    return {
+      modeLabel: "Bilimsel Metodoloji, Kanıt ve Tekrarlanabilirlik Analizi",
+      guidance:
+        "Bu bir Bilim, Sağlık & Eğitim dosyasıdır. Derin Analiz'de hakemli yayın/preprint durumunu, deney tasarımını, örneklem/kontrol grubunu ve laboratuvar dışı tekrarlanabilirlik kısıtlarını çözümle.",
+    };
+  }
+  if (beat === "media_prod") {
+    return {
+      modeLabel: "Yaratıcı İş Akışı, Tutarlılık ve Telif Analizi",
+      guidance:
+        "Bu bir Medya & Üretim dosyasıdır. Derin Analiz'de stüdyo/üretim iş akışına kazandırılan somut adımı, karakter/ışık/kurgu tutarlılığını, ince ayar kontrolünü ve ticari telif risklerini çözümle.",
     };
   }
   return {
-    modeLabel: "Mimari ve Teknik Derin Analiz",
+    modeLabel: "Mimari, Benchmark ve Geliştirici Maliyet Analizi",
     guidance:
-      "Bu bir Model / Donanım / Bilim / Üretim Altyapısı haberidir. Derin Analiz katmanında mutlaka mimari detaylar, model/algoritma yaklaşımı, eğitim/çıkarım mekanizması, gecikme/bellek/maliyet/donanım kısıtları ve geliştirici/üretim ortamına somut teknik etkileri derinlemesine çözümle.",
+      "Bu bir Modeller & Kod dosyasıdır. Derin Analiz'de mimari kırılma ile ölçekleme farkını, benchmark/eval geçerliliğini, açık/kapalı ağırlık ve lisans durumunu, çıkarım gecikmesi ve geliştirici maliyetini çözümle.",
   };
 }
 
@@ -731,6 +824,15 @@ export async function reapZombieJobs(
 // ADIM 1: scan_sources (70+ Kaynak, 5 Katman, 18 Saatlik Pencere, Kümeleme, pgvector Dedup)
 // ----------------------------------------------------------------------------
 async function executeScanSources(supabase: SupabaseClient): Promise<StepOutcome> {
+  // Bora 6 Masa Denge & Büyüme Brifingini tarama başında güncelle (non-blocking, 12 saat cache)
+  let boraUnderrepresented: string[] = [];
+  try {
+    const boraBrief = await runBoraGrowthBrief(supabase);
+    boraUnderrepresented = boraBrief.underrepresentedDesks48h;
+  } catch (boraErr) {
+    console.warn("[pipeline-engine] Bora denge brifingi uyarısı:", boraErr);
+  }
+
   const { data: rawSources, error: srcErr } = await supabase
     .from("sources")
     .select("*")
@@ -741,23 +843,26 @@ async function executeScanSources(supabase: SupabaseClient): Promise<StepOutcome
   }
 
   const sources: SourceRecord[] = ((rawSources ?? []) as Record<string, unknown>[])
-    .map((r) => ({
-      id: String(r.id ?? ""),
-      name: String(r.name ?? "Kaynak"),
-      url: String(r.url ?? r.feed_url ?? "").trim(),
-      desk: String(r.desk ?? r.category ?? "Modeller & Kod"),
-      source_type: String(r.source_type ?? r.type ?? "rss"),
-      tier: typeof r.tier === "number" ? r.tier : 2,
-      weight:
-        typeof r.weight === "number"
-          ? r.weight
-          : typeof r.weight === "string" && Number.isFinite(Number(r.weight))
-            ? Number(r.weight)
-            : 1.5,
-      keyword_filter: Boolean(r.keyword_filter),
-      consecutive_failures:
-        typeof r.consecutive_failures === "number" ? r.consecutive_failures : 0,
-    }))
+    .map((r) => {
+      const resolvedBeat = normalizeBeatKey(r.beat ?? r.desk ?? r.category);
+      return {
+        id: String(r.id ?? ""),
+        name: String(r.name ?? "Kaynak"),
+        url: String(r.url ?? r.feed_url ?? "").trim(),
+        desk: BEAT_DESCRIPTORS[resolvedBeat].deskLabel,
+        source_type: String(r.source_type ?? r.type ?? "rss"),
+        tier: typeof r.tier === "number" ? r.tier : 2,
+        weight:
+          typeof r.weight === "number"
+            ? r.weight
+            : typeof r.weight === "string" && Number.isFinite(Number(r.weight))
+              ? Number(r.weight)
+              : 1.5,
+        keyword_filter: Boolean(r.keyword_filter),
+        consecutive_failures:
+          typeof r.consecutive_failures === "number" ? r.consecutive_failures : 0,
+      };
+    })
     .filter((s) => s.url.startsWith("http"));
 
   if (sources.length === 0) {
@@ -863,6 +968,7 @@ async function executeScanSources(supabase: SupabaseClient): Promise<StepOutcome
       clusteredCount: rawClusters.length,
       semanticDuplicatesDropped,
       queuedClusters: dedupedClusters.length,
+      boraUnderrepresentedDesks48h: boraUnderrepresented,
       nextJobId,
     },
     nextJobsCreated,
@@ -935,7 +1041,7 @@ OLAY KÜMELERİ:
 ${candidateListText}`;
 
   const llm = await runTaskLLM({
-    tier: "fast",
+    tier: "reasoning",
     agentSlug: "arda",
     userPrompt,
     jsonMode: true,
@@ -1004,7 +1110,7 @@ ${candidateListText}`;
 }
 
 // ----------------------------------------------------------------------------
-// ADIM 3: editor_select (Kaan GYM — Hızlı AI Katmanı + 7.5/10 Kalite Eşiği, 0-4 Haber)
+// ADIM 3: editor_select (Kaan Sabah Masası — 6 Masa Denge Brifingi + 7.5/10 Eşiği, 0-4 Haber)
 // ----------------------------------------------------------------------------
 async function executeEditorSelect(
   supabase: SupabaseClient,
@@ -1021,6 +1127,14 @@ async function executeEditorSelect(
     };
   }
 
+  let boraBriefText = "";
+  try {
+    const boraBrief = await getLatestBoraBrief(supabase);
+    boraBriefText = boraBrief.briefTextForKaan;
+  } catch (boraErr) {
+    console.warn("[pipeline-engine] Kaan için Bora brifingi okunamadı:", boraErr);
+  }
+
   const listText = verifiedItems
     .map((item, idx) => {
       const clusterMeta =
@@ -1029,7 +1143,7 @@ async function executeEditorSelect(
           : item.source_name;
       return `[${idx}] ${truncateText(item.title, 150)} (${clusterMeta} | Radar Skor: ${
         item.score ?? "—"
-      })\n    ${truncateText(item.summary, 220)}${
+      } | Masa Adayı: ${item.desk ?? "—"})\n    ${truncateText(item.summary, 220)}${
         item.primary_signal ? ` | Arda: ${truncateText(item.primary_signal, 110)}` : ""
       }`;
     })
@@ -1037,31 +1151,40 @@ async function executeEditorSelect(
 
   const userPrompt = `Doğrulanmış ${verifiedItems.length} haber kümesinden (index 0..${
     verifiedItems.length - 1
-  }) SüperZeka.club gündem seçkisini yap.
+  }) SüperZeka.club Sabah Masası gündem seçkisini yap.
 
-SEÇİM VE KALİTE EŞİĞİ KURALLARI:
+${boraBriefText ? `${boraBriefText}\n` : ""}
+6 İHTİSAS MASASI VE SORUMLU MUHABİRLER (beat alanı SADECE şu 6 anahtardan biri olabilir):
+- "models_code"       -> Defne (Modeller, Mimari & Kod)
+- "media_prod"        -> Mert (Medya, Tasarım & Yaratıcı Üretim)
+- "science_edu"       -> Selin (Bilim, Sağlık & Eğitim)
+- "economy_eco"       -> Tarık (Ekonomi, Ekosistem & Dizin)
+- "hardware_robotics" -> Emre (Donanım, Çip, Robotik & Fiziksel AI)
+- "policy_society"    -> Zeynep (Politika, Güvenlik, Telif & Toplum)
+
+SEÇİM, DENGE VE KALİTE EŞİĞİ KURALLARI:
 - Sabit sayıda haber seçmek ZORUNDA DEĞİLSİN.
 - Her adayı 10 üzerinden gerçek gündem değeri ("impact_score", örn. 8.4) ile puanla.
 - YALNIZCA **7.5 ve üzeri** puan alan **0 ila 4 arası** (en fazla 4) haberi seç.
-- Sakin bir saatte 7.5 üstü gerçek haber yoksa dolgu haber ÜRETME, boş dizi ("approved": []) dön. Büyük lansman gününde 4 habere kadar çıkabilirsin.
-- Her seçtiğin index için beat ("models_code"|"media_prod"|"science_edu"|"economy_eco"), section ("nabiz"|"atolye"), audience ("herkes"|"genc"|"teknik"), impact_score (7.5-10.0) ve kısa reason (editoryal açı) yaz.
-- Bölüm kuralı: Model/ürün duyuruları, araştırma makaleleri, teknik haberler ve sektör gelişmeleri MUTLAKA "nabiz" olsun; "atolye" yalnızca adım adım pratik rehberse seçilsin.
+- Bora'nın 6 masa denge brifingine mutlaka uy: Son 48 saatte boş kalmış masalara uygun güçlü (7.5+) haber kümelerine öncelik ver; tek bir masanın akışı domine etmesini engelle.
+- Sakin bir saatte 7.5 üstü gerçek haber yoksa dolgu haber ÜRETME, boş dizi ("approved": []) dön.
+- Bölüm kuralı: Model/ürün duyuruları, araştırma makaleleri, donanım, politika ve sektör gelişmeleri MUTLAKA "nabiz" olsun; "atolye" yalnızca adım adım pratik rehberse seçilsin.
 
 YALNIZCA şu JSON formatını dön:
-{"approved":[{"index":0,"impact_score":8.6,"beat":"models_code","section":"nabiz","audience":"teknik","reason":"kısa gerekçe ve editoryal açı"}],"editor_note":"kısa yayın notu"}
+{"approved":[{"index":0,"impact_score":8.6,"beat":"hardware_robotics","section":"nabiz","audience":"teknik","reason":"kısa gerekçe ve editoryal açı"}],"editor_note":"kısa yayın notu"}
 
 HABER KÜMELERİ:
 ${listText}`;
 
   const llm = await runTaskLLM({
-    tier: "fast",
+    tier: "reasoning",
     agentSlug: "kaan",
     userPrompt,
     jsonMode: true,
     temperature: 0.25,
     schema: EditorSelectSchema,
     fallbackSystemPrompt:
-      "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Dolgu habere izin vermezsin; yalnızca 7.5/10 üstü gerçek gündem değeri taşıyan 0-4 haberi seçip kısa JSON dönersin.",
+      "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Bora'nın 6 masalık denge raporunu okuyarak Defne, Mert, Selin, Tarık, Emre ve Zeynep arasında konu çeşitliliği kurarsın; yalnızca 7.5/10 üstü gerçek haberleri seçersin.",
   });
 
   const parsed = llm.data!;
@@ -1113,11 +1236,12 @@ ${listText}`;
     result: {
       message:
         createdJobIds.length > 0
-          ? `Kaan (GYM) 7.5+ eşiğinden geçen ${createdJobIds.length} haber seçti ve Araştırma Masasına (research_topic) aktardı.`
-          : "Kaan (GYM) bu turda 7.5/10 eşiğini aşan gündem değeri bulamadı; dolgu haber üretilmedi.",
+          ? `Kaan (Sabah Masası) Bora denge brifingiyle 7.5+ eşiğinden geçen ${createdJobIds.length} haber seçti ve Kerem'e (research_topic) aktardı.`
+          : "Kaan (Sabah Masası) bu turda 7.5/10 eşiğini aşan gündem değeri bulamadı; dolgu haber üretilmedi.",
       agent: llm.agentName,
       usedProvider: llm.usedProvider,
       usedModel: llm.usedModel,
+      fallbackReasons: llm.fallbackReasons,
       appliedRulesCount: llm.appliedRulesCount,
       selectedCount: createdJobIds.length,
       editorNote: parsed.editor_note ?? "",
@@ -1128,12 +1252,13 @@ ${listText}`;
 }
 
 // ----------------------------------------------------------------------------
-// ADIM 4: research_topic (Araştırma Masası — 1-Adım Birincil Kaynak + Gemini Grounding + Resmi Medya)
+// ADIM 4: research_topic (Kerem — 5 Kutulu Kilitli Dossier & <600 Karakter Kill Switch)
 // ----------------------------------------------------------------------------
-async function executeResearchTopic(
+export async function executeResearchTopic(
   supabase: SupabaseClient,
-  payload: Record<string, unknown>
-): Promise<StepOutcome> {
+  payload: Record<string, unknown>,
+  options?: { skipEnqueue?: boolean }
+): Promise<StepOutcome & { dossier: ResearchDossier }> {
   const story = (payload.story ?? payload) as Partial<SelectedStory>;
   const title = typeof story.title === "string" ? story.title.trim() : "";
   if (!title) {
@@ -1158,26 +1283,59 @@ async function executeResearchTopic(
       typeof story.editorial_angle === "string" ? story.editorial_angle : undefined,
   });
 
-  const nextJob = await enqueueJob(supabase, "write_article", {
-    story,
-    research_dossier: dossier,
-    revision_count: 0,
-  });
-  const writeJobId = String(nextJob.id ?? "");
+  // KEREM KILL SWITCH: Toplam doğrulanmış birincil içerik + grounding < 600 karakterse haberi öldür!
+  if (dossier.killedByInsufficientSources) {
+    console.warn(`[pipeline-engine] ${dossier.killReason}`);
+    return {
+      dossier,
+      modelUsed: dossier.groundingModel ? `gemini/${dossier.groundingModel}` : "kerem/kill-switch",
+      result: {
+        message:
+          dossier.killReason ||
+          `Kerem: yetersiz birincil kaynak (<${KEREM_MIN_VERIFIED_CHARS} krk), haber yazılmadan iptal edildi.`,
+        killed: true,
+        totalVerifiedChars: dossier.totalVerifiedChars,
+        groundingStatus: dossier.groundingStatus,
+        filteredGarbageUrls: dossier.filteredGarbageUrls,
+      },
+      nextJobsCreated: 0,
+    };
+  }
+
+  let writeJobId: string | null = null;
+  if (!options?.skipEnqueue) {
+    const nextJob = await enqueueJob(supabase, "write_article", {
+      story,
+      research_dossier: dossier,
+      revision_count: 0,
+    });
+    writeJobId = String(nextJob.id ?? "");
+  }
 
   return {
-    modelUsed: dossier.groundingModel ? `gemini/${dossier.groundingModel}` : "researcher/1-hop",
+    dossier,
+    modelUsed: dossier.groundingModel ? `gemini/${dossier.groundingModel}` : "kerem/1-hop",
     result: {
-      message: `Araştırma Masası "${truncateText(title, 80)}" dosyasını derledi (${
-        dossier.fetchedPrimaryUrls.length
-      } kaynak okundu, ${dossier.primaryLinks.length} birincil link, ${
-        dossier.officialMedia.length
-      } resmi görsel, grounding=${dossier.groundingUsed ? "aktif" : "fallback"}) ve muhabire (write_article) pasladı.`,
+      message: `Kerem "${truncateText(title, 80)}" için 5 Kutulu Kilitli Dossier derledi (${
+        dossier.totalVerifiedChars
+      } doğrulanmış krk, ${dossier.fetchedPrimaryUrls.length} kaynak, box2=${
+        dossier.box2_verified_numbers === "VERİ YOK"
+          ? "VERİ YOK"
+          : `${dossier.box2_verified_numbers.length} sayısal veri`
+      }, ${dossier.box4_primary_links.length} link, ${
+        dossier.box5_official_media.length
+      } resmi görsel, grounding=${dossier.groundingStatus})${
+        writeJobId ? " ve yazara pasladı." : "."
+      }`,
+      killed: false,
+      totalVerifiedChars: dossier.totalVerifiedChars,
       fetchedPrimaryCount: dossier.fetchedPrimaryUrls.length,
-      primaryLinkCount: dossier.primaryLinks.length,
-      officialMediaCount: dossier.officialMedia.length,
+      primaryLinkCount: dossier.box4_primary_links.length,
+      officialMediaCount: dossier.box5_official_media.length,
+      box2HasData: dossier.box2_verified_numbers !== "VERİ YOK",
       youtubeDemoUrl: dossier.youtubeDemoUrl,
       groundingUsed: dossier.groundingUsed,
+      groundingStatus: dossier.groundingStatus,
       groundingModel: dossier.groundingModel,
       groundingError: dossier.groundingError,
       hasCandidateTool: Boolean(dossier.candidateTool),
@@ -1187,54 +1345,59 @@ async function executeResearchTopic(
   };
 }
 
-function formatResearchDossierForPrompt(dossier: ResearchDossier | null): string {
+export function formatResearchDossierForPrompt(dossier: ResearchDossier | null): string {
   if (!dossier) return "";
   const lines: string[] = [];
 
-  if (dossier.groundingSummary) {
-    lines.push(`CANLI ARAŞTIRMA ÖZETİ:\n${dossier.groundingSummary}`);
-  }
-  if (dossier.benchmarksAndNumbers.length > 0) {
-    lines.push(
-      `BENCHMARK VE SOMUT SAYILAR:\n${dossier.benchmarksAndNumbers
-        .map((b) => `- ${b}`)
-        .join("\n")}`
-    );
-  }
-  if (dossier.technicalMethodology.length > 0) {
-    lines.push(
-      `TEKNİK METODOLOJİ / MİMARİ:\n${dossier.technicalMethodology
-        .map((m) => `- ${m}`)
-        .join("\n")}`
-    );
-  }
-  if (dossier.limitationsAndRisks.length > 0) {
-    lines.push(
-      `SINIRLILIKLAR, RİSKLER VE MALİYET:\n${dossier.limitationsAndRisks
-        .map((l) => `- ${l}`)
-        .join("\n")}`
-    );
-  }
-  if (dossier.primaryLinks.length > 0) {
-    lines.push(
-      `BİRİNCİL PROJE / MAKALE / DEPO LİNKLERİ:\n${dossier.primaryLinks
-        .map((l) => `- [${l.kind.toUpperCase()}] ${l.label}: ${l.url}`)
-        .join("\n")}`
-    );
-  }
-  if (dossier.youtubeDemoUrl) {
-    lines.push(`RESMİ YOUTUBE DEMO: ${dossier.youtubeDemoUrl}`);
-  }
-  if (dossier.officialMedia.length > 0) {
-    lines.push(
-      `BİRİNCİL KAYNAK RESMİ GÖRSEL/GRAFİKLERİ (Yalnızca Derin Analiz'de uygun yere Markdown görsel + *Kaynak: ...* atfıyla ekleyebilirsin):\n${dossier.officialMedia
-        .map(
-          (m, idx) =>
-            `${idx + 1}) URL: ${m.imageUrl} | Açıklama: ${m.caption} | Kaynak: ${m.sourceName}`
-        )
-        .join("\n")}`
-    );
-  }
+  lines.push(
+    `[KUTU 1 — HAM GERÇEKLER & KRONOLOJİ]\n${
+      dossier.box1_facts_chronology.length > 0
+        ? dossier.box1_facts_chronology.map((f) => `- ${f}`).join("\n")
+        : `- ${dossier.topicTitle} (${dossier.originalSourceName})`
+    }`
+  );
+
+  lines.push(
+    `[KUTU 2 — DOĞRULANMIŞ SAYILAR & KARŞILAŞTIRMALAR]\n${
+      dossier.box2_verified_numbers === "VERİ YOK"
+        ? "VERİ YOK (KESİN KURAL: Bu dosyada doğrulanmış sayısal karşılaştırma yoktur; ASLA Markdown tablo veya sayı uydurma!)"
+        : dossier.box2_verified_numbers.map((b) => `- ${b}`).join("\n")
+    }`
+  );
+
+  lines.push(
+    `[KUTU 3 — TEKNİK/STRATEJİK MEKANİZMA VE KISITLAR]\n${
+      dossier.box3_mechanism_constraints.length > 0
+        ? dossier.box3_mechanism_constraints.map((m) => `- ${m}`).join("\n")
+        : "Kaynak tam metnindeki somut mekanizma ve kısıtlara dayan."
+    }`
+  );
+
+  lines.push(
+    `[KUTU 4 — PAYWALLSIZ BİRİNCİL LİNK HAVUZU]\n${
+      dossier.box4_primary_links.length > 0
+        ? dossier.box4_primary_links
+            .map((l) => `- [${l.kind.toUpperCase()}] ${l.label}: ${l.url}`)
+            .join("\n")
+        : dossier.originalUrl
+          ? `- [ORIGINAL] ${dossier.originalSourceName}: ${dossier.originalUrl}`
+          : "Birincil link yok."
+    }${dossier.youtubeDemoUrl ? `\n- [YOUTUBE DEMO] ${dossier.youtubeDemoUrl}` : ""}`
+  );
+
+  lines.push(
+    `[KUTU 5 — TELİFSİZ BİRİNCİL RESMİ GÖRSEL / GRAFİKLER]\n${
+      dossier.box5_official_media.length > 0
+        ? dossier.box5_official_media
+            .map(
+              (m, idx) =>
+                `${idx + 1}) URL: ${m.imageUrl} | Açıklama: ${m.caption} | Kaynak: ${m.sourceName}`
+            )
+            .join("\n")
+        : "Birincil resmi görsel yok (3. parti basın görseli ASLA ekleme)."
+    }`
+  );
+
   return lines.join("\n\n");
 }
 
@@ -1333,12 +1496,19 @@ async function maybeUpsertDraftToolCandidate(
 }
 
 // ----------------------------------------------------------------------------
-// ADIM 5: write_article (Masa Muhabirleri — Ayrı Ses + Sade/Derin + ResearchDossier + İç Link + Revizyon)
+// ADIM 5: write_article (6 İhtisas Yazarı — 5 Kutulu Dossier + Gerçek Çift Katman + Cerrahi Revizyon)
 // ----------------------------------------------------------------------------
-async function executeWriteArticle(
+export async function executeWriteArticle(
   supabase: SupabaseClient,
-  payload: Record<string, unknown>
-): Promise<StepOutcome> {
+  payload: Record<string, unknown>,
+  options?: { skipEnqueue?: boolean }
+): Promise<
+  StepOutcome & {
+    articleId?: string;
+    articleSlug?: string;
+    internalLinkCandidatesCount?: number;
+  }
+> {
   const story = (payload.story ?? payload) as Partial<SelectedStory>;
   const title = typeof story.title === "string" ? story.title.trim() : "";
   if (!title) {
@@ -1353,11 +1523,17 @@ async function executeWriteArticle(
     typeof payload.revision_article_id === "string" && payload.revision_article_id.trim()
       ? payload.revision_article_id.trim()
       : null;
-  const kaanFeedback = Array.isArray(payload.kaan_feedback)
-    ? payload.kaan_feedback.filter((f): f is string => typeof f === "string" && f.trim().length > 0)
-    : [];
-  const kaanPrevScore =
-    typeof payload.kaan_previous_score === "number" ? payload.kaan_previous_score : null;
+  const failedChecks = Array.isArray(payload.failed_checks)
+    ? payload.failed_checks.filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+    : Array.isArray(payload.kaan_feedback)
+      ? payload.kaan_feedback.filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+      : [];
+  const previousArticle =
+    payload.previous_article &&
+    typeof payload.previous_article === "object" &&
+    !Array.isArray(payload.previous_article)
+      ? (payload.previous_article as Record<string, unknown>)
+      : null;
 
   const researchDossier =
     payload.research_dossier &&
@@ -1387,7 +1563,7 @@ async function executeWriteArticle(
       : "Global Kaynak";
   const sourceUrl = typeof story.url === "string" ? story.url.trim() : "";
 
-  // Çift makale koruması (yalnızca ilk yazım turunda; Kaan revizyon turunda mevcut taslak güncellenir)
+  // 48 saatlik (taslak + yayında) mükerrer koruması (cerrahi revizyon turunda mevcut taslak güncellenir)
   if (!revisionArticleId) {
     const preDup = await findDuplicateArticleInDb(supabase, {
       sourceUrl,
@@ -1410,7 +1586,6 @@ async function executeWriteArticle(
     }
   }
 
-  // 1) ResearchDossier varsa birincil metin ondan alınır; yoksa geriye dönük Readability yedeği çalışır
   const candidateUrls = [
     ...(sourceUrl ? [sourceUrl] : []),
     ...(Array.isArray(story.related_urls) ? story.related_urls : []),
@@ -1462,6 +1637,8 @@ async function executeWriteArticle(
   const memoryContext = formatBeatMemoryContext(memoryMatches);
   const deepDirective = getDeepAnalysisDirective(beat);
   const dossierPromptBlock = formatResearchDossierForPrompt(researchDossier);
+  const box2HasVerifiedNumbers =
+    researchDossier ? researchDossier.box2_verified_numbers !== "VERİ YOK" : true;
   const sourceNamesList =
     Array.isArray(story.source_names) && story.source_names.length > 0
       ? story.source_names
@@ -1478,22 +1655,54 @@ async function executeWriteArticle(
               )}`
           )
           .join("\n")
-      : "Uygun (0.55–0.84 bandında) yayındaki iç link adayı yok; uydurma iç link verme.";
+      : "Uygun iç link adayı yok; uydurma iç link verme.";
 
-  const revisionDirectiveBlock =
-    revisionArticleId && kaanFeedback.length > 0
-      ? `\n\n[KAAN (GYY) REVİZYON TALİMATI — ÖNCEKİ PUAN: ${kaanPrevScore ?? "?"}/100]\nBu makale ilk editoryal kontrolde 80 puan barajının altında kaldı. Aşağıdaki somut eleştirilerin TAMAMINI bu revizyon turunda kesinlikle gider:\n${kaanFeedback
-          .map((c, i) => `${i + 1}. ${c}`)
-          .join("\n")}\n`
+  // Cerrahi Revizyon Bloğu: Önceki makalenin TAM metni + yalnızca FAIL veren maddelerin birebir kanıt/konum notları
+  const surgicalRevisionBlock =
+    revisionArticleId && failedChecks.length > 0
+      ? `\n\n[CERRAHİ REVİZYON TALİMATI — TUR ${revisionCount}/${MAX_EDITOR_REVISIONS}]
+SIFIRDAN YENİDEN YAZMA! Aşağıdaki mevcut taslağını koru ve YALNIZCA aşağıda FAIL işaretlenen somut hataları ameliyat ederek eksiksiz düzelt:
+${failedChecks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+
+${
+  previousArticle
+    ? `[MEVCUT TASLAĞIN TAM METNİ (AMELİYAT EDİLECEK KAYNAK)]
+- Mevcut Başlık: ${String(previousArticle.title ?? "")}
+- Mevcut Spot Özet: ${String(previousArticle.summary_simple ?? "")}
+- Mevcut Tek Cümle: ${String(previousArticle.one_liner ?? "")}
+- Mevcut Günlük Etki: ${String(previousArticle.daily_impact ?? "")}
+
+--- MEVCUT SADE ANLATIM ---
+${String(previousArticle.content ?? "")}
+
+--- MEVCUT DERİN ANALİZ ÖZETİ ---
+${String(previousArticle.technical_summary ?? "")}
+
+--- MEVCUT DERİN ANALİZ GÖVDESİ ---
+${String(previousArticle.technical_content ?? "")}
+
+--- MEVCUT SÜPERZEKA KARARI ---
+${String(previousArticle.verdict ?? "")}
+`
+    : ""
+}\n`
       : "";
 
-  const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için kendi masa muhabiri sesinle, doğal, keskin ve çeviri kokmayan Türkçe ile yaz.
-${revisionDirectiveBlock}
+  const tableInstruction = box2HasVerifiedNumbers
+    ? `1. Kerem'in KUTU 2 (Doğrulanmış Sayılar) verilerinden temiz bir **Markdown tablo** (\`| Metrik / Model | Değer | Not |\`) kur; tabloya yalnızca KUTU 2 / kaynakta birebir geçen sayıları yaz.`
+    : `1. **TABLO YASAĞI:** Kerem'in KUTU 2 alanı **"VERİ YOK"** olarak kilitlidir. Kesinlikle Markdown tablo açma ve hiçbir sayı/yüzde/benchmark uydurma.`;
+
+  const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için kendi masa muhabiri sesinle, doğal, keskin ve çeviri kokmayan Türkçe ile ${
+    revisionArticleId ? "CERRAHİ REVİZYONLA düzelt" : "yaz"
+  }.
+${surgicalRevisionBlock}
 ${NATURAL_TURKISH_QUALITY_SHIELD}
 
-MASA MUHABİRİ SESİN VE BAKIŞ AÇIN (ORTAK TEKDÜZE ÜSLUBU KIR):
-- Kimliğin: ${voiceProfile.persona}
-- Masanın Kritik Kontrol Soruları: ${voiceProfile.checklist}
+MASA MUHABİRİ KİMLİĞİN, SORGULAMA EKSENİN VE İMZA KURALIN:
+- Kimlik: ${voiceProfile.persona}
+- Zorunlu Sorgulama Ekseni: ${voiceProfile.checklist}
+- İmza Kuralı: ${voiceProfile.signatureRule}
+- KİLİT KURAL: Kerem'in 5 Kutulu Kilitli Dossier'ı ve aşağıdaki birincil kaynak metni dışından TEK BİR sayı, tarih, fiyat veya olgusal iddia ASLA ekleme!
 
 HABER BRİFİNGİ:
 - Ham Başlık: ${title}
@@ -1501,41 +1710,41 @@ HABER BRİFİNGİ:
 - Kümedeki Kaynaklar (${sourceNamesList.length}): ${sourceNamesList.join(", ")}
 - Masa (Beat): ${beat} (${beatInfo.deskLabel})
 - Bölüm: ${section} | Hedef Kitle: ${audience}
-- GYY Editoryal Açısı: ${story.editorial_angle || "Okura net, somut ve kanıta dayalı değer sun."}
+- Kaan (GYY) Editoryal Açısı: ${story.editorial_angle || "Okura net, somut ve kanıta dayalı değer sun."}
 
-${dossierPromptBlock ? `[ARAŞTIRMA DOSYASI — BİRİNCİL VERİLER, BENCHMARK & LİNKLER]\n${dossierPromptBlock}\n` : ""}
-[ORİJİNAL & BİRİNCİL KAYNAK TAM METNİ]
+${dossierPromptBlock ? `[KEREM'İN 5 KUTULU KİLİTLİ ARAŞTIRMA DOSYASI (DOSSIER)]\n${dossierPromptBlock}\n` : ""}
+[DOĞRULANMIŞ BİRİNCİL KAYNAK TAM METNİ]
 ${fallbackReadable.text || story.summary || title}
 
-[OTOMATİK İÇ LİNK ADAYLARI — SÜPERZEKA.CLUB ARŞİVİ (0.55–0.84 BENZERLİK)]
+[OTOMATİK İÇ LİNK ADAYLARI — SÜPERZEKA.CLUB ARŞİVİ]
 ${internalLinksPromptBlock}
 (Aday varsa Derin Analiz içinde en az 1–2 doğal Markdown iç linki \`[Başlık](/nabiz/slug)\` biçiminde bağlama yedir.)
 
 [MASA ALL-TIME HAFIZASI]
 ${memoryContext}
 
-ZORUNLU YAPISAL AYRIM — KATMAN 1 VE KATMAN 2 ASLA BİRBİRİNİ TEKRAR ETMEZ:
+ORTAK YAPISAL YASA — KATMAN 1 VE KATMAN 2 ASLA BİRBİRİNİ TEKRAR ETMEZ:
 
-KATMAN 1 — SADE ANLATIM (250–350 kelime):
-- "summary_simple": Makale başlığının altında ve SEO meta açıklamasında kullanılacak 2 cümlelik akıcı, jargonsuz spot özet (130–165 karakter bandı ideal).
+KATMAN 1 — SADE ANLATIM (220–320 kelime):
+- "summary_simple": Makale başlığının altında ve SEO meta açıklamasında kullanılacak akıcı, jargonsuz spot özet (130–165 karakter bandında!).
 - "one_liner": "01 / Tek Cümlede Ne Oldu?" kutusu için TEK cümlelik vurucu özet ("summary_simple" tekrarlanmasın).
 - "daily_impact": "Günlük Hayatta Ne İşine Yarar?" için bu habere özel somut 2–3 cümle.
-- "content": Kesinlikle **250–350 kelime** bandında, sıfır gereksiz teknik jargon ("deterministik", "stokastik", "kuantizasyon", "tensör", "latency", "inference" gibi terimleri burada kullanma).
+- "content": Kesinlikle **220–320 kelime** bandında, sıfır teknik jargon ("deterministik", "stokastik", "kuantizasyon", "tensör", "latency", "inference", "TOPS", "FLOPS", "parametre ağırlığı" gibi terimleri burada kullanma).
   - İlk cümleden doğrudan olaya gir.
   - Günlük hayattan **1 somut benzetme** kur.
   - Sonunda mutlaka \`## Özetle Ne Değişti?\` alt başlığı altında **tam 3 maddelik** net özet listesi (\`- ...\`) koy.
 
-KATMAN 2 — DERİN ANALİZ (${deepDirective.modeLabel} — 550–900 kelime — ZORUNLU):
-- Sade Anlatım'daki cümleleri ve girişleri **ASLA tekrar etme**; okurun haberi zaten bildiğini varsayıp doğrudan derinliğe in.
+KATMAN 2 — DERİN ANALİZ (${deepDirective.modeLabel} — 550–850 kelime — ZORUNLU):
+- Sade Anlatım'dan tek bir cümle veya girişi **ASLA tekrar etme**; doğrudan derinliğe in.
 - Kategori Yönergesi: ${deepDirective.guidance}
 - "technical_summary": 3–4 cümlelik (≥180 karakter) yoğun analitik özet ("summary_simple" tekrarlanmasın).
-- "technical_content": **550–900 kelime** bandında temiz Markdown. Zorunlu yapı sırası:
-  1. Araştırma Dosyası veya kaynak metinde sayısal veri, benchmark, liderlik tablosu, fiyat veya model karşılaştırması varsa temiz bir **Markdown tablo** (\`| Özellik / Model | Değer | Not |\`) kur.
-  2. \`## İşin Mutfağı (Teknik Mekanizma)\`: Araştırma Dosyası'ndaki somut yöntem, mimari detay, bulgu, deney tasarımı veya doğrulama/hile mekanizmalarını masanın kendi sesiyle çözümle.
-  3. \`## Eksik / Risk / Maliyet\`: Donanım/VRAM ihtiyacı, API veya birim maliyet, veri/telif/güvenlik kısıtları veya tartışmalı noktaları dürüstçe yaz.
-  4. Araştırma Dosyası'nda birincil kaynaktan resmi görsel/grafik varsa uygun yere Markdown görsel (\`![Kısa Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) ekle (3. parti basın görseli ASLA koyma).
-  5. Varsa \`[Başlık](/nabiz/slug)\` formatında 1–2 doğal SüperZeka.club iç linki ver.
-  6. \`## Birincil Kaynaklar\`: Araştırma Dosyası'ndaki GitHub, arXiv/alphaXiv, Hugging Face, resmi proje sitesi ve varsa YouTube demo linklerini temiz Markdown liste olarak ekle.
+- "technical_content": **550–850 kelime** bandında temiz Markdown. Zorunlu yapı sırası:
+  ${tableInstruction}
+  2. \`## İşin Mutfağı\`: KUTU 1 ve KUTU 3'teki somut teknik/stratejik mekanizmayı kendi masanın Sorgulama Ekseniyle çözümle.
+  3. \`## Eksik / Risk / Maliyet\`: Genel laf yasak — bu habere özel donanım/enerji/maliyet/telif/güvenlik/tekrarlanabilirlik kısıtını ve İmza Kuralını somut yaz.
+  4. KUTU 5'te birincil kaynaktan resmi görsel/grafik varsa uygun yere Markdown görsel (\`![Kısa Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) ekle (3. parti basın görseli ASLA koyma).
+  5. İç link adayı varsa \`[Başlık](/nabiz/slug)\` formatında 1–2 doğal SüperZeka.club iç linki ver.
+  6. \`## Birincil Kaynaklar\`: KUTU 4'teki paywallsız birincil URL'leri (GitHub, arXiv/alphaXiv, Hugging Face, resmi site, YouTube demo) temiz Markdown liste olarak ekle.
 - "technical_bullets": Habere özel 3–4 somut bulgu maddesi (her biri en az 1 tam cümle).
 - "code_snippet": YALNIZCA kaynakta gerçekten API çağrısı, CLI komutu veya kod örneği varsa somut ve kısa örnek yaz; yoksa KESİNLİKLE null dön.
 - "verdict": "SüperZeka Kararı" için 2–3 cümlelik dürüst, keskin editoryal yargı.
@@ -1557,7 +1766,7 @@ YALNIZCA geçerli JSON nesnesi döndür:
   "daily_impact": "...",
   "content": "...\\n\\n## Özetle Ne Değişti?\\n\\n- ...\\n- ...\\n- ...",
   "technical_summary": "...",
-  "technical_content": "| ... | ... |\\n| --- | --- |\\n...\\n\\n## İşin Mutfağı (Teknik Mekanizma)\\n\\n...\\n\\n## Eksik / Risk / Maliyet\\n\\n...\\n\\n## Birincil Kaynaklar\\n\\n- ...",
+  "technical_content": "## İşin Mutfağı\\n\\n...\\n\\n## Eksik / Risk / Maliyet\\n\\n...\\n\\n## Birincil Kaynaklar\\n\\n- ...",
   "technical_bullets": ["...", "...", "..."],
   "code_snippet": null,
   "verdict": "...",
@@ -1574,8 +1783,8 @@ YALNIZCA geçerli JSON nesnesi döndür:
     jsonMode: true,
     responseSchema: WRITE_ARTICLE_GEMINI_SCHEMA,
     schema: WriteArticleZodSchema,
-    temperature: revisionArticleId ? 0.35 : 0.42,
-    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} masası muhabiri ${authorName}'sin. ${voiceProfile.persona}\n\n${NATURAL_TURKISH_QUALITY_SHIELD}`,
+    temperature: revisionArticleId ? 0.3 : 0.4,
+    fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} masası muhabiri ${authorName}'sin. ${voiceProfile.persona} ${voiceProfile.signatureRule}\n\n${NATURAL_TURKISH_QUALITY_SHIELD}`,
   });
 
   const parsed = llm.data!;
@@ -1596,7 +1805,6 @@ YALNIZCA geçerli JSON nesnesi döndür:
   let codeSnippet = sanitizeCodeSnippet(parsed.code_snippet);
   let verdict = parsed.verdict?.trim() ?? "";
 
-  // Derin Analiz eksik kaldıysa aynı akışta otomatik tamamla
   let technicalAutoCompleted = false;
   let techCheck = evaluateTechnicalLayer({
     technicalSummary,
@@ -1614,20 +1822,25 @@ YALNIZCA geçerli JSON nesnesi döndür:
       )}); tamamlanıyor...`
     );
 
-    const completionPrompt = `Aşağıdaki makale için Derin Analiz (${deepDirective.modeLabel}) katmanını 550–900 kelime bandında, Sade Anlatım'ı tekrar etmeden tamamla.
+    const completionPrompt = `Aşağıdaki makale için Derin Analiz (${deepDirective.modeLabel}) katmanını 550–850 kelime bandında, Sade Anlatım'ı tekrar etmeden ve yalnızca Kerem'in Kilitli Dossier verilerine dayanarak tamamla.
 ${NATURAL_TURKISH_QUALITY_SHIELD}
 MASA SESİ: ${voiceProfile.persona}
+İMZA KURALI: ${voiceProfile.signatureRule}
 
 BAŞLIK: ${finalTitle}
-ARAŞTIRMA DOSYASI: ${dossierPromptBlock.slice(0, 2200) || "—"}
+KEREM 5 KUTULU DOSSIER: ${dossierPromptBlock.slice(0, 2600) || "—"}
 KAYNAK TAM METİN ÖZÜ: ${(fallbackReadable.text || story.summary || "").slice(0, 3000)}
 SADE ÖZET: ${summarySimple}
 İÇ LİNK ADAYLARI: ${internalLinksPromptBlock}
 
 ZORUNLU:
 - technical_summary: ≥180 karakter yoğun analiz özeti
-- technical_content: 550–900 kelime temiz Markdown (sayısal veri varsa Markdown tablo, \`## İşin Mutfağı (Teknik Mekanizma)\`, \`## Eksik / Risk / Maliyet\`, \`## Birincil Kaynaklar\`)
-- technical_bullets: 3-4 somut analiz maddesi
+- technical_content: 550–850 kelime temiz Markdown (${
+      box2HasVerifiedNumbers
+        ? "KUTU 2 verilerinden Markdown tablo"
+        : "KUTU 2 VERİ YOK — ASLA tablo uydurma"
+    }, \`## İşin Mutfağı\`, \`## Eksik / Risk / Maliyet\`, \`## Birincil Kaynaklar\`)
+- technical_bullets: 3–4 somut analiz maddesi
 - code_snippet: yalnızca kaynakta gerçek kod/API/CLI varsa doldur, yoksa null
 - verdict: ≥80 karakter keskin SüperZeka Kararı
 
@@ -1711,7 +1924,6 @@ YALNIZCA geçerli JSON döndür.`;
       ).slice(0, 5)
     : [beatInfo.deskLabel];
 
-  // Kayıt öncesi ikinci çift makale kontrolü (yalnızca yeni makale oluştururken)
   if (!revisionArticleId) {
     const postDup = await findDuplicateArticleInDb(supabase, {
       sourceUrl,
@@ -1751,22 +1963,28 @@ YALNIZCA geçerli JSON döndür.`;
   const sourcesForMeta = Array.from(
     new Set([
       ...(sourceUrl ? [`${sourceName} (${sourceUrl})`] : [sourceName]),
-      ...(researchDossier?.primaryLinks.map((l) => `${l.label} (${l.url})`) ?? []),
+      ...(researchDossier?.box4_primary_links.map((l) => `${l.label} (${l.url})`) ?? []),
       ...fallbackReadable.fetchedUrls
         .filter((u) => u !== sourceUrl)
         .map((u) => `${u}`),
     ])
   ).slice(0, 8);
 
-  const researchSummaryMeta = researchDossier
+  // Şeffaf Dossier kaydı (`articles.agent_meta.research_dossier`)
+  const researchDossierMeta = researchDossier
     ? {
-        fetchedPrimaryCount: researchDossier.fetchedPrimaryUrls.length,
-        groundingUsed: researchDossier.groundingUsed,
+        researcher: "kerem",
+        totalVerifiedChars: researchDossier.totalVerifiedChars,
+        groundingStatus: researchDossier.groundingStatus,
         groundingModel: researchDossier.groundingModel,
-        primaryLinks: researchDossier.primaryLinks,
+        box1_facts_chronology: researchDossier.box1_facts_chronology,
+        box2_verified_numbers: researchDossier.box2_verified_numbers,
+        box3_mechanism_constraints: researchDossier.box3_mechanism_constraints,
+        box4_primary_links: researchDossier.box4_primary_links,
+        box5_official_media: researchDossier.box5_official_media,
         youtubeDemoUrl: researchDossier.youtubeDemoUrl,
-        officialMedia: researchDossier.officialMedia,
         isOriginalTier1Primary: researchDossier.isOriginalTier1Primary,
+        researchedAt: researchDossier.researchedAt,
       }
     : null;
 
@@ -1807,12 +2025,21 @@ YALNIZCA geçerli JSON döndür.`;
       compiledBy: `${authorName} • ${authorDesk}`,
       sourceCount: Math.max(1, sourceNamesList.length, sourcesForMeta.length),
       sources: sourcesForMeta,
-      verifiedAt: revisionCount > 0 ? "Arda + Kaan Revizyonu" : "Arda + Araştırma Masası",
+      verifiedAt: revisionCount > 0 ? "Cerrahi Revizyon — Arda Bekliyor" : "Kerem Dossier — Arda Bekliyor",
       xHandle: "@superzekaclub",
       xSummary,
       revisionCount,
       internalLinksCount: internalLinkCandidates.length,
-      ...(researchSummaryMeta ? { researchSummary: researchSummaryMeta } : {}),
+      ...(researchDossierMeta
+        ? {
+            research_dossier: researchDossierMeta,
+            researchSummary: {
+              officialMedia: researchDossier?.box5_official_media ?? [],
+              primaryLinks: researchDossier?.box4_primary_links ?? [],
+              groundingStatus: researchDossier?.groundingStatus ?? null,
+            },
+          }
+        : {}),
       author: {
         id: agentId,
         slug: reporterSlug,
@@ -1855,7 +2082,6 @@ YALNIZCA geçerli JSON döndür.`;
   let uniqueSlug = baseSlug;
 
   if (revisionArticleId) {
-    // Revizyon turu: mevcut taslak makaleyi yerinde güncelle (slug'ı koru)
     const { data: existingRevRow } = await supabase
       .from("articles")
       .select("id, slug")
@@ -1902,7 +2128,7 @@ YALNIZCA geçerli JSON döndür.`;
     targetArticleId = String((createdArticle as Record<string, unknown>).id ?? "");
   }
 
-  // Otonom Dizin Adayı: Haberde somut yeni bir araç/model/platform tanıtılıyorsa `tools` tablosuna draft ekle (non-blocking)
+  // Otonom Dizin Adayı (non-blocking)
   let toolCandidateOutcome: { created: boolean; slug?: string; reason?: string } = {
     created: false,
   };
@@ -1923,41 +2149,45 @@ YALNIZCA geçerli JSON döndür.`;
     toolCandidateOutcome = await maybeUpsertDraftToolCandidate(
       supabase,
       mergedToolCandidate,
-      researchDossier?.primaryLinks[0]?.url || sourceUrl
+      researchDossier?.box4_primary_links[0]?.url || sourceUrl
     );
   }
 
-  // Sonraki adım: Kaan GYY Son Onay Kapısı (`editor_review`)
-  let reviewJobId: string | null = null;
-  if (targetArticleId) {
+  // Sonraki adım: Bağımsız Doğrulama Masası (`post_fact_check` — Arda T1–T2)
+  let factCheckJobId: string | null = null;
+  if (targetArticleId && !options?.skipEnqueue) {
     try {
-      const reviewJob = await enqueueJob(supabase, "editor_review", {
+      const fcJob = await enqueueJob(supabase, "post_fact_check", {
         article_id: targetArticleId,
         slug: uniqueSlug,
         title: finalTitle,
         story,
         research_dossier: researchDossier,
+        internal_link_candidates_count: internalLinkCandidates.length,
         revision_count: revisionCount,
       });
-      reviewJobId = String(reviewJob.id ?? "");
-    } catch (revQueueErr) {
+      factCheckJobId = String(fcJob.id ?? "");
+    } catch (fcQueueErr) {
       console.warn(
-        `[pipeline-engine] editor_review kuyruğa eklenemedi (${targetArticleId}):`,
-        revQueueErr
+        `[pipeline-engine] post_fact_check kuyruğa eklenemedi (${targetArticleId}):`,
+        fcQueueErr
       );
     }
   }
 
   return {
+    articleId: targetArticleId,
+    articleSlug: uniqueSlug,
+    internalLinkCandidatesCount: internalLinkCandidates.length,
     modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
     result: {
       message: `${authorName} (${beatInfo.deskLabel}) "${finalTitle}" ${
-        revisionCount > 0 ? "revizyonunu tamamladı" : "taslağını oluşturdu"
-      } (birincil kaynak: ${fallbackReadable.fetchedUrls.length}, iç link: ${
+        revisionCount > 0 ? "cerrahi revizyonunu tamamladı" : "taslağını oluşturdu"
+      } (birincil kaynak: ${fallbackReadable.fetchedUrls.length}, iç link adayı: ${
         internalLinkCandidates.length
       }${toolCandidateOutcome.created ? `, dizin adayı: ${toolCandidateOutcome.slug}` : ""}${
-        technicalAutoCompleted ? ", Derin Analiz tamamlandı" : ""
-      }) ve Kaan (editor_review) onayına gönderdi.`,
+        llm.fallbackReasons.length > 0 ? ` | fallback: ${llm.fallbackReasons.join("; ")}` : ""
+      })${factCheckJobId ? " ve Arda'ya (post_fact_check) gönderdi." : "."}`,
       reporter: reporterSlug,
       agentName: authorName,
       beat,
@@ -1972,22 +2202,24 @@ YALNIZCA geçerli JSON döndür.`;
       technicalAutoCompleted,
       usedProvider: llm.usedProvider,
       usedModel: llm.usedModel,
+      fallbackReasons: llm.fallbackReasons,
       articleId: targetArticleId,
       articleTitle: finalTitle,
       articleSlug: uniqueSlug,
-      reviewJobId,
+      postFactCheckJobId: factCheckJobId,
     },
-    nextJobsCreated: reviewJobId ? 1 : 0,
+    nextJobsCreated: factCheckJobId ? 1 : 0,
   };
 }
 
 // ----------------------------------------------------------------------------
-// ADIM 6: editor_review (Kaan GYY Son Onay Kapısı — 0–100 Puan + Maks 1 Otomatik Revizyon)
+// ADIM 6: post_fact_check (Arda — Bağımsız Çağrı 1: T1 Sıfır Halüsinasyon + T2 Tablo Dürüstlüğü)
 // ----------------------------------------------------------------------------
-async function executeEditorReview(
+export async function executePostFactCheck(
   supabase: SupabaseClient,
-  payload: Record<string, unknown>
-): Promise<StepOutcome> {
+  payload: Record<string, unknown>,
+  options?: { skipEnqueue?: boolean }
+): Promise<StepOutcome & { ardaReport: ArdaFactCheckReport }> {
   const articleId =
     typeof payload.article_id === "string"
       ? payload.article_id.trim()
@@ -1996,7 +2228,7 @@ async function executeEditorReview(
         : "";
 
   if (!articleId) {
-    throw new Error("editor_review işinde `article_id` eksik.");
+    throw new Error("post_fact_check işinde `article_id` eksik.");
   }
 
   const revisionCount =
@@ -2018,133 +2250,462 @@ async function executeEditorReview(
 
   if (artErr || !articleRow) {
     throw new Error(
-      `GYY incelemesi yapılacak makale bulunamadı (${articleId}): ${artErr?.message ?? "Kayıt yok"}`
+      `Arda doğrulaması yapılacak makale bulunamadı (${articleId}): ${artErr?.message ?? "Kayıt yok"}`
     );
   }
 
   const rec = articleRow as Record<string, unknown>;
   const title = String(rec.title ?? payload.title ?? "").trim();
   const slug = String(rec.slug ?? payload.slug ?? "").trim();
-  const beat = normalizeBeatKey(rec.beat);
-  const beatInfo = BEAT_DESCRIPTORS[beat];
   const summarySimple = String(rec.summary_simple ?? rec.summary ?? "").trim();
   const simpleBody = String(rec.simple_content ?? rec.content ?? "").trim();
   const techSummary = String(rec.technical_summary ?? "").trim();
   const techBody = String(rec.technical_content ?? "").trim();
   const verdict = String(rec.verdict ?? "").trim();
 
-  const dossierBrief = formatResearchDossierForPrompt(researchDossier).slice(0, 2800);
+  const dossierFullBlock = formatResearchDossierForPrompt(researchDossier);
+  const rawExcerptBlock = researchDossier?.primarySourceExcerpt ?? "";
 
-  const userPrompt = `Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Aşağıdaki bitmiş makaleyi Araştırma Dosyası ile karşılaştırıp TIME dergisi disiplininde 0–100 arası puanla.
+  // KESİNTİSİZ TAM METİN DENETİMİ (asla .slice(0, 4800) kırpması yok!)
+  const userPrompt = `Sen Arda, SüperZeka.club Doğrulama (Fact-Check) Masası Denetçisisin. Üsluba, başlık estetiğine veya SEO'ya BAKMA; yalnızca %100 gerçeklik ve veri doğrulaması yap.
 
-DEĞERLENDİRME KRİTERLERİ (Toplam 100 Puan):
-1. data_accuracy (0–25): Araştırma Dosyası'ndaki gerçek rakamlar, benchmark'lar, tablolar ve birincil linkler doğru ve somut kullanılmış mı? Uydurma veya yüzeysel genelleme var mı?
-2. layer_separation (0–25): Sade Anlatım (250–350 kelime, jargonsuz + günlük hayattan benzetme + 3 maddelik "Özetle Ne Değişti?") ile Derin Analiz (550–900 kelime, tekrar yok, İşin Mutfağı + Eksik/Risk/Maliyet + Birincil Kaynaklar) gerçekten yapısal olarak ayrışmış mı?
-3. natural_turkish (0–25): Masa muhabirinin sesi belirgin mi? Sıfır çeviri kokusu ve sıfır başlık/gövde klişesi ("Yeni Bir Dönem", "Çığır Açan", "oyun değiştirici", "form faktörü") var mı?
-4. seo_structure (0–25): Başlık net ve somut mu, alt başlık (##) hiyerarşisi temiz mi, spot özet güçlü mü?
+Solunda yazarın TAM taslağı, sağında Kerem'in 5 Kutulu Kilitli Araştırma Dosyası (ve doğrulanmış birincil kaynak metni) var.
 
-REVİZYON TURU: ${revisionCount}/${MAX_EDITOR_REVISIONS}
-BARAJ: 80 puan ve üzeri ONAY; 80 puan altı RED/REVİZYON.
+YAPACAĞIN 2 SİYAH-BEYAZ TEST (Her biri "PASS" veya "FAIL" + 1 cümle birebir kanıt/alıntı):
+1. T1_zero_hallucination: Taslaktaki her sayı, tarih, model/ürün adı, fiyat/maliyet ve "ilk kez / en hızlı / %X daha iyi" gibi olgusal iddia Kerem'in Dossier'ında veya birincil kaynak metninde birebir var mı? Tek bir uydurma veri/rakam varsa o cümleyi birebir alıntılayarak FAIL ver.
+2. T2_table_honesty: Kerem'in KUTU 2 (box2_verified_numbers) alanı somut veri içeriyorken temiz bir Markdown tablo konulmuş mu; KUTU 2 "VERİ YOK" olarak kilitliyken uydurma tablo açılmamış mı? (KUTU 2 = "${
+    researchDossier
+      ? researchDossier.box2_verified_numbers === "VERİ YOK"
+        ? "VERİ YOK"
+        : `${researchDossier.box2_verified_numbers.length} doğrulanmış sayısal veri`
+      : "Bilinmiyor"
+  }"). Veri yokken uydurulmuş tablo varsa kesinlikle FAIL ver.
 
-[ARAŞTIRMA DOSYASI REFERANSI]
-${dossierBrief || "Araştırma dosyası özeti yok; makalenin iç tutarlılığı ve somutluğuna göre değerlendir."}
+[KEREM'İN 5 KUTULU KİLİTLİ DOSSIER'I]
+${dossierFullBlock || "Dossier eksik — yalnızca aşağıda varsa kaynak metnine göre kontrol et."}
 
-[İNCELENECEK MAKALE]
+[DOĞRULANMIŞ BİRİNCİL KAYNAK METNİ]
+${rawExcerptBlock || "Ek metin yok."}
+
+[YAZARIN KESİNTİSİZ TAM TASLAĞI]
 - Başlık: ${title}
-- Masa: ${beatInfo.deskLabel}
 - Spot Özet: ${summarySimple}
 
---- SADE ANLATIM (${simpleBody.split(/\s+/).filter(Boolean).length} kelime) ---
-${simpleBody.slice(0, 2800)}
+--- SADE ANLATIM (TAM METİN) ---
+${simpleBody}
 
 --- DERİN ANALİZ ÖZETİ ---
 ${techSummary}
 
---- DERİN ANALİZ GÖVDESİ (${techBody.split(/\s+/).filter(Boolean).length} kelime) ---
-${techBody.slice(0, 4800)}
+--- DERİN ANALİZ GÖVDESİ (TAM METİN) ---
+${techBody}
 
 --- SÜPERZEKA KARARI ---
 ${verdict}
 
 YALNIZCA şu JSON formatında yanıt ver:
 {
-  "score": 85,
-  "breakdown": {
-    "data_accuracy": 22,
-    "layer_separation": 21,
-    "natural_turkish": 22,
-    "seo_structure": 20
+  "T1_zero_hallucination": {
+    "status": "PASS",
+    "evidence": "1 cümlelik somut kanıt veya FAIL ise uydurma cümlenin birebir alıntısı"
   },
-  "verdict_summary": "1-2 cümlelik GYY karar özeti",
-  "critique_points": ["Somut düzeltme/eleştiri maddesi 1", "Somut düzeltme/eleştiri maddesi 2"]
+  "T2_table_honesty": {
+    "status": "PASS",
+    "evidence": "1 cümlelik somut kanıt"
+  }
 }`;
 
   const llm = await runTaskLLM({
-    tier: "fast",
-    agentSlug: "kaan",
+    tier: "reasoning",
+    agentSlug: "arda",
     userPrompt,
     jsonMode: true,
-    temperature: 0.2,
-    schema: EditorReviewZodSchema,
+    temperature: 0.1,
+    schema: ArdaPostFactCheckZodSchema,
     fallbackSystemPrompt:
-      "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Kalite kapısı olarak her makaleyi tarafsızca 0–100 puanlar, 80 altı makaleler için 2–3 somut düzeltme maddesi yazarsın.",
+      "Sen Arda, SüperZeka.club Doğrulama Masası Denetçisisin. T1 (Sıfır Halüsinasyon) ve T2 (Tablo Dürüstlüğü) testlerini uygular, dosyada olmayan tek bir uydurma rakamda birebir alıntı ile FAIL verirsin.",
   });
 
-  const review = llm.data!;
-  const score = Math.max(0, Math.min(100, Math.round(review.score)));
-  const critiquePoints = review.critique_points
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .slice(0, 4);
-  const approved = score >= MIN_KAAN_REVIEW_SCORE;
-
+  const ardaReport = llm.data!;
   const existingMeta =
     rec.agent_meta && typeof rec.agent_meta === "object" && !Array.isArray(rec.agent_meta)
       ? (rec.agent_meta as Record<string, unknown>)
       : {};
 
-  const editorialReviewRecord = {
-    score,
-    approved,
-    breakdown: review.breakdown ?? null,
-    verdictSummary: review.verdict_summary.trim(),
-    critiquePoints,
-    revisionCount,
-    heldAsDraft: !approved && revisionCount >= MAX_EDITOR_REVISIONS,
-    reviewedBy: llm.agentName || "Kaan",
-    reviewedAt: new Date().toISOString(),
-  };
-
-  // Karar 1: 80 ve üzeri -> Onayla ve İpek'e (generate_cover_image) geçir
-  if (approved) {
-    await safeAdminUpdate(supabase, "articles", articleId, {
-      agent_meta: {
-        ...existingMeta,
-        verifiedAt: `Arda + Kaan Onaylı (${score}/100)`,
-        editorialReview: editorialReviewRecord,
+  await safeAdminUpdate(supabase, "articles", articleId, {
+    agent_meta: {
+      ...existingMeta,
+      arda_fact_check: {
+        ...ardaReport,
+        checkedBy: llm.agentName || "Arda",
+        usedModel: `${llm.usedProvider}/${llm.usedModel}`,
+        revisionCount,
+        checkedAt: new Date().toISOString(),
       },
-    });
+    },
+  });
 
-    const coverJob = await enqueueJob(supabase, "generate_cover_image", {
+  let reviewJobId: string | null = null;
+  if (!options?.skipEnqueue) {
+    const reviewJob = await enqueueJob(supabase, "editor_review", {
       article_id: articleId,
       slug,
       title,
-      summary: summarySimple,
-      beat,
-      desk_label: beatInfo.deskLabel,
-      official_media: researchDossier?.officialMedia ?? [],
-      is_tier1_primary: researchDossier?.isOriginalTier1Primary ?? false,
+      story: payload.story,
+      research_dossier: researchDossier,
+      arda_report: ardaReport,
+      internal_link_candidates_count:
+        typeof payload.internal_link_candidates_count === "number"
+          ? payload.internal_link_candidates_count
+          : 0,
+      revision_count: revisionCount,
     });
-    const coverJobId = String(coverJob.id ?? "");
+    reviewJobId = String(reviewJob.id ?? "");
+  }
+
+  const tagSummary = `T1:${ardaReport.T1_zero_hallucination.status} T2:${ardaReport.T2_table_honesty.status}`;
+
+  return {
+    ardaReport,
+    modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
+    result: {
+      message: `Arda (${tagSummary}) "${title}" doğrulamasını tamamladı${
+        reviewJobId ? " ve Kaan Akşam Masasına (editor_review) aktardı." : "."
+      }`,
+      ardaReport,
+      fallbackReasons: llm.fallbackReasons,
+      articleId,
+      reviewJobId,
+    },
+    nextJobsCreated: reviewJobId ? 1 : 0,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// ADIM 7: editor_review (Kaan Akşam Masası — Bağımsız Çağrı 2: K1–K6 + Cerrahi Revizyon + Copy-Edit)
+// ----------------------------------------------------------------------------
+export async function executeEditorReview(
+  supabase: SupabaseClient,
+  payload: Record<string, unknown>,
+  options?: { skipEnqueue?: boolean }
+): Promise<
+  StepOutcome & {
+    decision: "approved" | "approved_with_copy_edit" | "surgical_revision" | "held_as_draft";
+    kaanReport: KaanEditorialGateReport;
+    ardaReport: ArdaFactCheckReport;
+    failedChecks: string[];
+    copyEdited: boolean;
+  }
+> {
+  const articleId =
+    typeof payload.article_id === "string"
+      ? payload.article_id.trim()
+      : typeof payload.articleId === "string"
+        ? payload.articleId.trim()
+        : "";
+
+  if (!articleId) {
+    throw new Error("editor_review işinde `article_id` eksik.");
+  }
+
+  const revisionCount =
+    typeof payload.revision_count === "number" && Number.isFinite(payload.revision_count)
+      ? payload.revision_count
+      : 0;
+  const researchDossier =
+    payload.research_dossier &&
+    typeof payload.research_dossier === "object" &&
+    !Array.isArray(payload.research_dossier)
+      ? (payload.research_dossier as ResearchDossier)
+      : null;
+  const internalLinkCandidatesCount =
+    typeof payload.internal_link_candidates_count === "number"
+      ? payload.internal_link_candidates_count
+      : 0;
+
+  const { data: articleRow, error: artErr } = await supabase
+    .from("articles")
+    .select("*")
+    .eq("id", articleId)
+    .maybeSingle();
+
+  if (artErr || !articleRow) {
+    throw new Error(
+      `GYY incelemesi yapılacak makale bulunamadı (${articleId}): ${artErr?.message ?? "Kayıt yok"}`
+    );
+  }
+
+  const rec = articleRow as Record<string, unknown>;
+  const existingMeta =
+    rec.agent_meta && typeof rec.agent_meta === "object" && !Array.isArray(rec.agent_meta)
+      ? (rec.agent_meta as Record<string, unknown>)
+      : {};
+
+  // Arda T1-T2 raporunu payload'dan veya DB'den al; yoksa önce bağımsız Arda çağrısını burada koş
+  let ardaReport: ArdaFactCheckReport;
+  if (
+    payload.arda_report &&
+    typeof payload.arda_report === "object" &&
+    "T1_zero_hallucination" in (payload.arda_report as Record<string, unknown>)
+  ) {
+    ardaReport = payload.arda_report as ArdaFactCheckReport;
+  } else if (
+    existingMeta.arda_fact_check &&
+    typeof existingMeta.arda_fact_check === "object" &&
+    "T1_zero_hallucination" in (existingMeta.arda_fact_check as Record<string, unknown>)
+  ) {
+    const fc = existingMeta.arda_fact_check as Record<string, unknown>;
+    ardaReport = ArdaPostFactCheckZodSchema.parse({
+      T1_zero_hallucination: fc.T1_zero_hallucination,
+      T2_table_honesty: fc.T2_table_honesty,
+    });
+  } else {
+    const fcOutcome = await executePostFactCheck(supabase, payload, { skipEnqueue: true });
+    ardaReport = fcOutcome.ardaReport;
+  }
+
+  const title = String(rec.title ?? payload.title ?? "").trim();
+  const slug = String(rec.slug ?? payload.slug ?? "").trim();
+  const beat = normalizeBeatKey(rec.beat);
+  const beatInfo = BEAT_DESCRIPTORS[beat];
+  const voiceProfile = DESK_VOICE_PROFILES[beat];
+  const summarySimple = String(rec.summary_simple ?? rec.summary ?? "").trim();
+  const oneLiner = String(rec.one_liner ?? "").trim();
+  const dailyImpact = String(rec.daily_impact ?? "").trim();
+  const simpleBody = String(rec.simple_content ?? rec.content ?? "").trim();
+  const techSummary = String(rec.technical_summary ?? "").trim();
+  const techBody = String(rec.technical_content ?? "").trim();
+  const verdict = String(rec.verdict ?? "").trim();
+
+  const simpleWordCount = simpleBody.split(/\s+/).filter(Boolean).length;
+  const deepWordCount = techBody.split(/\s+/).filter(Boolean).length;
+
+  // KESİNTİSİZ TAM METİN İNCELEMESİ — SOYUT 0-100 PUANLAMA YOK, K1-K6 SİYAH-BEYAZ CETVEL!
+  const userPrompt = `Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin (Akşam Masası). Soyut 0–100 puan VERME; aşağıdaki makalenin TAMAMINI kesintisiz okuyup K1–K6 siyah-beyaz baskı cetvelini uygula.
+
+ARDA (DOĞRULAMA MASASI) T1–T2 RAPORU:
+- T1_zero_hallucination: ${ardaReport.T1_zero_hallucination.status} — ${ardaReport.T1_zero_hallucination.evidence}
+- T2_table_honesty: ${ardaReport.T2_table_honesty.status} — ${ardaReport.T2_table_honesty.evidence}
+
+YAZAR MASA PROFİLİ (${beatInfo.deskLabel} — ${beatInfo.defaultReporterName}):
+- Sorgulama Ekseni: ${voiceProfile.checklist}
+- İmza Kuralı: ${voiceProfile.signatureRule}
+- Verilen İç Link Aday Sayısı: ${internalLinkCandidatesCount}
+- Revizyon Turu: ${revisionCount}/${MAX_EDITOR_REVISIONS}
+
+K1–K6 SİYAH-BEYAZ BASKI CETVELİ (Her biri "PASS" veya "FAIL" + 1 cümle somut konum/gerekçe):
+1. K1_layer_separation (Kırmızı Çizgi): Derin Analiz, Sade Anlatım'ı tekrar etmeden yeni teknik/stratejik derinlik sunuyor mu?
+2. K2_simple_structure_jargon (Kırmızı Çizgi): Sade Anlatım (220–320 kelime bandı, mevcut=${simpleWordCount}) teknik jargondan arınmış mı, günlük hayattan 1 somut benzetme ve 3 maddelik "## Özetle Ne Değişti?" bölümü var mı?
+3. K3_cliche_hygiene (Kırmızı Çizgi): Yasaklı kalıplardan ("Yeni Bir Dönem", "... Dönemi", "Dönem Başlıyor", "Çığır Açan", "oyun değiştirici", "form faktörü", "paradigma kayması", "devrim niteliğinde", "sonuç olarak", "özetlemek gerekirse") SIFIR kullanım var mı?
+4. K4_desk_fingerprint: Yazar kendi masasının zorunlu Sorgulama Eksenine ve İmza Kuralına gerçekten cevap vermiş mi?
+5. K5_concrete_critique: "## Eksik / Risk / Maliyet" bölümü genel geçer laf yerine bu habere özel somut kısıt içeriyor mu?
+6. K6_seo_packaging: Başlık somut olay/ürün/sayı içeriyor mu, spot özet 130–165 karakter bandında mı (mevcut=${summarySimple.length} krk), iç link adayı (>0) varsa Derin Analiz'de \`/nabiz/...\` iç linki verilmiş mi?
+
+COPY-EDIT YETKİN (KIRMIZI KALEM):
+- Eğer yalnızca K3 veya K6 FAIL ise (örn. başlık klişesi, spot özet uzunluğu veya metindeki tekil klişe ifade), gerçek bir GYY gibi \`copy_edit_patch\` nesnesiyle doğrudan düzeltme yaması ver; aksi halde \`copy_edit_patch: null\` dön.
+
+[İNCELENECEK MAKALE — KESİNTİSİZ TAM METİN]
+- Başlık: ${title}
+- Spot Özet (${summarySimple.length} krk): ${summarySimple}
+- Tek Cümle: ${oneLiner}
+
+--- SADE ANLATIM (${simpleWordCount} kelime — TAM METİN) ---
+${simpleBody}
+
+--- DERİN ANALİZ ÖZETİ ---
+${techSummary}
+
+--- DERİN ANALİZ GÖVDESİ (${deepWordCount} kelime — TAM METİN) ---
+${techBody}
+
+--- SÜPERZEKA KARARI ---
+${verdict}
+
+YALNIZCA şu JSON formatında yanıt ver:
+{
+  "K1_layer_separation": { "status": "PASS", "reason": "..." },
+  "K2_simple_structure_jargon": { "status": "PASS", "reason": "..." },
+  "K3_cliche_hygiene": { "status": "PASS", "reason": "..." },
+  "K4_desk_fingerprint": { "status": "PASS", "reason": "..." },
+  "K5_concrete_critique": { "status": "PASS", "reason": "..." },
+  "K6_seo_packaging": { "status": "PASS", "reason": "..." },
+  "copy_edit_patch": null
+}`;
+
+  const llm = await runTaskLLM({
+    tier: "reasoning",
+    agentSlug: "kaan",
+    userPrompt,
+    jsonMode: true,
+    temperature: 0.15,
+    schema: KaanEditorialGateZodSchema,
+    fallbackSystemPrompt:
+      "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Akşam Masası'nda K1–K6 siyah-beyaz baskı cetvelini uygularsın; ağır hatayı cerrahi revizyona gönderir, yalnızca K3/K6 üslup/SEO pürüzü varsa copy_edit_patch ile kendin düzeltip baskıya verirsin.",
+  });
+
+  const kaanReport = llm.data!;
+
+  const t1Pass = ardaReport.T1_zero_hallucination.status === "PASS";
+  const t2Pass = ardaReport.T2_table_honesty.status === "PASS";
+  const k1Pass = kaanReport.K1_layer_separation.status === "PASS";
+  const k2Pass = kaanReport.K2_simple_structure_jargon.status === "PASS";
+  const k3Pass = kaanReport.K3_cliche_hygiene.status === "PASS";
+  const k4Pass = kaanReport.K4_desk_fingerprint.status === "PASS";
+  const k5Pass = kaanReport.K5_concrete_critique.status === "PASS";
+  const k6Pass = kaanReport.K6_seo_packaging.status === "PASS";
+
+  const failedChecks: string[] = [];
+  if (!t1Pass) failedChecks.push(`T1 (Sıfır Halüsinasyon FAIL — Arda): ${ardaReport.T1_zero_hallucination.evidence}`);
+  if (!t2Pass) failedChecks.push(`T2 (Tablo Dürüstlüğü FAIL — Arda): ${ardaReport.T2_table_honesty.evidence}`);
+  if (!k1Pass) failedChecks.push(`K1 (Katman Ayrımı FAIL — Kaan): ${kaanReport.K1_layer_separation.reason}`);
+  if (!k2Pass) failedChecks.push(`K2 (Sade Yapı & Jargon FAIL — Kaan): ${kaanReport.K2_simple_structure_jargon.reason}`);
+  if (!k3Pass) failedChecks.push(`K3 (Klişe Hijyeni FAIL — Kaan): ${kaanReport.K3_cliche_hygiene.reason}`);
+  if (!k4Pass) failedChecks.push(`K4 (Masa İmzası FAIL — Kaan): ${kaanReport.K4_desk_fingerprint.reason}`);
+  if (!k5Pass) failedChecks.push(`K5 (Somut Kısıt FAIL — Kaan): ${kaanReport.K5_concrete_critique.reason}`);
+  if (!k6Pass) failedChecks.push(`K6 (SEO Paketleme FAIL — Kaan): ${kaanReport.K6_seo_packaging.reason}`);
+
+  const heavyStructuralFail = !t1Pass || !t2Pass || !k1Pass || !k2Pass || !k4Pass || !k5Pass;
+  const onlyCopyEditableFail = !heavyStructuralFail && (!k3Pass || !k6Pass);
+  const allPass = failedChecks.length === 0;
+
+  const gateScorecardText = `T1:${ardaReport.T1_zero_hallucination.status} T2:${ardaReport.T2_table_honesty.status} | K1:${kaanReport.K1_layer_separation.status} K2:${kaanReport.K2_simple_structure_jargon.status} K3:${kaanReport.K3_cliche_hygiene.status} K4:${kaanReport.K4_desk_fingerprint.status} K5:${kaanReport.K5_concrete_critique.status} K6:${kaanReport.K6_seo_packaging.status}`;
+
+  // Kaan Kırmızı Kalem (`copy_edit_patch`) uygulama yardımcısı
+  let effectiveTitle = title;
+  let effectiveSummary = summarySimple;
+  let effectiveSimpleBody = simpleBody;
+  let effectiveTechBody = techBody;
+  let copyEdited = false;
+
+  const applyCopyEditPatch = async () => {
+    const patch = kaanReport.copy_edit_patch;
+    const patchUpdates: Record<string, unknown> = {};
+
+    if (patch?.title && patch.title.trim().length >= 8 && patch.title.trim() !== title) {
+      effectiveTitle = patch.title.trim();
+      patchUpdates.title = effectiveTitle;
+      copyEdited = true;
+    }
+    if (
+      patch?.summary_simple &&
+      patch.summary_simple.trim().length >= 40 &&
+      patch.summary_simple.trim() !== summarySimple
+    ) {
+      effectiveSummary = patch.summary_simple.trim();
+      patchUpdates.summary = effectiveSummary;
+      patchUpdates.subtitle = effectiveSummary;
+      patchUpdates.summary_simple = effectiveSummary;
+      copyEdited = true;
+    }
+    if (Array.isArray(patch?.content_replacements) && patch.content_replacements.length > 0) {
+      for (const rep of patch.content_replacements) {
+        if (!rep.find) continue;
+        if (effectiveSimpleBody.includes(rep.find)) {
+          effectiveSimpleBody = effectiveSimpleBody.split(rep.find).join(rep.replace);
+          copyEdited = true;
+        }
+        if (effectiveTechBody.includes(rep.find)) {
+          effectiveTechBody = effectiveTechBody.split(rep.find).join(rep.replace);
+          copyEdited = true;
+        }
+      }
+      if (effectiveSimpleBody !== simpleBody) {
+        patchUpdates.content = effectiveSimpleBody;
+        patchUpdates.simple_content = effectiveSimpleBody;
+        const existingSimple =
+          rec.simple && typeof rec.simple === "object" && !Array.isArray(rec.simple)
+            ? (rec.simple as Record<string, unknown>)
+            : {};
+        patchUpdates.simple = {
+          ...existingSimple,
+          paragraphs: effectiveSimpleBody
+            .split(/\n{2,}/)
+            .map((p) => p.trim())
+            .filter(Boolean),
+        };
+      }
+      if (effectiveTechBody !== techBody) {
+        patchUpdates.technical_content = effectiveTechBody;
+        const existingTech =
+          rec.technical && typeof rec.technical === "object" && !Array.isArray(rec.technical)
+            ? (rec.technical as Record<string, unknown>)
+            : {};
+        patchUpdates.technical = {
+          ...existingTech,
+          deepAnalysis: effectiveTechBody,
+        };
+      }
+    }
+
+    return patchUpdates;
+  };
+
+  // KARAR 1 & 2: Tümü PASS — VEYA T1/T2/K1/K2/K4/K5 PASS olup yalnızca K3/K6 FAIL (Kaan copy-edit ile onaylar)
+  if (allPass || onlyCopyEditableFail) {
+    const patchUpdates = onlyCopyEditableFail ? await applyCopyEditPatch() : {};
+    const decision = onlyCopyEditableFail ? "approved_with_copy_edit" : "approved";
+
+    const editorialGateRecord = {
+      decision,
+      scorecard: gateScorecardText,
+      arda: ardaReport,
+      kaan: {
+        K1_layer_separation: kaanReport.K1_layer_separation,
+        K2_simple_structure_jargon: kaanReport.K2_simple_structure_jargon,
+        K3_cliche_hygiene: kaanReport.K3_cliche_hygiene,
+        K4_desk_fingerprint: kaanReport.K4_desk_fingerprint,
+        K5_concrete_critique: kaanReport.K5_concrete_critique,
+        K6_seo_packaging: kaanReport.K6_seo_packaging,
+      },
+      copyEdited,
+      copyEditPatch: kaanReport.copy_edit_patch ?? null,
+      revisionCount,
+      reviewedBy: llm.agentName || "Kaan",
+      reviewedAt: new Date().toISOString(),
+    };
+
+    await safeAdminUpdate(supabase, "articles", articleId, {
+      ...patchUpdates,
+      agent_meta: {
+        ...existingMeta,
+        verifiedAt: copyEdited
+          ? "Arda + Kaan Copy-Edit Onaylı"
+          : "Arda + Kaan Baskı Onaylı",
+        editorial_gate: editorialGateRecord,
+      },
+    });
+
+    let coverJobId: string | null = null;
+    if (!options?.skipEnqueue) {
+      const coverJob = await enqueueJob(supabase, "generate_cover_image", {
+        article_id: articleId,
+        slug,
+        title: effectiveTitle,
+        summary: effectiveSummary,
+        beat,
+        desk_label: beatInfo.deskLabel,
+        official_media: researchDossier?.box5_official_media ?? researchDossier?.officialMedia ?? [],
+        is_tier1_primary: researchDossier?.isOriginalTier1Primary ?? false,
+      });
+      coverJobId = String(coverJob.id ?? "");
+    }
 
     return {
+      decision,
+      kaanReport,
+      ardaReport,
+      failedChecks,
+      copyEdited,
       modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
       result: {
-        message: `Kaan (GYY) "${title}" makalesini ${score}/100 ile ONAYLADI ve İpek'e (generate_cover_image) aktardı.`,
-        decision: "approved",
-        score,
+        message: `Kaan (${gateScorecardText}) "${effectiveTitle}" dosyasını ${
+          onlyCopyEditableFail ? "Kırmızı Kalem Copy-Edit ile ONAYLADI" : "ONAYLADI"
+        }${coverJobId ? " ve İpek'e (generate_cover_image) aktardı." : "."}`,
+        decision,
+        scorecard: gateScorecardText,
+        copyEdited,
         revisionCount,
-        verdictSummary: review.verdict_summary,
+        fallbackReasons: llm.fallbackReasons,
         articleId,
         coverJobId,
       },
@@ -2152,52 +2713,81 @@ YALNIZCA şu JSON formatında yanıt ver:
     };
   }
 
-  // Karar 2: 80 altı (ilk deneme) -> Kaan'ın 2-3 maddelik eleştirisiyle 1 otomatik revizyon turu
+  // KARAR 3: T1, T2, K1, K2, K4 veya K5'ten biri FAIL (ilk tur, revision_count === 0) -> Cerrahi Revizyon
   if (revisionCount < MAX_EDITOR_REVISIONS) {
+    const editorialGateRecord = {
+      decision: "surgical_revision",
+      scorecard: gateScorecardText,
+      arda: ardaReport,
+      kaan: {
+        K1_layer_separation: kaanReport.K1_layer_separation,
+        K2_simple_structure_jargon: kaanReport.K2_simple_structure_jargon,
+        K3_cliche_hygiene: kaanReport.K3_cliche_hygiene,
+        K4_desk_fingerprint: kaanReport.K4_desk_fingerprint,
+        K5_concrete_critique: kaanReport.K5_concrete_critique,
+        K6_seo_packaging: kaanReport.K6_seo_packaging,
+      },
+      failedChecks,
+      revisionCount,
+      reviewedBy: llm.agentName || "Kaan",
+      reviewedAt: new Date().toISOString(),
+    };
+
     await safeAdminUpdate(supabase, "articles", articleId, {
       status: "draft",
       agent_meta: {
         ...existingMeta,
-        verifiedAt: `Kaan Revizyon İstedi (${score}/100)`,
-        editorialReview: editorialReviewRecord,
+        verifiedAt: `Cerrahi Revizyon İstendi (${gateScorecardText})`,
+        editorial_gate: editorialGateRecord,
       },
     });
 
-    const feedbackList =
-      critiquePoints.length > 0
-        ? critiquePoints
-        : [review.verdict_summary.trim()];
-
-    const revJob = await enqueueJob(supabase, "write_article", {
-      story: payload.story ?? {
-        title,
-        url: typeof rec.source_url === "string" ? rec.source_url : "",
-        source_name: typeof rec.source_name === "string" ? rec.source_name : "Kaynak",
-        summary: summarySimple,
-        beat,
-        section: rec.section === "atolye" ? "atolye" : "nabiz",
-        audience:
-          rec.audience === "genc" || rec.audience === "teknik" ? rec.audience : "herkes",
-        editorial_angle: review.verdict_summary.trim(),
-      },
-      research_dossier: researchDossier,
-      revision_count: revisionCount + 1,
-      revision_article_id: articleId,
-      kaan_previous_score: score,
-      kaan_feedback: feedbackList,
-    });
-    const revJobId = String(revJob.id ?? "");
+    let revJobId: string | null = null;
+    if (!options?.skipEnqueue) {
+      const revJob = await enqueueJob(supabase, "write_article", {
+        story: payload.story ?? {
+          title,
+          url: typeof rec.source_url === "string" ? rec.source_url : "",
+          source_name: typeof rec.source_name === "string" ? rec.source_name : "Kaynak",
+          summary: summarySimple,
+          beat,
+          section: rec.section === "atolye" ? "atolye" : "nabiz",
+          audience:
+            rec.audience === "genc" || rec.audience === "teknik" ? rec.audience : "herkes",
+          editorial_angle: failedChecks[0] ?? "",
+        },
+        research_dossier: researchDossier,
+        revision_count: revisionCount + 1,
+        revision_article_id: articleId,
+        failed_checks: failedChecks,
+        previous_article: {
+          title,
+          summary_simple: summarySimple,
+          one_liner: oneLiner,
+          daily_impact: dailyImpact,
+          content: simpleBody,
+          technical_summary: techSummary,
+          technical_content: techBody,
+          verdict,
+        },
+      });
+      revJobId = String(revJob.id ?? "");
+    }
 
     return {
+      decision: "surgical_revision",
+      kaanReport,
+      ardaReport,
+      failedChecks,
+      copyEdited: false,
       modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
       result: {
-        message: `Kaan (GYY) "${title}" makalesine ${score}/100 verdi (<80); ${feedbackList.length} eleştiri notuyla otomatik revizyon turuna (revision_count=${
-          revisionCount + 1
-        }) gönderildi.`,
-        decision: "revision_requested",
-        score,
+        message: `Kaan (${gateScorecardText}) "${title}" için ${failedChecks.length} somut FAIL maddesiyle CERRAHİ REVİZYON (tur 1/1) başlattı.`,
+        decision: "surgical_revision",
+        scorecard: gateScorecardText,
+        failedChecks,
         revisionCount: revisionCount + 1,
-        critiquePoints: feedbackList,
+        fallbackReasons: llm.fallbackReasons,
         articleId,
         revisionJobId: revJobId,
       },
@@ -2205,25 +2795,54 @@ YALNIZCA şu JSON formatında yanıt ver:
     };
   }
 
-  // Karar 3: Revizyon sonrası hâlâ 80 altı -> Siteyi kirletme, draft bırak ve dağıtıma gönderme
+  // KARAR 4: Revizyon sonrası T1 (halüsinasyon) veya ağır yapısal hata hâlâ FAIL -> KESİN DURDUR (draft bırak)
+  const editorialGateRecord = {
+    decision: "held_as_draft",
+    scorecard: gateScorecardText,
+    arda: ardaReport,
+    kaan: {
+      K1_layer_separation: kaanReport.K1_layer_separation,
+      K2_simple_structure_jargon: kaanReport.K2_simple_structure_jargon,
+      K3_cliche_hygiene: kaanReport.K3_cliche_hygiene,
+      K4_desk_fingerprint: kaanReport.K4_desk_fingerprint,
+      K5_concrete_critique: kaanReport.K5_concrete_critique,
+      K6_seo_packaging: kaanReport.K6_seo_packaging,
+    },
+    failedChecks,
+    heldAsDraft: true,
+    hallucinationStop: !t1Pass,
+    revisionCount,
+    reviewedBy: llm.agentName || "Kaan",
+    reviewedAt: new Date().toISOString(),
+  };
+
   await safeAdminUpdate(supabase, "articles", articleId, {
     status: "draft",
     agent_meta: {
       ...existingMeta,
-      verifiedAt: `Kaan Taslakta Tuttu (${score}/100)`,
-      editorialReview: editorialReviewRecord,
+      verifiedAt: !t1Pass
+        ? "Arda T1 Halüsinasyon Durdurması (Taslak)"
+        : `Kaan Taslakta Tuttu (${gateScorecardText})`,
+      editorial_gate: editorialGateRecord,
     },
   });
 
   return {
+    decision: "held_as_draft",
+    kaanReport,
+    ardaReport,
+    failedChecks,
+    copyEdited: false,
     modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
     result: {
-      message: `Kaan (GYY) revizyon sonrası "${title}" makalesine ${score}/100 verdi (<80); makale taslakta (draft) tutuldu ve dağıtıma gönderilmedi.`,
+      message: `Kaan (${gateScorecardText}) revizyon sonrası "${title}" dosyasını ${
+        !t1Pass ? "T1 halüsinasyon nedeniyle KESİN DURDURDU" : "taslakta (draft) tuttu"
+      }; dağıtıma gönderilmedi.`,
       decision: "held_as_draft",
-      score,
+      scorecard: gateScorecardText,
+      failedChecks,
       revisionCount,
-      critiquePoints,
-      verdictSummary: review.verdict_summary,
+      fallbackReasons: llm.fallbackReasons,
       articleId,
     },
     nextJobsCreated: 0,
@@ -2231,12 +2850,13 @@ YALNIZCA şu JSON formatında yanıt ver:
 }
 
 // ----------------------------------------------------------------------------
-// ADIM 7: generate_cover_image (İpek Hibrit Medya — Birincil Resmi Görsel Aynalama veya Sıcak 16:9)
+// ADIM 8: generate_cover_image (İpek Hibrit Medya — Birincil Resmi Görsel Aynalama veya Sıcak 16:9)
 // ----------------------------------------------------------------------------
-async function executeGenerateCoverImage(
+export async function executeGenerateCoverImage(
   supabase: SupabaseClient,
   payload: Record<string, unknown>,
-  jobMeta: { attempts: number; maxAttempts: number }
+  jobMeta: { attempts: number; maxAttempts: number },
+  options?: { skipEnqueue?: boolean }
 ): Promise<StepOutcome> {
   const articleId =
     typeof payload.article_id === "string"
@@ -2333,18 +2953,20 @@ async function executeGenerateCoverImage(
         }
 
         let distributionJobId: string | null = null;
-        try {
-          const distJob = await enqueueJob(supabase, "generate_distribution", {
-            article_id: articleId,
-            slug,
-            title,
-          });
-          distributionJobId = String(distJob.id ?? "");
-        } catch (distErr) {
-          console.warn(
-            `[pipeline-engine] generate_distribution kuyruğa eklenemedi (${articleId}):`,
-            distErr
-          );
+        if (!options?.skipEnqueue) {
+          try {
+            const distJob = await enqueueJob(supabase, "generate_distribution", {
+              article_id: articleId,
+              slug,
+              title,
+            });
+            distributionJobId = String(distJob.id ?? "");
+          } catch (distErr) {
+            console.warn(
+              `[pipeline-engine] generate_distribution kuyruğa eklenemedi (${articleId}):`,
+              distErr
+            );
+          }
         }
 
         return {
@@ -2405,18 +3027,20 @@ async function executeGenerateCoverImage(
     }
 
     let distributionJobId: string | null = null;
-    try {
-      const distJob = await enqueueJob(supabase, "generate_distribution", {
-        article_id: articleId,
-        slug,
-        title,
-      });
-      distributionJobId = String(distJob.id ?? "");
-    } catch (distErr) {
-      console.warn(
-        `[pipeline-engine] generate_distribution kuyruğa eklenemedi (${articleId}):`,
-        distErr
-      );
+    if (!options?.skipEnqueue) {
+      try {
+        const distJob = await enqueueJob(supabase, "generate_distribution", {
+          article_id: articleId,
+          slug,
+          title,
+        });
+        distributionJobId = String(distJob.id ?? "");
+      } catch (distErr) {
+        console.warn(
+          `[pipeline-engine] generate_distribution kuyruğa eklenemedi (${articleId}):`,
+          distErr
+        );
+      }
     }
 
     const imageModelTag = `${generated.usedProvider}/${generated.usedModel}`;
@@ -2719,6 +3343,9 @@ export async function processNextPipelineJob(
         break;
       case "write_article":
         outcome = await executeWriteArticle(supabase, payload);
+        break;
+      case "post_fact_check":
+        outcome = await executePostFactCheck(supabase, payload);
         break;
       case "editor_review":
         outcome = await executeEditorReview(supabase, payload);

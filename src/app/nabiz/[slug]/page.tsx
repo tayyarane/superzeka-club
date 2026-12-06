@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ card?: string }>;
 }
 
 function buildCleanMetaDescription(raw: string): string {
@@ -28,8 +29,13 @@ function buildCleanMetaDescription(raw: string): string {
   return `${(lastSpace > 110 ? sliced.slice(0, lastSpace) : sliced).trimEnd()}…`;
 }
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+export async function generateMetadata({
+  params,
+  searchParams,
+}: PageProps): Promise<Metadata> {
   const { slug } = await params;
+  const resolvedSearch = searchParams ? await searchParams : undefined;
+  const isCompactXCard = resolvedSearch?.card === "compact";
   const article = await getPublishedNewsBySlug(slug);
   if (!article) return { title: "Haber Bulunamadı" };
 
@@ -39,7 +45,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const rawDescription =
     article.subtitle?.trim() ||
     article.simple.tldr?.trim() ||
-    "70+ birincil kaynaktan çapraz doğrulanmış yapay zeka gelişmesi.";
+    "6 ihtisas masasından çapraz doğrulanmış yapay zeka gelişmesi.";
   const description = buildCleanMetaDescription(rawDescription);
 
   return {
@@ -58,22 +64,24 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       publishedTime: article.publishedAtIso,
       authors: article.author?.name ? [article.author.name] : ["SüperZeka.club"],
       tags: article.tags,
-      images: [
-        {
-          url: coverImageUrl,
-          width: 1200,
-          height: 675,
-          alt: article.title,
-        },
-      ],
+      images: isCompactXCard
+        ? []
+        : [
+            {
+              url: coverImageUrl,
+              width: 1200,
+              height: 675,
+              alt: article.title,
+            },
+          ],
     },
     twitter: {
-      card: "summary_large_image",
+      card: isCompactXCard ? "summary" : "summary_large_image",
       site: "@superzekaclub",
       creator: "@superzekaclub",
       title: article.title,
       description,
-      images: [coverImageUrl],
+      ...(isCompactXCard ? {} : { images: [coverImageUrl] }),
     },
   };
 }

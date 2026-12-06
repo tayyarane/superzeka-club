@@ -1,101 +1,150 @@
-# SÜPERZEKA.CLUB — NEWSROOM MASTER SPEC (ANAYASA)
+# SÜPERZEKA.CLUB — NEWSROOM MASTER SPEC (TEK GERÇEK PROJE DEFTERİ)
 
-> **Durum:** Kalıcı Mimari & Editoryal Standart (Faz 1 Aktif)  
-> **Vizyon:** TIME dergisi disiplinine sahip, %100 otonom, gürültüsüz, kanıta dayalı Türkçe yapay zeka ve teknoloji yayın organı.
-
----
-
-## 1. Misyon ve Yayın Disiplini
-
-SüperZeka.club bir "RSS özetleyici" veya "PR çeviri sitesi" değildir. Her dosya şu dört temel ilkeye uyar:
-
-1. **Birincil Kaynak Önceliği:** İkincil teknoloji basınının yüzeysel özetleriyle yetinilmez; proje ana sitesi, GitHub deposu, arXiv/alphaXiv makalesi, Hugging Face kartı ve resmi laboratuvar blogları doğrudan okunur.
-2. **Sıfır Dolgu, Sıfır Hype:** Gündemde 7.5/10 eşiğinin üzerinde gerçek değer yoksa haber üretilmez. Klişe başlıklar (`Yeni Bir Dönem`, `... Dönemi`, `Dönem Başlıyor`, `Çığır Açan`) ve çeviri Türkçesi (`form faktörü`, `oyun değiştirici`, `paradigma kayması`) kesinlikle yasaktır.
-3. **İki Gerçek Okuma Katmanı:** Her haberde **01 Sade Anlatım** (250–350 kelime, sıfır gereksiz jargon, günlük hayattan 1 somut benzetme + 3 maddelik *Özetle Ne Değişti?*) ile **02 Derin Analiz** (550–900 kelime, tekrar yok, Markdown veri tablosu + *İşin Mutfağı* + *Eksik / Risk / Maliyet* + *Birincil Kaynaklar* + otomatik iç linkler) yapısal olarak birbirinden ayrılır.
-4. **Telif ve Görsel Hijyen:** Üçüncü parti haber sitelerinden (TechCrunch, The Verge, Wired, Ars Technica vb.) asla görsel alınmaz. Kapaklarda yalnızca birincil kaynakların resmi lansman/grafik görselleri (Supabase Storage'a aynalanarak + kaynak atfıyla) veya İpek'in sıcak editoryal 16:9 özgün illüstrasyonları kullanılır.
+> **Durum:** Kalıcı Yayın Anayasası (12 Ajanlı Tam Yayın Merkezi — Faz 1 Aktif)  
+> **Vizyon:** TIME ve The Economist disiplinine sahip, sıfır gürültülü, kanıta dayalı, %100 otonom Türkçe yapay zeka ve teknoloji yayın organı.
 
 ---
 
-## 2. Canlı Veritabanı ve Çalışma Ortamı Kontratı
+## 1. Kırmızı Çizgiler ve Canlı Veritabanı Kontratı
 
-Bu kontrat hiçbir güncellemede bozulmaz:
+Bu kurallar hiçbir güncellemede bozulmaz:
 
-- **Kapak Görseli Kolonu:** `articles.cover_image` (asla `cover_image_url` kullanılmaz). Kaynak atfı `articles.cover_caption` kolonunda tutulur.
-- **Kaynaklar Şeması:** `sources` tablosunda `beat` (`NOT NULL`) ve `desk` kolonları birlikte korunur.
-- **Kuyruk & Meta Veri:** `pipeline_jobs.payload`, `pipeline_jobs.result` ve `articles.agent_meta` JSONB alanları boru hattı verisi, `ResearchDossier` ve GYY değerlendirme kayıtları için kullanılır.
-- **Entegrasyon Güvenliği:** X OAuth 2.0 (PKCE) tokenları yalnızca RLS korumalı, `service_role` erişimli `integration_tokens` tablosunda tutulur.
-- **Çalışma Ortamı:** Otonom motor doğrudan GitHub Actions üzerinde Node.js / `tsx` (`scripts/newsroom-runner.ts`) ile çalışır; yalnızca mevcut `GEMINI_API_KEY` ve `OPENROUTER_API_KEY` anahtarlarını kullanır (ek ücretli arama/görsel API'si gerektirmez).
+1. **Kadro Koruma Kuralı:** Çekirdek 12 ajandan (`kaan`, `kerem`, `arda`, `defne`, `mert`, `selin`, `tarik`, `emre`, `zeynep`, `ipek`, `ece`, `bora`) hiçbiri silinmez.
+2. **Kapak Görseli Kolonu:** `articles.cover_image` tek gerçek kapak kolonu olarak kullanılır (asla `cover_image_url` yazılmaz). Kaynak atfı `articles.cover_caption` kolonunda tutulur.
+3. **Kaynaklar Şeması:** `sources` tablosunda `beat` (`NOT NULL`, 6 kanonik anahtar) ve `desk` (Türkçe masa adı) kolonları her zaman birlikte ve senkron tutulur.
+4. **Tek Patron Kuralı (Zamanlama):** Otonom tarama ve üretim zamanlaması **yalnızca GitHub Actions** (`.github/workflows/autonomous-cron.yml` → `scripts/newsroom-runner.ts`) üzerinden yürür. Cloudflare Worker cron (`wrangler.jsonc` / `custom-worker.mjs`) kalıcı olarak kapalıdır; saat başı zombi `scan_sources` üretimi yasaktır.
+5. **Güvenli Token İzolasyonu:** X OAuth 2.0 (PKCE) tokenları yalnızca RLS korumalı, `service_role` erişimli `integration_tokens` tablosunda tutulur.
+6. **Telif & Görsel Hijyeni:** Üçüncü parti basın sitelerinden (TechCrunch, The Verge, Wired, Ars Technica vb.) asla görsel alınmaz. Görsel üretim promptlarında asla hex renk kodu, harf, rakam veya marka adı geçmez.
 
 ---
 
-## 3. Tam Otonom Boru Hattı Mimarisi (8 Adım)
+## 2. 12 Ajanlık Tam Yayın Kadrosu
+
+| # | Slug | İsim | Birim / Masa | `beat` Anahtarı | Birincil / Yedek Model |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `kaan` | **Kaan** | Genel Yayın Yönetmeni (Sabah Seçki & Akşam Baskı Onayı) | `editorial` | `openai/gpt-4o` / `gemini-2.5-flash` |
+| 2 | `kerem` | **Kerem** | Saha & Belge Araştırma Şefi | `research` | `gemini-2.5-flash` (Google Search Grounding) / `gemini-2.0-flash` |
+| 3 | `defne` | **Defne** | Modeller & Kod Masası | `models_code` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 4 | `mert` | **Mert** | Medya & Üretim Masası | `media_prod` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 5 | `selin` | **Selin** | Bilim, Sağlık & Eğitim Masası | `science_edu` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 6 | `tarik` | **Tarık** | Ekonomi, Ekosistem & Dizin Masası | `economy_eco` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 7 | `emre` | **Emre** | Donanım, Robotik & Fiziksel AI Masası | `hardware_robotics` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 8 | `zeynep` | **Zeynep** | Politika, Güvenlik, Telif & Toplum Masası | `policy_society` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 9 | `arda` | **Arda** | Doğrulama (Fact-Check) Denetçisi | `fact_check` | `openai/gpt-4o` / `gemini-2.5-flash` |
+| 10 | `ipek` | **İpek** | Görsel Yönetmen (Hibrit Medya) | `visuals` | `gemini-2.5-flash-image` / `google/gemini-2.5-flash-image` |
+| 11 | `ece` | **Ece** | Sosyal Medya & Dağıtım Direktörü | `distribution` | `gemini-2.5-flash` / `openai/gpt-4o-mini` |
+| 12 | `bora` | **Bora** | Analitik & Büyüme Direktörü | `growth` | `gemini-2.5-flash` / `openai/gpt-4o-mini` |
+
+---
+
+## 3. 7 Birimli Yayın Akışı ve Masalar Arası Teslim Sözleşmesi
 
 ```text
-scan_sources (70+ Kaynak Radarı + Kümeleme + pgvector Dedup)
-     │
-     ▼
-fact_check (Arda — Doğrulama & PR/Gürültü Eleme)
-     │
-     ▼
-editor_select (Kaan GYY — 7.5/10 Kalite Eşiği, 0–4 Haber)
-     │
-     ▼
-research_topic (Araştırma Masası — 1-Adım Birincil Kaynak Takibi + Gemini Grounding + Resmi Medya)
-     │
-     ▼
-write_article (Masa Muhabirleri — Ayrı Ses + Sade/Derin Ayrımı + pgvector İç Link + Dizin Adayı)
-     │
-     ▼
-editor_review (Kaan GYY Son Onay Kapısı — 0–100 Puanlama)
-     ├── ≥ 80 Puan ──────────────────────────────────────┐
-     ├── < 80 Puan (ilk tur, revision_count = 0)         │
-     │      └─► write_article (maks 1 otomatik revizyon) │
-     └── < 80 Puan (revizyon sonrası, revision_count = 1)│
-            └─► status = 'draft' (siteyi kirletme, dur)  │
-                                                         ▼
-generate_cover_image (İpek Hibrit Medya — Resmi Birincil Görsel Aynalama veya Sıcak 16:9 İllüstrasyon)
-     │
-     ▼
-generate_distribution (Ece — X Link-Cezasız Kanca + Yanıt, LinkedIn, Bülten Spotu | Faz 2: Instagram)
+[Birim 1] İstihbarat & Gündem
+  scan_sources (6 Masa Kaynak Radarı + Bora 6-Masa Denge Brifingi)
+  └─► fact_check (Arda Ön Sinyal Eleme)
+  └─► editor_select (Kaan Sabah Masası — 7.5/10 Eşik + 6 Masa Denge Brifingi)
+        Teslim Çıktısı: Haber Brifingi (Pitch)
+        │
+        ▼
+[Birim 2] Saha & Belge Araştırması (`research_topic` — Kerem)
+  1-Adım Birincil Kaynak Takibi + Paywall/Çöp Filtresi + Gemini Google Search Grounding
+        Teslim Çıktısı: 5 Kutulu Kilitli Dossier
+          • box1_facts_chronology       (Ham gerçekler & kronoloji)
+          • box2_verified_numbers       (Doğrulanmış sayılar veya kilitli "VERİ YOK")
+          • box3_mechanism_constraints  (Teknik/stratejik mekanizma & kısıtlar)
+          • box4_primary_links          (Paywallsız birincil URL havuzu)
+          • box5_official_media         (Yalnızca birincil kaynak telifsiz görseller)
+        Durdurma Yetkisi (Kill Switch): Doğrulanmış içerik + grounding < 600 karakter
+        veya yalnızca paywall/çöp ise haber yazılmadan öldürülür.
+        │
+        ▼
+[Birim 3] İhtisas Yazarları (`write_article` — 6 Masa Yazarı)
+  Defne / Mert / Selin / Tarık / Emre / Zeynep (DB tam system_prompt + agent_rules)
+        Teslim Çıktısı: İki Katmanlı Taslak + Dizin Adayı
+          • 01 Sade Anlatım (220–320 kelime, 0 jargon, 1 günlük benzetme, 3 maddelik "## Özetle Ne Değişti?")
+          • 02 Derin Analiz (550–850 kelime, 0 tekrar; box2 != "VERİ YOK" ise Markdown tablo,
+            box2 == "VERİ YOK" ise ASLA tablo yok; "## İşin Mutfağı", "## Eksik / Risk / Maliyet",
+            birincil görsel + "*Kaynak: ...*", 1–2 iç link, "## Birincil Kaynaklar")
+        Kural: Kerem'in Kilitli Dossier'ı dışından tek sayı veya iddia eklenemez.
+        │
+        ▼
+[Birim 4] Doğrulama Masası (`post_fact_check` — Arda, Bağımsız LLM Çağrısı)
+  Girdi: Kesintisiz Tam Taslak + Kerem'in 5 Kutulu Dossier'ı
+        Teslim Çıktısı: T1–T2 Raporu
+          • T1_zero_hallucination (PASS/FAIL + birebir alıntı)
+          • T2_table_honesty      (PASS/FAIL + kanıt)
+        Durdurma Yetkisi: Tek uydurma veri/sayı = FAIL.
+        │
+        ▼
+[Birim 5] Yazı İşleri & Baskı Onayı (`editor_review` — Kaan Akşam Masası, Bağımsız LLM Çağrısı)
+  Girdi: Kesintisiz Tam Taslak + Masa Profili + Arda T1–T2 Raporu + İç Link Aday Sayısı
+        Teslim Çıktısı: K1–K6 Siyah-Beyaz Baskı Cetveli
+          • K1_layer_separation        (Kırmızı Çizgi)
+          • K2_simple_structure_jargon (Kırmızı Çizgi)
+          • K3_cliche_hygiene          (Kırmızı Çizgi — copy-edit ile onarılabilir)
+          • K4_desk_fingerprint        (Masa sorgulama ekseni & imza kuralı)
+          • K5_concrete_critique       (Somut Eksik/Risk/Maliyet)
+          • K6_seo_packaging           (Somut başlık, 130–165 krk spot, iç link — copy-edit ile onarılabilir)
+        Karar Kuralı:
+          ├── T1–T2 ve K1–K6 Tümü PASS ──────────────────────────────► [Birim 6]
+          ├── T1/T2/K1/K2/K4/K5 FAIL (ilk tur, revision_count = 0)
+          │     └─► Cerrahi Revizyon (write_article'a TAM önceki makale + yalnız FAIL satırları)
+          ├── Revizyon sonrası T1 FAIL ──► KESİN DURDUR (status='draft', dağıtım yok)
+          └── Revizyon sonrası T1 & T2 PASS ama yalnız K3/K6 FAIL
+                └─► Kaan `copy_edit_patch` ile yerinde düzeltip ─────► [Birim 6]
+        │
+        ▼
+[Birim 6] Görsel & Medya Yönetimi (`generate_cover_image` — İpek)
+  1) Kerem `box5_official_media` içinde doğrulanmış birincil görsel varsa Supabase Storage'a aynala + atıf yaz.
+  2) Yoksa 6 masa motifinden sıcak gün ışığı / keten krem / traverten / terakota 16:9 kapak üret (0 hex, 0 metin).
+        │
+        ▼
+[Birim 7] SEO, Büyüme & Dağıtım (`generate_distribution` — Ece + Bora)
+  NewsArticle JSON-LD, pgvector + SQL fallback iç linkleme, Otonom Dizin adayı,
+  X çift görsel kirliliğini engelleyen yapılandırılabilir `x_post_format`
+  (varsayılan `single_image_clean_reply`, günlük kota `8`), LinkedIn, Haftalık Z Raporu.
 ```
 
 ---
 
-## 4. Ajan Kadrosu ve Masa Sesleri
+## 4. 6 İhtisas Masası ve Zanaat Standartları
 
-| Ajan | Görev / Masa | Ses ve Sorumluluk |
-| :--- | :--- | :--- |
-| **Arda** | Doğrulama (`fact_check`) | PR şişirmesini, klik tuzağını ve yapay zeka dışı gürültüyü eler. |
-| **Kaan (GYY)** | Seçki & Son Onay (`editor_select`, `editor_review`) | 7.5/10 gündem seçkisi yapar; yazılan her dosyayı `ResearchDossier` ile kıyaslayıp 0–100 puanlar. |
-| **Araştırma Masası** | Birincil Kaynak & Grounding (`research_topic`) | Kaynak HTML'den GitHub/arXiv/alphaXiv/HF/proje/YouTube linklerini izler, Gemini Google Search Grounding ile benchmark & kısıtları çıkarır. |
-| **Defne** | Modeller & Kod (`models_code`) | Kıdemli, şüpheci ML mühendisi: mimari fark, benchmark geçerliliği, açık kaynak ağırlıkları, çıkarım maliyeti. |
-| **Tarık** | Ekonomi & Dizin (`economy_eco`) | Birim ekonomi, dağıtım kanalı, rekabet hendeği (moat), fiyatlama ve pazar etkisi analisti. |
-| **Selin** | Bilim & Eğitim (`science_edu`) | Hakemli kanıt, deney tasarımı, tekrarlanabilirlik ve akademik sınırlılık odaklı bilim muhabiri. |
-| **Mert** | Medya & Üretim (`media_prod`) | Yaratıcı iş akışı, üretim hızı, telif hakkı ve gerçek stüdyo pratiği uzmanı. |
-| **İpek** | Hibrit Görsel (`generate_cover_image`) | Birincil resmi lansman görseli varsa Supabase Storage'a aynalar; yoksa sıcak krem/bej/terakota 16:9 dergi kapağı üretir (sıfır hex kodu, sıfır metin). |
-| **Ece** | Dağıtım (`generate_distribution`) | Link-cezasız X ana kancası (≤220 krk, 0 emoji/hashtag/link) + URL yanıtı, LinkedIn metni, Haftalık Z Raporu spotu. Günlük X kotası varsayılan `8` (`site_settings` ile ayarlanabilir). |
+| `beat` Anahtarı | Türkçe Masa Etiketi | Muhabir | Sorgulama Ekseni |
+| :--- | :--- | :--- | :--- |
+| `models_code` | Modeller & Kod | **Defne** | Mimari kırılma vs ölçekleme, eval sızıntısı, açık ağırlık/lisans, çıkarım maliyeti |
+| `media_prod` | Medya & Üretim | **Mert** | Gerçek stüdyo iş akışı, karakter/ışık/kurgu tutarlılığı, ticari telif riski |
+| `science_edu` | Bilim, Sağlık & Eğitim | **Selin** | Hakemli dergi vs preprint, deney tasarımı/kontrol grubu, tekrarlanabilirlik |
+| `economy_eco` | Ekonomi, Ekosistem & Dizin | **Tarık** | Birim ekonomi, dağıtım kanalı & rekabet hendeği (moat), etkilenen somut rakip |
+| `hardware_robotics` | Donanım, Robotik & Fiziksel AI | **Emre** | Watt, VRAM/bant genişliği, pil/soğutma, aktüatör, tedarik zinciri & saha yükü |
+| `policy_society` | Politika, Güvenlik, Telif & Toplum | **Zeynep** | Bağlayıcı yaptırım vs gönüllü beyan, hukuki açık kapı/gri alan, toplumsal emsal |
 
 ---
 
-## 5. SEO, Hafıza ve Ekosistem Entegrasyonu
+## 5. Tek Haberlik Laboratuvar Testi
 
-- **Otomatik İç Linkleme (`pgvector`):** `write_article` sırasında `0.55–0.84` benzerlik aralığındaki 1–2 yayındaki SüperZeka.club makalesi bağlama eklenir ve Derin Analiz içinde doğal Markdown iç linki (`[Başlık](/nabiz/slug)`) kurulur.
-- **Yapısal Veri:** Tüm `/nabiz/[slug]` sayfaları Google Rich Results uyumlu `NewsArticle` JSON-LD şeması, canonical URL, Open Graph (`16:9` kapak) ve `summary_large_image` X Card metadata'sı üretir.
-- **Otonom Dizin Beslemesi:** Haberde somut yeni bir AI aracı/modeli/platformu tanıtılıyorsa, `tools` tablosuna duplicate kontrolüyle `status: 'draft'` aday kartı olarak bırakılır (non-blocking).
+Tam otomasyonu tetiklemeden tek bir URL ile **Kerem → Yazar → Arda (T1–T2) → Kaan (K1–K6 + Cerrahi Revizyon / Copy-Edit) → İpek** zincirini doğrulamak için:
+
+```bash
+npm run newsroom:test-single -- --url "<HABER_URL>" --desk "<beat|auto>"
+```
+
+Çıktı yalnızca `status: 'draft'` olarak Supabase'e kaydedilir ve X'te paylaşılmaz.
 
 ---
 
 ## 6. Faz 1 vs Faz 2 Yol Haritası
 
-### Faz 1 — Aktif ve Canlı
-- [x] Native GitHub Actions v2 motoru (`scripts/newsroom-runner.ts`), 70+ kaynaklı 5 katmanlı radar ve Sıfır Zombi Reaper.
-- [x] `research_topic` Web Taramalı Araştırma Ajanı (`src/lib/researcher.ts`: 1-adım birincil kaynak takibi + Gemini Google Search Grounding + telif uyumlu resmi medya çıkarımı).
-- [x] 4 ayrı masa muhabiri sesi ve yapısal **Sade Anlatım (250–350w)** / **Derin Analiz (550–900w)** ayrımı.
-- [x] `editor_review` Kaan (GYY) 0–100 kalite kapısı ve maksimum 1 otomatik revizyon döngüsü (`revision_count = 1`).
-- [x] İpek Hibrit Görsel Motoru (resmi birincil görsel aynalama + sıfır hex kodlu sıcak editoryal 16:9 üretim).
-- [x] `pgvector` otomatik iç linkleme, `NewsArticle` JSON-LD yapısal veri, otonom Dizin aday kaydı ve günlük X kotasının `8`'e yükseltilmesi.
+### Faz 1 — Aktif ve Kilitli
+- [x] 12 Ajanlı Kadro (`kaan`, `kerem`, `arda`, `defne`, `mert`, `selin`, `tarik`, `emre`, `zeynep`, `ipek`, `ece`, `bora`) ve 6 İhtisas Masası.
+- [x] Kerem 5 Kutulu Kilitli Dossier, Paywall/Çöp Filtresi, Gemini Grounding (`gemini-2.5-flash` → `gemini-2.0-flash`) ve `<600` karakter Kill Switch.
+- [x] Bağımsız Arda (`T1–T2`) + Bağımsız Kaan (`K1–K6` Siyah-Beyaz Baskı Cetveli + Cerrahi Revizyon + `copy_edit_patch`).
+- [x] Bora 6 Masa Denge Motoru (`site_settings.bora_latest_brief` → Kaan Sabah Masası).
+- [x] İpek Hibrit 6-Masa Görsel Motoru ve Ece X Çift Görsel Kirliliği Temizliği (`x_post_format`, kota `8`).
+- [x] Tek Patron Zamanlama (Cloudflare Worker cron kapalı, yalnızca GitHub Actions).
+- [x] `npm run newsroom:test-single` Altın Örnek laboratuvar scripti.
 
 ### Faz 2 — Planlanan Genişlemeler
-- [ ] **X Premium Format Seçici:** Ece'nin haberin yoğunluğuna göre otomatik olarak *Tekil Kanca + Yanıt*, *Uzun Form Analiz (X Premium Long-form)* veya *4–6 Kartlı Veri Thread* formatını seçmesi.
-- [ ] **Instagram 4:5 Carousel Motoru:** İpek + Ece ortak hattıyla yüksek puanlı (≥90) dosyalardan 5–7 slaytlık İsviçre ızgaralı 4:5 (`1080×1350`) görsel carousel paketleri üretilmesi.
-- [ ] **Haftalık Analitik Geri Besleme Döngüsü:** `articles.views`, X tıklama/yer imi oranları ve bülten açılma metriklerini haftalık özetleyip Kaan'ın seçim ağırlıklarına (`editor_select`) ve muhabir geri bildirim kurallarına (`agent_rules`) otomatik yansıtan kapalı çevrim öğrenme katmanı.
+- [ ] **X Premium Format Seçici:** Ece'nin yoğunluk skoruna göre *Tekil Kanca + Temiz Yanıt*, *X Premium Uzun Form* veya *Veri Thread* seçimi.
+- [ ] **Instagram 4:5 Carousel Motoru:** Onaylı dosyalardan İpek + Ece ortak 1080×1350 kaydırmalı bilgi serileri.
+- [ ] **Kapalı Çevrim Haftalık Öğrenme:** Bora'nın okunma, yer imi ve tıklama analizlerinden `agent_rules` önerileri üretmesi.

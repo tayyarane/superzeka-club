@@ -1329,6 +1329,10 @@ const DESK_VISUAL_MOTIFS: Record<BeatKey, string> = {
     "museum-grade warm editorial still life inspired directly by the story concept: handcrafted sand-colored ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm ivory paper textures",
   economy_eco:
     "sunlit architectural editorial artwork inspired directly by the story concept: warm limestone stepped pavilions, sculpted sandstone beige travertine terraces, polished warm copper and amber accents bathed in golden daylight",
+  hardware_robotics:
+    "tactile industrial sculptural still life bathed in warm natural sunlight inspired directly by the story concept: brushed champagne aluminum cooling fins, sculpted warm ceramic mechanical joints, precision brass gears, sunlit sandstone blocks and terracotta copper heat-sink curves",
+  policy_society:
+    "refined sunlit architectural editorial composition inspired directly by the story concept: balanced warm travertine stone arches, cantilevered limestone civic plazas, folded warm linen parchment planes and subtle terracotta amber horizon light symbolizing institutional clarity and equilibrium",
 };
 
 export function buildArticleCoverPrompt(params: {
@@ -1361,14 +1365,17 @@ export function buildArticleCoverPrompt(params: {
 
 const AGENT_PORTRAIT_BRIEFS: Record<string, string> = {
   kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, clean minimalist glasses, matte charcoal turtleneck and tailored jacket, calm authoritative editorial composure",
+  kerem: "Turkish male investigative research chief in his early 30s, focused intelligent eyes, neat short beard, matte charcoal utility overshirt over warm cream knit, calm methodical documentary presence",
   arda: "Turkish male investigative fact-checker in his early 30s, crisp short hair, matte charcoal overshirt, sharp analytical composed gaze",
   defne: "Turkish female AI and software journalist in her late 20s, sleek dark hair, minimalist matte charcoal mock-neck knit, poised intelligent expression",
   mert: "Turkish male creative media reporter in his late 20s, contemporary matte charcoal structured jacket, subtle creative confidence",
   selin: "Turkish female science and research correspondent in her early 30s, refined matte charcoal blazer, warm intellectual composure",
   tarik: "Turkish male tech economy analyst in his mid 30s, matte charcoal collared shirt and minimalist coat, sharp journalistic focus",
+  emre: "Turkish male hardware and robotics correspondent in his early 30s, crisp architectural short hair, matte charcoal technical mock-neck jacket, grounded engineering realism",
+  zeynep: "Turkish female AI policy and security correspondent in her early 30s, composed poised expression, tailored matte charcoal blazer over warm linen shirt, calm civic authority",
   ipek: "Turkish female visual art director in her late 20s, chic architectural bob haircut, sculptural matte charcoal studio attire with a tiny matte terracotta orange lapel pin, refined artistic presence",
   ece: "Turkish female community editor in her mid 20s, approachable modern matte charcoal sweater, warm intelligent editorial expression",
-  bora: "Turkish male social pulse editor in his mid 20s, clean minimalist matte charcoal crewneck, alert sharp editorial expression",
+  bora: "Turkish male growth and analytics director in his late 20s, clean minimalist matte charcoal crewneck, alert sharp analytical expression",
 };
 
 export function buildAgentAvatarPrompt(agent: {

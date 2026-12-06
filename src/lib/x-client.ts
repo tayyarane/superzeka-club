@@ -8,6 +8,8 @@ export const X_OAUTH_PKCE_COOKIE = "sz_x_oauth_pkce";
 export const X_OAUTH_SCOPES =
   "tweet.read tweet.write users.read media.write offline.access";
 export const X_DAILY_AUTO_LIMIT = 8;
+export type XPostFormat = "single_image_clean_reply" | "single_card";
+export const DEFAULT_X_POST_FORMAT: XPostFormat = "single_image_clean_reply";
 const X_SETTINGS_KEYS = ["x_automation", "social_distribution"] as const;
 
 const X_AUTHORIZE_URL = "https://x.com/i/oauth2/authorize";
@@ -37,6 +39,7 @@ export interface XAutomationStatus {
   autoPostEnabled: boolean;
   postedToday: number;
   dailyLimit: number;
+  postFormat?: XPostFormat;
   tokenExpiresAt: string | null;
   updatedAt: string | null;
   tableMissing?: boolean;
@@ -465,13 +468,40 @@ export async function getXDailyAutoLimit(supabase: SupabaseClient): Promise<numb
   return X_DAILY_AUTO_LIMIT;
 }
 
+export async function getXPostFormat(supabase: SupabaseClient): Promise<XPostFormat> {
+  try {
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("key, value")
+      .in("key", [...X_SETTINGS_KEYS]);
+
+    if (!error && Array.isArray(data)) {
+      for (const key of X_SETTINGS_KEYS) {
+        const row = (data as Array<{ key?: string; value?: unknown }>).find(
+          (r) => r.key === key
+        );
+        if (row && row.value && typeof row.value === "object") {
+          const val = row.value as Record<string, unknown>;
+          const rawFormat = typeof val.x_post_format === "string" ? val.x_post_format.trim() : "";
+          if (rawFormat === "single_card" || rawFormat === "single_image_clean_reply") {
+            return rawFormat;
+          }
+        }
+      }
+    }
+  } catch {
+    // varsayılan formatla devam et
+  }
+  return DEFAULT_X_POST_FORMAT;
+}
+
 export async function getXAutomationStatus(
   supabase: SupabaseClient
 ): Promise<XAutomationStatus> {
   const { clientId } = await getXClientCredentials();
   const configured = Boolean(clientId);
 
-  const [{ data, error }, postedToday, dailyLimit] = await Promise.all([
+  const [{ data, error }, postedToday, dailyLimit, postFormat] = await Promise.all([
     supabase
       .from("integration_tokens")
       .select("provider, expires_at, account_handle, auto_post_enabled, updated_at")
@@ -479,6 +509,7 @@ export async function getXAutomationStatus(
       .maybeSingle(),
     countXPostsToday(supabase),
     getXDailyAutoLimit(supabase),
+    getXPostFormat(supabase),
   ]);
 
   if (error) {
@@ -489,6 +520,7 @@ export async function getXAutomationStatus(
       autoPostEnabled: false,
       postedToday,
       dailyLimit,
+      postFormat,
       tokenExpiresAt: null,
       updatedAt: null,
       tableMissing: isMissingTokensTableError(error),
@@ -503,6 +535,7 @@ export async function getXAutomationStatus(
       autoPostEnabled: false,
       postedToday,
       dailyLimit,
+      postFormat,
       tokenExpiresAt: null,
       updatedAt: null,
     };
@@ -519,6 +552,7 @@ export async function getXAutomationStatus(
     autoPostEnabled: rec.auto_post_enabled !== false,
     postedToday,
     dailyLimit,
+    postFormat,
     tokenExpiresAt: typeof rec.expires_at === "string" ? rec.expires_at : null,
     updatedAt: typeof rec.updated_at === "string" ? rec.updated_at : null,
   };
@@ -822,16 +856,45 @@ export async function publishArticleToX(
     }
   }
 
-  const { mainTweet, replyTweet } = buildLinkFreeHookAndReply(rec);
+  const { mainTweet, articleUrl } = buildLinkFreeHookAndReply(rec);
+  const postFormat = await getXPostFormat(supabase);
   const coverPath =
     (typeof rec.cover_image === "string" && rec.cover_image.trim()) ||
     (typeof rec.cover_image_url === "string" && rec.cover_image_url.trim()) ||
     null;
 
-  // a) 16:9 Kapak görselini yükle (başarısız olursa metinle devam et)
+  // Format A: `single_card` — Tek tweet, tıklanabilir tek büyük OG kartı (çift görsel yok, yanıt yok)
+  if (postFormat === "single_card") {
+    const cardText = `${truncateTweet(mainTweet, 220)}\n\n${articleUrl}`;
+    const cardOutcome = await createXTweet(tokenState.accessToken, { text: cardText });
+    if (!cardOutcome.ok) {
+      return {
+        ok: false,
+        error: `Tek kart tweeti paylaşılamadı: ${cardOutcome.error}`,
+      };
+    }
+
+    await safeAdminUpdate(supabase, "articles", articleId, {
+      x_posted_at: new Date().toISOString(),
+      x_tweet_id: cardOutcome.id,
+    });
+
+    const handleSlug = (tokenState.accountHandle ?? "SuperZekaClub").replace(/^@+/, "");
+    return {
+      ok: true,
+      tweetId: cardOutcome.id,
+      replyTweetId: null,
+      tweetUrl: `https://x.com/${handleSlug}/status/${cardOutcome.id}`,
+      mediaUploaded: false,
+      accountHandle: tokenState.accountHandle,
+    };
+  }
+
+  // Format B (Varsayılan): `single_image_clean_reply`
+  // Ana tweette tek 16:9 görsel + veri dolu kanca; yanıt tweetinde büyük görseli ikinci kez
+  // tekrarlamayan kompakt kart (`?card=compact` -> twitter:card=summary) ile temiz bağlantı.
   const mediaId = await uploadCoverImageToX(tokenState.accessToken, coverPath);
 
-  // b) Ana tweet (link yok + varsa media_id)
   const mainBody: Record<string, unknown> = {
     text: mainTweet,
     ...(mediaId ? { media: { media_ids: [mediaId] } } : {}),
@@ -845,10 +908,14 @@ export async function publishArticleToX(
     };
   }
 
-  // c) Yanıt tweeti (tam URL + Sade Anlatım & Derin Analiz çağrısı)
+  const compactUrl = articleUrl.includes("?")
+    ? `${articleUrl}&card=compact`
+    : `${articleUrl}?card=compact`;
+  const cleanReplyTweet = `Sade Anlatım ve Derin Analiz'in tamamı:\n${compactUrl}`;
+
   let replyTweetId: string | null = null;
   const replyOutcome = await createXTweet(tokenState.accessToken, {
-    text: replyTweet,
+    text: cleanReplyTweet,
     reply: {
       in_reply_to_tweet_id: mainOutcome.id,
     },

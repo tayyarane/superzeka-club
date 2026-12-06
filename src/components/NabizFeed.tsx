@@ -4,14 +4,17 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Clock, Radio } from "lucide-react";
 import { newsArticles as fallbackNews } from "@/data/nabiz";
-import { NewsArticle, NewsCategory } from "@/types/content";
+import { ALL_BEAT_KEYS, BEAT_DESCRIPTORS, type BeatKey, parseBeatKey } from "@/lib/editorial-desks";
+import { NewsArticle } from "@/types/content";
 
-const categories: ("Tümü" | NewsCategory)[] = [
-  "Tümü",
-  "Modeller",
-  "Girişim",
-  "Türkiye",
-  "Donanım",
+type DeskFilterKey = "all" | BeatKey;
+
+const DESK_FILTERS: Array<{ id: DeskFilterKey; label: string }> = [
+  { id: "all", label: "Tümü" },
+  ...ALL_BEAT_KEYS.map((key) => ({
+    id: key,
+    label: BEAT_DESCRIPTORS[key].deskLabel,
+  })),
 ];
 
 interface NabizFeedProps {
@@ -19,12 +22,18 @@ interface NabizFeedProps {
 }
 
 export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
-  const [selectedCategory, setSelectedCategory] = useState<"Tümü" | NewsCategory>("Tümü");
+  const [selectedDesk, setSelectedDesk] = useState<DeskFilterKey>("all");
 
   const filtered =
-    selectedCategory === "Tümü"
+    selectedDesk === "all"
       ? articles
-      : articles.filter((article) => article.category === selectedCategory);
+      : articles.filter((article) => {
+          const resolvedBeat =
+            parseBeatKey(article.beat) ??
+            parseBeatKey(article.deskLabel) ??
+            parseBeatKey(article.category);
+          return resolvedBeat === selectedDesk;
+        });
 
   return (
     <div className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">
@@ -49,24 +58,24 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
         <div
           className="flex flex-wrap divide-x divide-[var(--grid-line)] border-t border-[var(--grid-line)]"
           role="tablist"
-          aria-label="Haber kategorileri"
+          aria-label="Haber masaları"
         >
-          {categories.map((cat) => {
-            const active = selectedCategory === cat;
+          {DESK_FILTERS.map((desk) => {
+            const active = selectedDesk === desk.id;
             return (
               <button
-                key={cat}
+                key={desk.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-5 py-3 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                onClick={() => setSelectedDesk(desk.id)}
+                className={`px-4 py-3 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                   active
                     ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                     : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {cat}
+                {desk.label}
               </button>
             );
           })}

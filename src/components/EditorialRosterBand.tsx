@@ -32,9 +32,9 @@ export function EditorialRosterBand({
           <span className="text-zinc-500">SÜPERZEKA.CLUB</span>
         </div>
 
-        {/* 3x3 Büyük Dergi Kapağı Portre Izgarası */}
-        <div className="grid flex-1 grid-cols-3 divide-x divide-y divide-white/10">
-          {agents.slice(0, 9).map((agent, idx) => (
+        {/* 3x4 / 4x3 Büyük Dergi Kapağı Portre Izgarası (12 Ajan) */}
+        <div className="grid flex-1 grid-cols-3 sm:grid-cols-4 divide-x divide-y divide-white/10">
+          {agents.slice(0, 12).map((agent, idx) => (
             <div
               key={agent.slug ?? agent.name ?? idx}
               className="group relative flex flex-col justify-end overflow-hidden bg-[#111115] min-h-[126px] sm:min-h-[144px]"
@@ -76,7 +76,7 @@ export function EditorialRosterBand({
   // Tam genişlikte dergi kapağı estetiğinde editoryal kadro bandı (Makale detay sayfası üstü)
   return (
     <section
-      aria-label="SüperZeka.club 9 Ajanlı Editoryal Kadro"
+      aria-label="SüperZeka.club 12 Ajanlı Editoryal Kadro"
       className="border-b border-[var(--grid-line)] bg-[#0B0B0E] text-[#F7F5F0]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-3.5 sm:px-8 font-mono text-[10.5px] uppercase tracking-[0.16em]">
@@ -84,11 +84,11 @@ export function EditorialRosterBand({
           <span className="h-2 w-2 rounded-full bg-[#FF4D00]" />
           <span>SÜPERZEKA.CLUB YAYIN KADROSU • {agents.length} UZMAN AJAN</span>
         </span>
-        <span className="text-zinc-400">24+ BİRİNCİL KAYNAK • ÇAPRAZ DOĞRULAMA</span>
+        <span className="text-zinc-400">6 İHTİSAS MASASI • ÇAPRAZ DOĞRULAMA</span>
       </div>
 
-      <div className="grid grid-cols-3 sm:grid-cols-3 lg:grid-cols-9 divide-x divide-y lg:divide-y-0 divide-white/10">
-        {agents.slice(0, 9).map((agent, idx) => (
+      <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 divide-x divide-y divide-white/10">
+        {agents.slice(0, 12).map((agent, idx) => (
           <div
             key={agent.slug ?? agent.name ?? idx}
             className="group relative flex flex-col justify-end overflow-hidden bg-[#121217] aspect-[4/5] sm:aspect-square lg:aspect-[3/4]"

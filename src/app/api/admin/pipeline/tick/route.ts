@@ -26,6 +26,7 @@ async function handleTick(request: Request) {
     if (
       outcome.status === "completed" &&
       (outcome.jobType === "write_article" ||
+        outcome.jobType === "post_fact_check" ||
         outcome.jobType === "editor_review" ||
         outcome.jobType === "generate_cover_image" ||
         outcome.jobType === "generate_distribution")

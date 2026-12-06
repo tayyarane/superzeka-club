@@ -3,23 +3,30 @@ import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getEnv } from "@/lib/env";
 
 export type AiProvider = "gemini" | "openrouter";
-export type AiTaskTier = "fast" | "writer";
+export type AiTaskTier = "fast" | "reasoning" | "writer";
 
 // ----------------------------------------------------------------------------
-// Görev Bazlı Sağlayıcı Matrisi — Tüm model slug'ları env ile ezilebilir.
-// NOT: `openrouter/free` kesinlikle kullanılmaz.
+// Görev Bazlı Sağlayıcı Matrisi — Tüm model slug'ları DB `agents` ve env ile senkron çalışır.
+// NOT: `openrouter/free` ve var olmayan `gemini-3.5-*` slug'ları kesinlikle kullanılmaz.
 // ----------------------------------------------------------------------------
-export const DEFAULT_FAST_PRIMARY = "gemini-3.5-flash-lite";
+export const DEFAULT_FAST_PRIMARY = "gemini-2.5-flash";
 export const DEFAULT_FAST_FALLBACK_1 = "openai/gpt-4o-mini";
 export const DEFAULT_FAST_FALLBACK_2 = "deepseek/deepseek-chat";
 
+export const DEFAULT_REASONING_PRIMARY = "openai/gpt-4o";
+export const DEFAULT_REASONING_FALLBACK_1 = "gemini-2.5-flash";
+export const DEFAULT_REASONING_FALLBACK_2 = "anthropic/claude-sonnet-4";
+
 export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-4";
 export const DEFAULT_WRITER_FALLBACK_1 = "openai/gpt-4o";
-export const DEFAULT_WRITER_FALLBACK_2 = "gemini-3.5-flash";
+export const DEFAULT_WRITER_FALLBACK_2 = "gemini-2.5-flash";
 
 export const FAST_TIMEOUT_MS = 60_000; // 60 sn
+export const REASONING_TIMEOUT_MS = 90_000; // 90 sn
 export const WRITER_TIMEOUT_MS = 120_000; // 120 sn
-const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+const DEFAULT_FAST_MAX_TOKENS = 2500;
+const DEFAULT_REASONING_MAX_TOKENS = 3200;
+const DEFAULT_WRITER_MAX_TOKENS = 5000; // Claude Sonnet 4 OpenRouter ön-provizyon 402 riskini önler
 const INTER_PROVIDER_DELAY_MS = 1_500;
 
 export interface RunTaskLLMOptions<T = unknown> {
@@ -44,12 +51,16 @@ export interface RunTaskLLMResult<T = unknown> {
   agentName: string;
   appliedRulesCount: number;
   fellBackFromOpenRouter: boolean;
+  fallbackReasons: string[];
 }
 
 interface AgentPromptContext {
   id: string;
   slug: string;
   name: string;
+  provider: string | null;
+  primary_model: string | null;
+  fallback_model: string | null;
   system_prompt: string;
   is_active: boolean;
   rules: string[];
@@ -148,54 +159,84 @@ export function inferProviderForModel(model: string): AiProvider {
 }
 
 /**
- * Eski `gemini-2.5-*` kayıtlarını kırmadan aktif Gemini 3.5 Flash hattına yönlendirir.
+ * Var olmayan `gemini-3.5-*` veya yasaklı `openrouter/free` kayıtlarını geçerli kararlı
+ * modellere dönüştürür; geçerli OpenRouter / Gemini model ID'lerini korur.
  */
 export function upgradeDeprecatedGeminiModel(
   model: string,
   role: "primary" | "fallback"
 ): string {
   const trimmed = model.trim();
-  if (!trimmed || trimmed.includes("/")) return trimmed;
+  if (!trimmed) return "";
   const lower = trimmed.toLowerCase();
-  if (lower === "gemini-2.5-flash" || lower === "gemini-2.5-flash-lite") {
-    return role === "primary" ? DEFAULT_FAST_PRIMARY : DEFAULT_WRITER_FALLBACK_2;
+  if (lower === "openrouter/free" || lower.startsWith("@cf/") || lower.startsWith("@hf/")) {
+    return "";
+  }
+  if (lower.startsWith("gemini-3.5-")) {
+    return role === "primary" ? "gemini-2.5-flash" : "gemini-2.0-flash";
+  }
+  if (lower === "gemini-2.5-flash-lite") {
+    return "gemini-2.5-flash";
   }
   return trimmed;
 }
 
-async function resolveProviderChain(tier: AiTaskTier): Promise<string[]> {
+async function resolveProviderChain(
+  tier: AiTaskTier,
+  agent?: AgentPromptContext
+): Promise<string[]> {
+  const dbModels: string[] = [];
+  if (agent) {
+    const p = agent.primary_model
+      ? upgradeDeprecatedGeminiModel(agent.primary_model, "primary")
+      : "";
+    const f = agent.fallback_model
+      ? upgradeDeprecatedGeminiModel(agent.fallback_model, "fallback")
+      : "";
+    if (p) dbModels.push(p);
+    if (f) dbModels.push(f);
+  }
+
+  let tierDefaults: string[];
   if (tier === "fast") {
     const [p, f1, f2] = await Promise.all([
       getEnv("AI_FAST_PRIMARY"),
       getEnv("AI_FAST_FALLBACK_1"),
       getEnv("AI_FAST_FALLBACK_2"),
     ]);
-    return Array.from(
-      new Set(
-        [
-          p || DEFAULT_FAST_PRIMARY,
-          f1 || DEFAULT_FAST_FALLBACK_1,
-          f2 || DEFAULT_FAST_FALLBACK_2,
-        ]
-          .map((m) => m.trim())
-          .filter((m) => m.length > 0 && m.toLowerCase() !== "openrouter/free")
-      )
-    );
+    tierDefaults = [
+      p || DEFAULT_FAST_PRIMARY,
+      f1 || DEFAULT_FAST_FALLBACK_1,
+      f2 || DEFAULT_FAST_FALLBACK_2,
+    ];
+  } else if (tier === "reasoning") {
+    const [p, f1, f2] = await Promise.all([
+      getEnv("AI_REASONING_PRIMARY"),
+      getEnv("AI_REASONING_FALLBACK_1"),
+      getEnv("AI_REASONING_FALLBACK_2"),
+    ]);
+    tierDefaults = [
+      p || DEFAULT_REASONING_PRIMARY,
+      f1 || DEFAULT_REASONING_FALLBACK_1,
+      f2 || DEFAULT_REASONING_FALLBACK_2,
+    ];
+  } else {
+    const [p, f1, f2] = await Promise.all([
+      getEnv("AI_WRITER_PRIMARY"),
+      getEnv("AI_WRITER_FALLBACK_1"),
+      getEnv("AI_WRITER_FALLBACK_2"),
+    ]);
+    tierDefaults = [
+      p || DEFAULT_WRITER_PRIMARY,
+      f1 || DEFAULT_WRITER_FALLBACK_1,
+      f2 || DEFAULT_WRITER_FALLBACK_2,
+    ];
   }
 
-  const [p, f1, f2] = await Promise.all([
-    getEnv("AI_WRITER_PRIMARY"),
-    getEnv("AI_WRITER_FALLBACK_1"),
-    getEnv("AI_WRITER_FALLBACK_2"),
-  ]);
   return Array.from(
     new Set(
-      [
-        p || DEFAULT_WRITER_PRIMARY,
-        f1 || DEFAULT_WRITER_FALLBACK_1,
-        f2 || DEFAULT_WRITER_FALLBACK_2,
-      ]
-        .map((m) => m.trim())
+      [...dbModels, ...tierDefaults]
+        .map((m, idx) => upgradeDeprecatedGeminiModel(m, idx === 0 ? "primary" : "fallback"))
         .filter((m) => m.length > 0 && m.toLowerCase() !== "openrouter/free")
     )
   );
@@ -209,6 +250,9 @@ async function loadAgentPromptContext(
     id: "",
     slug: agentSlug,
     name: agentSlug,
+    provider: null,
+    primary_model: null,
+    fallback_model: null,
     system_prompt:
       fallbackSystemPrompt ??
       "Sen SüperZeka.club'ın sıfır gürültü, akıcı ve somut Türkçe editoryal yapay zeka ajanısın.",
@@ -222,7 +266,7 @@ async function loadAgentPromptContext(
   try {
     const { data: agentRow, error: agentErr } = await supabase
       .from("agents")
-      .select("id, slug, name, system_prompt, is_active")
+      .select("*")
       .eq("slug", agentSlug)
       .maybeSingle();
 
@@ -239,6 +283,13 @@ async function loadAgentPromptContext(
       id,
       slug: asNonEmptyString(row.slug) || agentSlug,
       name: asNonEmptyString(row.name) || agentSlug,
+      provider: asNonEmptyString(row.provider) || null,
+      primary_model:
+        asNonEmptyString(row.primary_model) || asNonEmptyString(row.model_id) || null,
+      fallback_model:
+        asNonEmptyString(row.fallback_model) ||
+        asNonEmptyString(row.fallback_model_id) ||
+        null,
       system_prompt: asNonEmptyString(row.system_prompt) || defaultCtx.system_prompt,
       is_active: row.is_active !== false,
       rules: [],
@@ -300,6 +351,11 @@ async function callOpenRouterWithAbort(params: {
 
   try {
     const isAnthropic = params.model.toLowerCase().startsWith("anthropic/");
+    const effectiveUserPrompt =
+      params.jsonMode && isAnthropic
+        ? `${params.userPrompt}\n\n[KESİN JSON ÇIKTI KURALI]: Yanıtına doğrudan '{' karakteri ile başla, markdown code fence (\`\`\`) veya ön/son açıklama yazma; tüm string içindeki satır sonlarını \\n olarak kaçışla.`
+        : params.userPrompt;
+
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       signal: controller.signal,
@@ -313,14 +369,14 @@ async function callOpenRouterWithAbort(params: {
         model: params.model,
         temperature: params.temperature,
         max_tokens: params.maxOutputTokens,
-        // Anthropic modelleri OpenRouter'da json_object response_format'ı her zaman istemez;
+        // Anthropic modelleri OpenRouter'da json_object response_format'ı desteklemez;
         // diğer modellerde (OpenAI, DeepSeek) kesin JSON modu açılır.
         ...(params.jsonMode && !isAnthropic
           ? { response_format: { type: "json_object" } }
           : {}),
         messages: [
           { role: "system", content: params.systemPrompt },
-          { role: "user", content: params.userPrompt },
+          { role: "user", content: effectiveUserPrompt },
         ],
       }),
     });
@@ -480,18 +536,27 @@ export async function runTaskLLM<T = unknown>(
     userPrompt,
     jsonMode = false,
     temperature = 0.4,
-    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+    maxOutputTokens: explicitMaxTokens,
     responseSchema,
     schema,
     fallbackSystemPrompt,
   } = options;
 
-  const [agent, chain, openrouterKey, geminiKey] = await Promise.all([
+  const maxOutputTokens =
+    explicitMaxTokens ??
+    (tier === "writer"
+      ? DEFAULT_WRITER_MAX_TOKENS
+      : tier === "reasoning"
+        ? DEFAULT_REASONING_MAX_TOKENS
+        : DEFAULT_FAST_MAX_TOKENS);
+
+  const [agent, openrouterKey, geminiKey] = await Promise.all([
     loadAgentPromptContext(agentSlug, fallbackSystemPrompt),
-    resolveProviderChain(tier),
     getEnv("OPENROUTER_API_KEY"),
     getEnv("GEMINI_API_KEY"),
   ]);
+
+  const chain = await resolveProviderChain(tier, agent);
 
   if (!agent.is_active) {
     throw new Error(`"${agent.name}" ajanı şu anda pasif durumda.`);
@@ -503,7 +568,12 @@ export async function runTaskLLM<T = unknown>(
     );
   }
 
-  const timeoutMs = tier === "writer" ? WRITER_TIMEOUT_MS : FAST_TIMEOUT_MS;
+  const timeoutMs =
+    tier === "writer"
+      ? WRITER_TIMEOUT_MS
+      : tier === "reasoning"
+        ? REASONING_TIMEOUT_MS
+        : FAST_TIMEOUT_MS;
   const finalSystemPrompt = composeSystemPrompt(
     agent.system_prompt,
     fallbackSystemPrompt,
@@ -600,6 +670,7 @@ export async function runTaskLLM<T = unknown>(
           appliedRulesCount: agent.rules.length,
           fellBackFromOpenRouter:
             primaryProvider === "openrouter" && outcome.usedProvider === "gemini",
+          fallbackReasons: attemptErrors,
         };
       }
 
@@ -614,6 +685,7 @@ export async function runTaskLLM<T = unknown>(
         appliedRulesCount: agent.rules.length,
         fellBackFromOpenRouter:
           primaryProvider === "openrouter" && outcome.usedProvider === "gemini",
+        fallbackReasons: attemptErrors,
       };
     }
 
@@ -627,6 +699,7 @@ export async function runTaskLLM<T = unknown>(
       appliedRulesCount: agent.rules.length,
       fellBackFromOpenRouter:
         primaryProvider === "openrouter" && outcome.usedProvider === "gemini",
+      fallbackReasons: attemptErrors,
     };
   }
 
