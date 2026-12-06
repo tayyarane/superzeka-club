@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  BRAND_DESK_COUNT_UPPER,
+  BRAND_SOURCE_COUNT_LABEL,
+} from "@/lib/brand-constants";
 import type { ArticleAuthor } from "@/types/content";
 
 interface EditorialRosterBandProps {
@@ -67,7 +71,7 @@ export function EditorialRosterBand({
 
         {/* Alt Kapak Altyazısı */}
         <div className="border-t border-white/10 bg-[#09090C]/90 px-5 py-3 font-mono text-[10px] text-zinc-400">
-          24+ birincil kaynak • Çapraz doğrulama • Sade Anlatım & Derin Analiz
+          {BRAND_SOURCE_COUNT_LABEL} • Çapraz doğrulama • Sade Anlatım &amp; Derin Analiz
         </div>
       </div>
     );
@@ -84,7 +88,7 @@ export function EditorialRosterBand({
           <span className="h-2 w-2 rounded-full bg-[#FF4D00]" />
           <span>SÜPERZEKA.CLUB YAYIN KADROSU • {agents.length} UZMAN AJAN</span>
         </span>
-        <span className="text-zinc-400">6 İHTİSAS MASASI • ÇAPRAZ DOĞRULAMA</span>
+        <span className="text-zinc-400">{BRAND_DESK_COUNT_UPPER} • ÇAPRAZ DOĞRULAMA</span>
       </div>
 
       <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 divide-x divide-y divide-white/10">

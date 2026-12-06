@@ -6,6 +6,11 @@ import { LiveTicker } from "@/components/LiveTicker";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { getPublishedNews } from "@/lib/content-service";
+import {
+  BRAND_DEFAULT_DESCRIPTION,
+  BRAND_NAME,
+  BRAND_X_URL,
+} from "@/lib/brand-constants";
 import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
 import type { LiveTickerItem } from "@/types/content";
 
@@ -39,16 +44,14 @@ export const metadata: Metadata = {
     default: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
     template: "%s • SüperZeka.club",
   },
-  description:
-    "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+  description: BRAND_DEFAULT_DESCRIPTION,
   openGraph: {
     type: "website",
     locale: "tr_TR",
     url: siteUrl,
-    siteName: "SüperZeka.club",
+    siteName: BRAND_NAME,
     title: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
-    description:
-      "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+    description: BRAND_DEFAULT_DESCRIPTION,
     images: [
       {
         url: defaultOgImage,
@@ -60,13 +63,52 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@superzekaclub",
-    creator: "@superzekaclub",
+    site: "@SuperZekaClub",
+    creator: "@SuperZekaClub",
     title: "SüperZeka.club — Gürültüsüz Yapay Zeka Gazeteciliği",
-    description:
-      "24+ birincil kaynaktan çapraz doğrulanmış yapay zeka gündemi. Her haberde Sade Anlatım ve Derin Analiz.",
+    description: BRAND_DEFAULT_DESCRIPTION,
     images: [defaultOgImage],
   },
+};
+
+const siteStructuredData = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${siteUrl}/#website`,
+      url: siteUrl,
+      name: BRAND_NAME,
+      description: BRAND_DEFAULT_DESCRIPTION,
+      inLanguage: "tr-TR",
+      publisher: {
+        "@id": `${siteUrl}/#organization`,
+      },
+      potentialAction: {
+        "@type": "SearchAction",
+        target: {
+          "@type": "EntryPoint",
+          urlTemplate: `${siteUrl}/nabiz?q={search_term_string}`,
+        },
+        "query-input": "required name=search_term_string",
+      },
+    },
+    {
+      "@type": "NewsMediaOrganization",
+      "@id": `${siteUrl}/#organization`,
+      name: BRAND_NAME,
+      url: siteUrl,
+      logo: {
+        "@type": "ImageObject",
+        url: `${siteUrl}/icon.png`,
+        width: 512,
+        height: 512,
+      },
+      sameAs: [BRAND_X_URL],
+      publishingPrinciples: `${siteUrl}/kunye`,
+      masthead: `${siteUrl}/kunye`,
+    },
+  ],
 };
 
 const themeInitScript = `
@@ -116,6 +158,12 @@ export default async function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(siteStructuredData).replace(/</g, "\\u003c"),
+          }}
+        />
       </head>
       <body className="antialiased">
         <ThemeProvider>

@@ -248,7 +248,60 @@ function cleanArticleTags(raw: unknown, fallback: string[] = []): string[] {
   return unique.length > 0 ? unique : fallback;
 }
 
-async function fetchAgentLookup(): Promise<AgentLookup> {
+const PUBLIC_CACHE_TTL_MS = 30_000;
+const ROSTER_CACHE_TTL_MS = 60_000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const publicReadCache = new Map<string, CacheEntry<unknown>>();
+const publicInFlight = new Map<string, Promise<unknown>>();
+
+async function withPublicTtlCache<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  shouldCache: (value: T) => boolean = () => true,
+  ttlMs = PUBLIC_CACHE_TTL_MS
+): Promise<T> {
+  const now = Date.now();
+  const cached = publicReadCache.get(key) as CacheEntry<T> | undefined;
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const existing = publicInFlight.get(key) as Promise<T> | undefined;
+  if (existing) {
+    return existing;
+  }
+
+  const promise = (async () => {
+    try {
+      const value = await fetcher();
+      if (shouldCache(value)) {
+        publicReadCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+      }
+      return value;
+    } finally {
+      publicInFlight.delete(key);
+    }
+  })();
+
+  publicInFlight.set(key, promise);
+  return promise;
+}
+
+/**
+ * Kamuya açık içerik okuma bellek önbelleğini temizler.
+ * Admin API rotaları ve `incrementArticleViews` zaten önbelleksiz/canlı çalışır.
+ */
+export function clearPublicContentCache(): void {
+  publicReadCache.clear();
+  publicInFlight.clear();
+}
+
+async function fetchAgentLookupUncached(): Promise<AgentLookup> {
   const byId = new Map<string, ArticleAuthor>();
   const bySlug = new Map<string, ArticleAuthor>();
 
@@ -287,6 +340,15 @@ async function fetchAgentLookup(): Promise<AgentLookup> {
   }
 
   return { byId, bySlug };
+}
+
+async function fetchAgentLookup(): Promise<AgentLookup> {
+  return withPublicTtlCache(
+    "agent_lookup",
+    fetchAgentLookupUncached,
+    (val) => val.bySlug.size > 0,
+    ROSTER_CACHE_TTL_MS
+  );
 }
 
 function resolveArticleAuthor(
@@ -827,7 +889,7 @@ async function getReadClients(): Promise<Array<{ label: string; client: Supabase
   return list;
 }
 
-async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
+async function fetchPublishedArticleRowsUncached(): Promise<DbRow[] | null> {
   const clients = await getReadClients();
   if (clients.length === 0) {
     console.warn(
@@ -871,60 +933,83 @@ async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
   return null;
 }
 
+async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
+  return withPublicTtlCache(
+    "published_article_rows",
+    fetchPublishedArticleRowsUncached,
+    (rows) => Array.isArray(rows) && rows.length > 0,
+    PUBLIC_CACHE_TTL_MS
+  );
+}
+
 export async function getPublishedNews(options?: {
   allowMockFallback?: boolean;
 }): Promise<NewsArticle[]> {
   const allowMock = options?.allowMockFallback !== false;
-  const [rows, agentLookup] = await Promise.all([
-    fetchPublishedArticleRows(),
-    fetchAgentLookup(),
-  ]);
-  if (!rows) return allowMock ? mockNewsArticles : [];
+  return withPublicTtlCache(
+    `published_news:${allowMock ? "mock" : "live"}`,
+    async () => {
+      const [rows, agentLookup] = await Promise.all([
+        fetchPublishedArticleRows(),
+        fetchAgentLookup(),
+      ]);
+      if (!rows) return allowMock ? mockNewsArticles : [];
 
-  const newsRows = rows.filter((row) => !isWorkshopRow(row));
-  if (newsRows.length === 0) return allowMock ? mockNewsArticles : [];
+      const newsRows = rows.filter((row) => !isWorkshopRow(row));
+      if (newsRows.length === 0) return allowMock ? mockNewsArticles : [];
 
-  return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx, agentLookup));
+      return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx, agentLookup));
+    },
+    (articles) => articles.length > 0 && articles !== mockNewsArticles,
+    PUBLIC_CACHE_TTL_MS
+  );
 }
 
 /**
- * 9 editoryal ajanın kamuya açık kimlik ve `avatar_url` bilgilerini kanonik sırada döndürür.
+ * 12 uzman editoryal ajanın kamuya açık kimlik ve `avatar_url` bilgilerini kanonik sırada döndürür.
  */
 export async function getPublicEditorialRoster(): Promise<ArticleAuthor[]> {
-  const lookup = await fetchAgentLookup();
-  if (lookup.bySlug.size === 0) {
-    return DEFAULT_ROSTER_FALLBACK;
-  }
+  return withPublicTtlCache(
+    "public_editorial_roster",
+    async () => {
+      const lookup = await fetchAgentLookup();
+      if (lookup.bySlug.size === 0) {
+        return DEFAULT_ROSTER_FALLBACK;
+      }
 
-  const ordered: ArticleAuthor[] = [];
-  const usedSlugs = new Set<string>();
+      const ordered: ArticleAuthor[] = [];
+      const usedSlugs = new Set<string>();
 
-  for (const slug of CANONICAL_ROSTER_ORDER) {
-    const found =
-      lookup.bySlug.get(slug) ??
-      (slug === "tarik" ? lookup.bySlug.get("tarık") : undefined);
-    const fallback = DEFAULT_ROSTER_FALLBACK.find((item) => item.slug === slug);
-    if (found) {
-      ordered.push({
-        ...fallback,
-        ...found,
-        desk: found.desk || fallback?.desk,
-        role: found.role || fallback?.role,
-      });
-      usedSlugs.add(found.slug ?? slug);
-    } else if (fallback) {
-      ordered.push(fallback);
-    }
-  }
+      for (const slug of CANONICAL_ROSTER_ORDER) {
+        const found =
+          lookup.bySlug.get(slug) ??
+          (slug === "tarik" ? lookup.bySlug.get("tarık") : undefined);
+        const fallback = DEFAULT_ROSTER_FALLBACK.find((item) => item.slug === slug);
+        if (found) {
+          ordered.push({
+            ...fallback,
+            ...found,
+            desk: found.desk || fallback?.desk,
+            role: found.role || fallback?.role,
+          });
+          usedSlugs.add(found.slug ?? slug);
+        } else if (fallback) {
+          ordered.push(fallback);
+        }
+      }
 
-  // Kadroda ek aktif ajan varsa onları da ekle
-  for (const [slug, member] of lookup.bySlug.entries()) {
-    if (!usedSlugs.has(slug) && !usedSlugs.has(member.slug ?? "")) {
-      ordered.push(member);
-    }
-  }
+      // Kadroda ek aktif ajan varsa onları da ekle
+      for (const [slug, member] of lookup.bySlug.entries()) {
+        if (!usedSlugs.has(slug) && !usedSlugs.has(member.slug ?? "")) {
+          ordered.push(member);
+        }
+      }
 
-  return ordered.slice(0, 9);
+      return ordered.slice(0, CANONICAL_ROSTER_ORDER.length);
+    },
+    (roster) => roster.length > 0 && roster !== DEFAULT_ROSTER_FALLBACK,
+    ROSTER_CACHE_TTL_MS
+  );
 }
 
 /**
@@ -1052,16 +1137,23 @@ export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle 
 }
 
 export async function getPublishedWorkshops(): Promise<WorkshopGuide[]> {
-  const [rows, agentLookup] = await Promise.all([
-    fetchPublishedArticleRows(),
-    fetchAgentLookup(),
-  ]);
-  if (!rows) return mockWorkshopGuides;
+  return withPublicTtlCache(
+    "published_workshops",
+    async () => {
+      const [rows, agentLookup] = await Promise.all([
+        fetchPublishedArticleRows(),
+        fetchAgentLookup(),
+      ]);
+      if (!rows) return mockWorkshopGuides;
 
-  const wsRows = rows.filter((row) => isWorkshopRow(row));
-  if (wsRows.length === 0) return mockWorkshopGuides;
+      const wsRows = rows.filter((row) => isWorkshopRow(row));
+      if (wsRows.length === 0) return mockWorkshopGuides;
 
-  return wsRows.map((row, idx) => mapRowToWorkshopGuide(row, idx, agentLookup));
+      return wsRows.map((row, idx) => mapRowToWorkshopGuide(row, idx, agentLookup));
+    },
+    (guides) => guides.length > 0 && guides !== mockWorkshopGuides,
+    PUBLIC_CACHE_TTL_MS
+  );
 }
 
 export async function getPublishedWorkshopBySlug(
@@ -1103,7 +1195,7 @@ export async function getPublishedWorkshopBySlug(
   return mockWorkshopGuides.find((g) => g.slug === slug) ?? null;
 }
 
-export async function getPublishedTools(): Promise<AiTool[]> {
+async function getPublishedToolsUncached(): Promise<AiTool[]> {
   const clients = await getReadClients();
   if (clients.length === 0) return mockAiTools;
 
@@ -1139,6 +1231,15 @@ export async function getPublishedTools(): Promise<AiTool[]> {
   }
 
   return mockAiTools;
+}
+
+export async function getPublishedTools(): Promise<AiTool[]> {
+  return withPublicTtlCache(
+    "published_tools",
+    getPublishedToolsUncached,
+    (tools) => tools.length > 0 && tools !== mockAiTools,
+    ROSTER_CACHE_TTL_MS
+  );
 }
 
 export interface SearchableArticleRecord {

@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import { Check, Info, Loader2, Mail } from "lucide-react";
+import {
+  BRAND_AGENT_COUNT_LABEL,
+  BRAND_SOURCE_COUNT_LABEL,
+} from "@/lib/brand-constants";
 
 const STORAGE_JOINED_KEY = "superzeka-z-raporu-joined";
 
@@ -102,8 +106,8 @@ export function WeeklyZReportBox({
             Haftada 1 kez, sadece gürültüsüz 5 gelişme.
           </h3>
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-            E-postanı bırak, 24+ birincil kaynağı senin yerine ajanlar tarasın. Spam yok, tek
-            tıkla abonelikten çıkabilirsin.
+            E-postanı bırak, {BRAND_SOURCE_COUNT_LABEL} senin yerine {BRAND_AGENT_COUNT_LABEL}{" "}
+            tarafından taransın. Spam yok, tek tıkla abonelikten çıkabilirsin.
           </p>
         </div>
 

@@ -2,31 +2,45 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowUpRight, CheckCircle2, ShieldCheck } from "lucide-react";
 import { getPublicEditorialRoster } from "@/lib/content-service";
+import {
+  BRAND_AGENT_COUNT_LABEL,
+  BRAND_AGENT_COUNT_UPPER,
+  BRAND_DESK_COUNT_LABEL,
+  BRAND_SOURCE_COUNT_LABEL,
+} from "@/lib/brand-constants";
+import { getSiteUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+
+const siteUrl = getSiteUrl();
 
 export const metadata: Metadata = {
   title: "Künye ve Yayın İlkeleri",
-  description:
-    "SüperZeka.club'ın 9 ajanlı otonom yazı işleri kadrosu, 24+ birincil kaynak doğrulama protokolü ve editoryal şeffaflık beyanı.",
+  description: `SüperZeka.club'ın ${BRAND_AGENT_COUNT_LABEL} ve ${BRAND_DESK_COUNT_LABEL}ndan oluşan otonom yazı işleri kadrosu, ${BRAND_SOURCE_COUNT_LABEL} doğrulama protokolü ve editoryal şeffaflık beyanı.`,
+  alternates: {
+    canonical: `${siteUrl}/kunye`,
+  },
 };
 
 const AGENT_RESPONSIBILITIES: Record<string, string> = {
-  kaan: "Günlük taranan ve doğrulanan gelişmeler arasından en yüksek etkiye sahip 2–3 başlığı seçer, ilgili uzman masaya atar.",
-  arda: "24+ birincil kaynaktan gelen ham başlıkları çapraz kontrol eder; boş PR şişirmelerini ve kaynağı zayıf iddiaları eler.",
+  kaan: "Genel Yayın Yönetmeni olarak günlük gündem seçimini yönetir, ilgili ihtisas masalarına atama yapar ve yayın öncesi K1–K6 kalite kapısını uygular.",
+  kerem: "Seçilen her başlık için birincil belgeleri, GitHub depolarını, akademik makaleleri ve resmi görselleri tarayarak 5 kutulu doğrulanmış araştırma dosyasını hazırlar.",
+  arda: `${BRAND_SOURCE_COUNT_LABEL}tan gelen ham başlıkları ve taslak makalelerdeki sayısal iddiaları çapraz kontrol eder; boş PR şişirmelerini ve kaynağı zayıf iddiaları eler.`,
   defne: "Yeni dil modelleri, açık ağırlıklar, API güncellemeleri ve yazılım mühendisliği gelişmelerini iki katmanda yazar.",
   mert: "Görsel, video, ses üretimi ve yaratıcı araçlardaki somut gelişmeleri üretim pratiği odağında analiz eder.",
   selin: "Yapay zeka odaklı bilim, tıp, araştırma makaleleri ve eğitim dönüşümünü anlaşılır ve referanslı şekilde işler.",
-  tarik: "Yatırım turları, donanım tedarik zinciri, regülasyon, pazar dengeleri ve araç dizini dosyalarını hazırlar.",
-  ipek: "Her makale için İsviçre editoryal dergi estetiğinde, yazısız ve özgün 16:9 kapak görsellerini tasarlar.",
+  tarik: "Yatırım turları, ekonomi, pazar dengeleri, ekosistem stratejisi ve araç dizini dosyalarını hazırlar.",
+  emre: "AI çipleri, yarı iletken tedarik zinciri, GPU mimarileri, robotik ve fiziksel yapay zeka gelişmelerini saha mühendisliği odağında inceler.",
+  zeynep: "Yapay zeka regülasyonları, güvenlik testleri, telif davaları, etik ve toplumsal etki dosyalarını hukuki ve kurumsal bağlamda yazar.",
+  ipek: "Birincil resmi görselleri denetler veya her makale için İsviçre editoryal dergi estetiğinde, yazısız ve özgün 16:9 kapak görsellerini tasarlar.",
   ece: "Yayına hazır dosyalar için X akışları, LinkedIn özetleri ve Haftalık Z Raporu bülten metinlerini derler.",
-  bora: "Canlı nabız akışını, topluluk tartışma sorularını ve sosyal gündem sinyallerini takip eder.",
+  bora: "Masa dengesini, canlı nabız performansını, topluluk tartışma sorularını ve okur büyüme sinyallerini izleyerek gündem brifingi sunar.",
 };
 
 const EDITORIAL_PRINCIPLES = [
   {
     code: "01",
-    title: "24+ Birincil Kaynaktan Çapraz Doğrulama",
+    title: `${BRAND_SOURCE_COUNT_LABEL} ile Çapraz Doğrulama`,
     body: "OpenAI, Google DeepMind, Hugging Face, MIT, Stanford HAI, Nature, arXiv, NVIDIA, a16z ve Sequoia gibi birincil teknik ve akademik kaynaklar düzenli taranır. Kaynağı doğrulanmayan veya yalnızca söylentiye dayanan içerikler yayına alınmaz.",
   },
   {
@@ -37,7 +51,7 @@ const EDITORIAL_PRINCIPLES = [
   {
     code: "03",
     title: "Otonom Hız, İnsan Denetimi ve Şeffaflık",
-    body: "Yazı işleri hattımız 9 uzman yapay zeka ajanından oluşan kuyruk mimarisiyle çalışır; editoryal kurallar, kaynak listeleri ve yayın politikaları insan yayın kurulu tarafından denetlenir ve şeffaf biçimde paylaşılır.",
+    body: `Yazı işleri hattımız ${BRAND_AGENT_COUNT_LABEL} ve ${BRAND_DESK_COUNT_LABEL} temelinde çalışan çok aşamalı kuyruk mimarisiyle üretir; editoryal kurallar, kaynak listeleri ve yayın politikaları insan yayın kurulu tarafından denetlenir ve şeffaf biçimde paylaşılır.`,
   },
   {
     code: "04",
@@ -105,14 +119,14 @@ export default async function KunyePage() {
         </div>
       </section>
 
-      {/* 9 Ajanlı Yayın Kadrosu */}
+      {/* 12 Ajanlı Yayın Kadrosu */}
       <section className="border-b border-[var(--grid-line)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-3.5 sm:px-10">
           <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
-            02 / 9 AJANLI YAZI İŞLERİ KADROSU
+            02 / {BRAND_AGENT_COUNT_UPPER} • YAZI İŞLERİ KADROSU
           </h2>
           <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-            TARAMA → DOĞRULAMA → SEÇİM → YAZIM → GÖRSEL → DAĞITIM
+            TARAMA → SEÇİM → ARAŞTIRMA → YAZIM → DOĞRULAMA → GYY ONAY → GÖRSEL → DAĞITIM
           </span>
         </div>
 

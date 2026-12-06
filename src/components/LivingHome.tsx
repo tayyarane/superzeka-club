@@ -20,6 +20,10 @@ import {
   Terminal,
 } from "lucide-react";
 import { AiTool, ArticleAuthor, NewsArticle, ReadingMode } from "@/types/content";
+import {
+  BRAND_SOURCE_COUNT_LABEL,
+  BRAND_SOURCE_COUNT_UPPER,
+} from "@/lib/brand-constants";
 import { SplitHeadlines } from "@/components/SplitHeadlines";
 import { EditorialRosterBand } from "@/components/EditorialRosterBand";
 import { WeeklyZReportBox } from "@/components/WeeklyZReportBox";
@@ -120,7 +124,7 @@ export function LivingHome({
               SÜPERZEKA.CLUB • CANLI EDİTORYAL AKIŞ
             </span>
             <span className="hidden md:inline">•</span>
-            <span className="hidden md:inline">24+ BİRİNCİL KAYNAK</span>
+            <span className="hidden md:inline">{BRAND_SOURCE_COUNT_UPPER}</span>
           </div>
 
           {/* 2'li Etkileşimli Anahtar: [ 01 Sade Anlatım | 02 Derin Analiz ] */}
@@ -268,7 +272,7 @@ export function LivingHome({
               </div>
             </div>
 
-            {/* Sağ 5 Sütun: Lansman Manifestosuysa 9 Ajanlı Kadro Bandı, Değilse Kapak Görseli */}
+            {/* Sağ 5 Sütun: Lansman Manifestosuysa 12 Ajanlı Kadro Bandı, Değilse Kapak Görseli */}
             {isHeroManifesto ? (
               <div className="border-t border-[var(--grid-line)] lg:col-span-5 lg:border-t-0">
                 <EditorialRosterBand agents={roster} variant="hero" />
@@ -320,7 +324,7 @@ export function LivingHome({
               Canlı Haber Akışı Hazırlanıyor
             </h1>
             <p className="mx-auto mt-2 max-w-lg text-sm text-[var(--text-secondary)]">
-              24+ birincil yapay zeka kaynağı taranıp doğrulandıktan sonra ilk canlı dosyalar burada
+              {BRAND_SOURCE_COUNT_LABEL} taranıp doğrulandıktan sonra ilk canlı dosyalar burada
               otomatik olarak yayınlanır.
             </p>
           </div>

@@ -447,7 +447,7 @@ export function ModeReader({
         </div>
       </div>
 
-      {/* Opsiyonel Dergi Kapağı Üst Bandı (Örn. 9 Ajanlı Editoryal Kadro Bandı) */}
+      {/* Opsiyonel Dergi Kapağı Üst Bandı (Örn. 12 Ajanlı Editoryal Kadro Bandı) */}
       {topBanner}
 
       {/* Üst Sabitlenmiş Ajan Kıvılcımı Şeridi (Yalnızca gerçek tartışma sorusu varsa) */}

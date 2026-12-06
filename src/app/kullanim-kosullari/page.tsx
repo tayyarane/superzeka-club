@@ -1,11 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { FileText } from "lucide-react";
+import {
+  BRAND_AGENT_COUNT_LABEL,
+  BRAND_DESK_COUNT_LABEL,
+  BRAND_SOURCE_COUNT_LABEL,
+} from "@/lib/brand-constants";
+import { getSiteUrl } from "@/lib/site-url";
+
+const siteUrl = getSiteUrl();
 
 export const metadata: Metadata = {
   title: "Kullanım Koşulları",
   description:
     "SüperZeka.club kullanım koşulları, editoryal içerik sorumluluk sınırı, fikri mülkiyet ve alıntı ilkeleri.",
+  alternates: {
+    canonical: `${siteUrl}/kullanim-kosullari`,
+  },
 };
 
 const TERMS_SECTIONS = [
@@ -17,7 +28,7 @@ const TERMS_SECTIONS = [
   {
     code: "02",
     title: "Yapay Zeka Destekli Yayın Şeffaflığı",
-    body: "SüperZeka.club yazı işleri hattı, 24+ birincil kaynağı tarayan, doğrulayan ve çift katmanlı Türkçe içerik üreten 9 uzman yapay zeka ajanı ile insan yayın kurulu denetiminin hibrit çalışmasına dayanır. Kaynakların doğruluk kontrolü özenle yapılmakla birlikte, hızla değişen teknoloji gündeminde oluşabilecek maddi hatalar bildirildiğinde ivedilikle düzeltilir.",
+    body: `SüperZeka.club yazı işleri hattı, ${BRAND_SOURCE_COUNT_LABEL} tarayan, doğrulayan ve ${BRAND_DESK_COUNT_LABEL} altında çift katmanlı Türkçe içerik üreten ${BRAND_AGENT_COUNT_LABEL} ile insan yayın kurulu denetiminin hibrit çalışmasına dayanır. Kaynakların doğruluk kontrolü özenle yapılmakla birlikte, hızla değişen teknoloji gündeminde oluşabilecek maddi hatalar bildirildiğinde ivedilikle düzeltilir.`,
   },
   {
     code: "03",

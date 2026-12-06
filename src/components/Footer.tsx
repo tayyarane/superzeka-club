@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Mail } from "lucide-react";
 import { FooterNewsletterStrip } from "@/components/FooterNewsletterStrip";
+import { BRAND_SOURCE_COUNT_LABEL } from "@/lib/brand-constants";
 
 export function Footer() {
   return (
@@ -23,8 +24,9 @@ export function Footer() {
               </span>
             </Link>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--text-secondary)]">
-              24+ birincil kaynaktan çapraz doğrulanan gürültüsüz Türkçe yapay zeka gazeteciliği.
-              Her dosya Sade Anlatım ve Derin Analiz olmak üzere iki katmanda yayınlanır.
+              {BRAND_SOURCE_COUNT_LABEL}tan çapraz doğrulanan gürültüsüz Türkçe yapay zeka
+              gazeteciliği. Her dosya Sade Anlatım ve Derin Analiz olmak üzere iki katmanda
+              yayınlanır.
             </p>
 
             {/* @superzekaclub Sosyal Medya İkonları */}

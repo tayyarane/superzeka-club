@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Menu, Moon, Search, Sun, X } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
 import { SpotlightSearch } from "@/components/SpotlightSearch";
+import { JoinClubModal } from "@/components/JoinClubModal";
 
 const navItems = [
   { href: "/nabiz", label: "Nabız", code: "01" },
@@ -19,6 +20,7 @@ export function Header() {
   const { theme, toggleTheme, mounted } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [joinModalOpen, setJoinModalOpen] = useState(false);
 
   const handleJoinClick = () => {
     setMobileMenuOpen(false);
@@ -27,7 +29,7 @@ export function Header() {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
       window.dispatchEvent(new CustomEvent("superzeka:focus-newsletter"));
     } else {
-      window.location.hash = "haftalik-z-raporu";
+      setJoinModalOpen(true);
     }
   };
 
@@ -201,6 +203,7 @@ export function Header() {
       </header>
 
       <SpotlightSearch open={spotlightOpen} onClose={() => setSpotlightOpen(false)} />
+      <JoinClubModal open={joinModalOpen} onClose={() => setJoinModalOpen(false)} />
     </>
   );
 }

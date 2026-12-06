@@ -138,6 +138,8 @@ export default async function NabizDetailPage({ params }: PageProps) {
       logo: {
         "@type": "ImageObject",
         url: `${siteUrl}/icon.png`,
+        width: 512,
+        height: 512,
       },
     },
     mainEntityOfPage: {

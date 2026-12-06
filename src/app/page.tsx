@@ -1,11 +1,21 @@
+import type { Metadata } from "next";
 import { LivingHome } from "@/components/LivingHome";
 import {
   getPublicEditorialRoster,
   getPublishedNews,
   getPublishedTools,
 } from "@/lib/content-service";
+import { getSiteUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+
+const siteUrl = getSiteUrl();
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: siteUrl,
+  },
+};
 
 export default async function HomePage() {
   const [articles, tools, roster] = await Promise.all([

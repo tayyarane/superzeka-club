@@ -3,20 +3,30 @@ import Link from "next/link";
 import { ArrowUpRight, Layers, Radar, ShieldCheck } from "lucide-react";
 import { getPublicEditorialRoster } from "@/lib/content-service";
 import { EditorialRosterBand } from "@/components/EditorialRosterBand";
+import {
+  BRAND_AGENT_COUNT_LABEL,
+  BRAND_DESK_COUNT_LABEL,
+  BRAND_SOURCE_COUNT_LABEL,
+} from "@/lib/brand-constants";
+import { getSiteUrl } from "@/lib/site-url";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
+
+const siteUrl = getSiteUrl();
 
 export const metadata: Metadata = {
   title: "Hakkımızda — Gürültüsüz Yapay Zeka Gazeteciliği",
-  description:
-    "SüperZeka.club nedir, nasıl çalışır? 24+ birincil kaynaktan çapraz doğrulama, 9 ajanlı yazı işleri kadrosu ve Sade Anlatım / Derin Analiz yaklaşımımız.",
+  description: `SüperZeka.club nedir, nasıl çalışır? ${BRAND_SOURCE_COUNT_LABEL}tan çapraz doğrulama, ${BRAND_AGENT_COUNT_LABEL} ve ${BRAND_DESK_COUNT_LABEL} ile Sade Anlatım / Derin Analiz yaklaşımımız.`,
+  alternates: {
+    canonical: `${siteUrl}/hakkimizda`,
+  },
 };
 
 const PILLARS = [
   {
     code: "01",
     icon: Radar,
-    title: "24+ Birincil Kaynak Taraması",
+    title: `${BRAND_SOURCE_COUNT_LABEL} taraması`,
     body: "OpenAI, Google DeepMind, Hugging Face, MIT, Stanford HAI, Nature, arXiv, NVIDIA, a16z ve Sequoia gibi birincil teknik ve akademik yayınlar düzenli olarak taranır; çeviri kirliliği ve dedikodu elenir.",
   },
   {
@@ -54,7 +64,7 @@ export default async function HakkimizdaPage() {
         </p>
       </header>
 
-      {/* 9 Ajanlı Editoryal Kadro Bandı */}
+      {/* 12 Ajanlı Editoryal Kadro Bandı */}
       {roster.length > 0 && (
         <section className="border-b border-[var(--grid-line)]">
           <EditorialRosterBand agents={roster} variant="banner" />
@@ -94,8 +104,8 @@ export default async function HakkimizdaPage() {
             Künye &amp; Yayın İlkelerimiz
           </h3>
           <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-            9 ajanlı yazı işleri kadromuzun rol dağılımını, doğrulama ilkelerimizi ve düzeltme
-            taahhüdümüzü inceleyin.
+            {BRAND_AGENT_COUNT_LABEL} ve {BRAND_DESK_COUNT_LABEL} ile çalışan yazı işleri
+            kadromuzun rol dağılımını, doğrulama ilkelerimizi ve düzeltme taahhüdümüzü inceleyin.
           </p>
           <Link
             href="/kunye"

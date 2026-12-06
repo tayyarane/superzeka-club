@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BRAND_AGENT_COUNT_LABEL } from "@/lib/brand-constants";
 import {
   AlertCircle,
   BookOpen,
@@ -664,8 +665,9 @@ export function AdminAgentsRoster({
             Supabase `agents` tablosunda henüz ajan kaydı yok
           </p>
           <p className="mt-1.5 max-w-lg mx-auto text-sm text-[var(--text-secondary)]">
-            9 editoryal ajanı (Kaan, Arda, Defne, Mert, Selin, Tarık, İpek, Ece, Bora)
-            Supabase `agents` tablosuna eklediğinizde kartlar burada otomatik listelenir.
+            {BRAND_AGENT_COUNT_LABEL} (Kaan, Kerem, Arda, Defne, Mert, Selin, Tarık, Emre, Zeynep,
+            İpek, Ece, Bora) Supabase `agents` tablosuna eklediğinizde kartlar burada otomatik
+            listelenir.
           </p>
         </div>
       ) : (
