@@ -91,7 +91,7 @@ export function EditorialRosterBand({
         <span className="text-zinc-400">{BRAND_DESK_COUNT_UPPER} • ÇAPRAZ DOĞRULAMA</span>
       </div>
 
-      <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 divide-x divide-y divide-white/10">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-y divide-white/10">
         {agents.slice(0, 12).map((agent, idx) => (
           <div
             key={agent.slug ?? agent.name ?? idx}

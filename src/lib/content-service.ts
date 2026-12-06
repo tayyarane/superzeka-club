@@ -1335,10 +1335,7 @@ export interface SitemapArticleEntry {
   isPinned: boolean;
 }
 
-/**
- * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri hafifçe döndürür.
- */
-export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
+async function getPublishedSitemapEntriesUncached(): Promise<SitemapArticleEntry[]> {
   const clients = await getReadClients();
   if (clients.length === 0) return [];
 
@@ -1346,9 +1343,8 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
     try {
       const { data, error } = await client
         .from("articles")
-        .select("slug, section, category, track, is_pinned, published_at, created_at")
+        .select("*")
         .eq("status", "published")
-        .order("published_at", { ascending: false })
         .limit(1000);
 
       if (error) {
@@ -1357,7 +1353,7 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
       }
 
       if (data && data.length > 0) {
-        return (data as DbRow[])
+        return sortRowsByDateDesc(data as DbRow[])
           .map((row) => {
             const slug = asString(row.slug);
             if (!slug) return null;
@@ -1369,7 +1365,7 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
               slug,
               section,
               lastModified,
-              isPinned: Boolean(row.is_pinned),
+              isPinned: Boolean(row.is_pinned ?? row.isPinned),
             };
           })
           .filter((entry): entry is SitemapArticleEntry => entry !== null);
@@ -1383,4 +1379,16 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
   }
 
   return [];
+}
+
+/**
+ * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri 60 sn bellek önbelleğiyle döndürür.
+ */
+export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
+  return withPublicTtlCache(
+    "published_sitemap_entries",
+    getPublishedSitemapEntriesUncached,
+    (entries) => entries.length > 0,
+    ROSTER_CACHE_TTL_MS
+  );
 }
