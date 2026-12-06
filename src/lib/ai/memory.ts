@@ -21,56 +21,66 @@ interface GeminiEmbedResponse {
 }
 
 /**
- * Gemini `text-embedding-004` (768 boyut) ile metin vektörü üretir.
- * Eğer `text-embedding-004` 404 dönerse otomatik `gemini-embedding-001` (outputDimensionality: 768) dener.
+ * 768 boyutlu Matryoshka embedding vektörünü birim uzunluğa (L2 norm = 1) normalize eder.
+ * `gemini-embedding-001` ile `outputDimensionality < 3072` kullanıldığında kosinüs benzerliği
+ * doğruluğu için L2 normalizasyonu zorunludur.
+ */
+export function l2NormalizeVector(values: number[]): number[] {
+  let sumSq = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    const v = values[i];
+    sumSq += v * v;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!Number.isFinite(norm) || norm === 0) {
+    return values;
+  }
+  return values.map((v) => v / norm);
+}
+
+/**
+ * Gemini `gemini-embedding-001` (`outputDimensionality: 768`) ile metin vektörü üretir
+ * ve dönen 768 boyutlu vektörü L2 normalize ederek döndürür.
  */
 export async function createEmbedding(text: string): Promise<number[] | null> {
   const apiKey = await getEnv("GEMINI_API_KEY");
   const cleaned = text.trim().slice(0, 8000);
   if (!apiKey || !cleaned) return null;
 
-  const models = ["text-embedding-004", "gemini-embedding-001"];
+  const model = "gemini-embedding-001";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent`;
 
-  for (let i = 0; i < models.length; i += 1) {
-    const model = models[i];
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent`;
-
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        signal: AbortSignal.timeout(40_000),
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      signal: AbortSignal.timeout(40_000),
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        model: `models/${model}`,
+        content: {
+          parts: [{ text: cleaned }],
         },
-        body: JSON.stringify({
-          model: `models/${model}`,
-          content: {
-            parts: [{ text: cleaned }],
-          },
-          outputDimensionality: 768,
-        }),
-      });
+        outputDimensionality: 768,
+      }),
+    });
 
-      const payload = (await res.json().catch(() => ({}))) as GeminiEmbedResponse;
+    const payload = (await res.json().catch(() => ({}))) as GeminiEmbedResponse;
 
-      if (!res.ok || payload.error) {
-        const msg = payload.error?.message || `HTTP ${res.status}`;
-        console.warn(`[ai/memory] Embedding (${model}) hatası: ${msg}`);
-        if (res.status === 404 && i < models.length - 1) {
-          continue;
-        }
-        return null;
-      }
-
-      const values = payload.embedding?.values;
-      if (Array.isArray(values) && values.length > 0) {
-        return values;
-      }
-    } catch (err) {
-      console.warn(`[ai/memory] Embedding (${model}) ağ hatası:`, err);
-      if (i < models.length - 1) continue;
+    if (!res.ok || payload.error) {
+      const msg = payload.error?.message || `HTTP ${res.status}`;
+      console.warn(`[ai/memory] Embedding (${model}) hatası: ${msg}`);
+      return null;
     }
+
+    const values = payload.embedding?.values;
+    if (Array.isArray(values) && values.length > 0) {
+      return l2NormalizeVector(values);
+    }
+  } catch (err) {
+    console.warn(`[ai/memory] Embedding (${model}) ağ hatası:`, err);
   }
 
   return null;

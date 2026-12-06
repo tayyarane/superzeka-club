@@ -54,7 +54,7 @@ interface AdminAgentsRosterProps {
 }
 
 const OPENROUTER_POPULAR_MODELS = [
-  { id: "anthropic/claude-sonnet-4", label: "Anthropic • Claude Sonnet 4" },
+  { id: "anthropic/claude-sonnet-5", label: "Anthropic • Claude Sonnet 5" },
   { id: "anthropic/claude-3.7-sonnet", label: "Anthropic • Claude 3.7 Sonnet" },
   { id: "openai/gpt-4.1", label: "OpenAI • GPT-4.1" },
   { id: "openai/gpt-4.1-mini", label: "OpenAI • GPT-4.1 Mini" },
@@ -924,7 +924,7 @@ export function AdminAgentsRoster({
                                 ? "örn: @cf/black-forest-labs/flux-1-schnell"
                                 : "örn: google/gemini-2.5-flash-image"
                               : draft.provider === "openrouter"
-                                ? "örn: anthropic/claude-sonnet-4"
+                                ? "örn: anthropic/claude-sonnet-5"
                                 : "örn: gemini-2.5-flash"
                           }
                           className="mt-1.5 w-full rounded-[2px] border border-[var(--accent)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs focus:outline-none"

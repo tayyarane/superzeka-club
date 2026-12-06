@@ -375,10 +375,115 @@ function resolveAbsoluteUrl(href: string, baseUrl: string): string | null {
   }
 }
 
-function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: number } | null {
+const GENERIC_HUB_SEGMENTS = new Set([
+  "blog",
+  "blogs",
+  "papers",
+  "paper",
+  "pro",
+  "models",
+  "model",
+  "datasets",
+  "dataset",
+  "spaces",
+  "space",
+  "docs",
+  "doc",
+  "research",
+  "news",
+  "articles",
+  "posts",
+  "resources",
+  "community",
+  "collections",
+  "tasks",
+  "learn",
+  "courses",
+  "enterprise",
+  "solutions",
+  "products",
+  "product",
+  "platform",
+  "pricing",
+  "inference",
+  "endpoints",
+  "hub",
+  "explore",
+  "trending",
+  "topics",
+  "tags",
+  "categories",
+  "archive",
+  "index",
+  "home",
+  "chat",
+  "releases",
+  "changelog",
+  "status",
+  "support",
+  "help",
+  "safety",
+  "company",
+  "en",
+  "tr",
+]);
+
+/**
+ * Makale/repo/model slug'ı olmayan genel dizin/menü/hub URL'lerini tespit eder
+ * (örn. `/blog`, `/papers`, `/pro`, `/models`, `/datasets`, `/spaces` tek segmentli hub'lar
+ * veya büyük platformların çıplak kök URL'leri).
+ */
+export function isGenericHubOrDirectoryUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const segs = parsed.pathname
+      .replace(/^\/+|\/+$/g, "")
+      .split("/")
+      .filter(Boolean)
+      .map((s) => s.toLowerCase());
+
+    // Büyük platform ve laboratuvarların çıplak kök domaini tek başına birincil belge değildir
+    if (segs.length === 0) {
+      return hostMatchesList(host, TIER1_PRIMARY_DOMAINS);
+    }
+
+    // Tek segmentli genel dizin/menü yolları (`/blog`, `/papers`, `/pro`, `/models`, `/datasets` vb.)
+    if (segs.length === 1 && GENERIC_HUB_SEGMENTS.has(segs[0])) {
+      return true;
+    }
+
+    // `en/blog`, `en/news` gibi dil önekli genel hub'lar
+    if (
+      segs.length === 2 &&
+      (segs[0] === "en" || segs[0] === "en-us" || segs[0] === "tr") &&
+      GENERIC_HUB_SEGMENTS.has(segs[1])
+    ) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: number } | null {
   if (isGarbageOrPaywallUrl(url)) return null;
+  if (isGenericHubOrDirectoryUrl(url)) return null;
   const host = extractHostname(url);
   if (!host) return null;
+
+  const segs = (() => {
+    try {
+      return new URL(url)
+        .pathname.replace(/^\/+|\/+$/g, "")
+        .split("/")
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  })();
 
   if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
     if (/(\/watch\?v=|youtu\.be\/|\/shorts\/|\/live\/)/i.test(url)) {
@@ -390,12 +495,10 @@ function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: nu
   if (isThirdPartyPressUrl(url)) return null;
 
   if (host === "github.com") {
-    const pathname = new URL(url).pathname.replace(/^\/+|\/+$/g, "");
-    const segs = pathname.split("/").filter(Boolean);
     if (
       segs.length >= 2 &&
-      !["topics", "explore", "features", "pricing", "login", "sponsors", "orgs"].includes(
-        segs[0]
+      !["topics", "explore", "features", "pricing", "login", "sponsors", "orgs", "marketplace"].includes(
+        segs[0].toLowerCase()
       )
     ) {
       return { kind: "github", priority: 100 };
@@ -411,18 +514,32 @@ function classifyPrimaryLink(url: string): { kind: PrimaryLinkKind; priority: nu
   }
 
   if (host === "alphaxiv.org" || host.endsWith(".alphaxiv.org")) {
-    return { kind: "alphaxiv", priority: 96 };
-  }
-
-  if (host === "huggingface.co") {
-    const pathname = new URL(url).pathname.replace(/^\/+|\/+$/g, "");
-    if (pathname && !["login", "join", "pricing", "docs"].includes(pathname.split("/")[0])) {
-      return { kind: "huggingface", priority: 95 };
+    if (segs.length >= 2 && /\d{4}\.\d+/.test(url)) {
+      return { kind: "alphaxiv", priority: 96 };
     }
     return null;
   }
 
+  if (host === "huggingface.co") {
+    // Yalnızca gerçek slug/repo/makale/blog/dataset içeren (>= 2 segmentli) HF sayfalarını al;
+    // `/blog`, `/papers`, `/pro`, `/models`, `/datasets`, `/spaces` gibi tek segmentli hub'ları ele!
+    if (segs.length < 2) return null;
+    const first = segs[0].toLowerCase();
+    if (["login", "join", "pricing", "pro", "settings", "enterprise", "subscribe"].includes(first)) {
+      return null;
+    }
+    if (
+      (first === "datasets" || first === "spaces" || first === "collections") &&
+      segs.length < 3
+    ) {
+      return null;
+    }
+    return { kind: "huggingface", priority: 95 };
+  }
+
   if (isTier1PrimaryUrl(url)) {
+    // Tier 1 laboratuvarlarda tek segmentli genel menü linki değil, en az anlamlı bir slug olsun
+    if (segs.length === 0) return null;
     return { kind: "official_site", priority: 90 };
   }
 
@@ -876,7 +993,7 @@ YALNIZCA geçerli JSON döndür:
         Array.isArray(arr)
           ? arr
               .filter((x): x is string => typeof x === "string" && x.trim().length > 4)
-              .map((x) => x.trim().slice(0, 280))
+              .map((x) => trimAtSentenceBoundary(x.trim(), 260, 420))
               .slice(0, 10)
           : [];
 
@@ -968,11 +1085,55 @@ YALNIZCA geçerli JSON döndür:
   };
 }
 
+/**
+ * Bir maddeyi cümle ortasında koparmadan temiz biçimde sınırlar:
+ * - Metin `<= maxChars` ise olduğu gibi döner (hiç kesmez).
+ * - Uzun ise önce `[minChars..maxChars]` aralığındaki cümle sonundan (`.`, `!`, `?`) keser;
+ *   o aralıkta cümle sonu yoksa `maxChars` içindeki en son cümle sonundan veya en son boşluktan
+ *   (kelimeyi bölmeden) temizce keser.
+ */
+export function trimAtSentenceBoundary(
+  raw: string,
+  minChars = 260,
+  maxChars = 420
+): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+
+  // 1) [minChars..maxChars] aralığında cümle sonu ara
+  const windowSlice = clean.slice(0, maxChars);
+  let bestEnd = -1;
+  const sentenceEndRe = /[.!?](?:\s|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = sentenceEndRe.exec(windowSlice)) !== null) {
+    const endPos = match.index + 1;
+    if (endPos >= minChars) {
+      bestEnd = endPos;
+    }
+  }
+  if (bestEnd >= minChars) {
+    return clean.slice(0, bestEnd).trim();
+  }
+
+  // 2) `maxChars`'ı biraz aşsa bile hemen sonraki ilk cümle sonu yakınsa (<= maxChars + 80) cümleyi tamamla
+  const extendedSlice = clean.slice(0, Math.min(clean.length, maxChars + 80));
+  const afterMin = extendedSlice.slice(minChars);
+  const nextEnd = afterMin.search(/[.!?](?:\s|$)/);
+  if (nextEnd !== -1) {
+    return extendedSlice.slice(0, minChars + nextEnd + 1).trim();
+  }
+
+  // 3) Cümle sonu hiç yoksa kelime ortasını kesmeden en son boşluktan kes
+  const lastSpace = windowSlice.lastIndexOf(" ");
+  const cutAt = lastSpace >= minChars ? lastSpace : maxChars;
+  return `${clean.slice(0, cutAt).trimEnd()}…`;
+}
+
 function extractNumericEvidenceSentences(text: string): string[] {
   const sentences = text
     .split(/(?<=[.!?])\s+|\n+/)
     .map((s) => s.replace(/\s+/g, " ").trim())
-    .filter((s) => s.length >= 28 && s.length <= 260);
+    .filter((s) => s.length >= 28 && s.length <= 520);
 
   const numericPattern =
     /\b\d+(?:[.,]\d+)?\s*(%|ms|s\b|gb|tb|mb|vram|w\b|kw|mw|gw|tops|tflops|b\b|m\b|k\b|x\b|fps|tok\/s|tokens?|params?|billion|million|\$|usd|eur|₺)/i;
@@ -981,10 +1142,11 @@ function extractNumericEvidenceSentences(text: string): string[] {
   const seen = new Set<string>();
   for (const s of sentences) {
     if (!numericPattern.test(s)) continue;
-    const key = s.toLowerCase().slice(0, 80);
+    const normalized = trimAtSentenceBoundary(s, 260, 420);
+    const key = normalized.toLowerCase().slice(0, 80);
     if (seen.has(key)) continue;
     seen.add(key);
-    hits.push(s);
+    hits.push(normalized);
     if (hits.length >= 8) break;
   }
   return hits;

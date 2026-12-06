@@ -24,12 +24,12 @@ Bu kurallar hiçbir güncellemede bozulmaz:
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 1 | `kaan` | **Kaan** | Genel Yayın Yönetmeni (Sabah Seçki & Akşam Baskı Onayı) | `editorial` | `openai/gpt-4o` / `gemini-2.5-flash` |
 | 2 | `kerem` | **Kerem** | Saha & Belge Araştırma Şefi | `research` | `gemini-2.5-flash` (Google Search Grounding) / `gemini-2.0-flash` |
-| 3 | `defne` | **Defne** | Modeller & Kod Masası | `models_code` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
-| 4 | `mert` | **Mert** | Medya & Üretim Masası | `media_prod` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
-| 5 | `selin` | **Selin** | Bilim, Sağlık & Eğitim Masası | `science_edu` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
-| 6 | `tarik` | **Tarık** | Ekonomi, Ekosistem & Dizin Masası | `economy_eco` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
-| 7 | `emre` | **Emre** | Donanım, Robotik & Fiziksel AI Masası | `hardware_robotics` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
-| 8 | `zeynep` | **Zeynep** | Politika, Güvenlik, Telif & Toplum Masası | `policy_society` | `anthropic/claude-sonnet-4` / `openai/gpt-4o` |
+| 3 | `defne` | **Defne** | Modeller & Kod Masası | `models_code` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
+| 4 | `mert` | **Mert** | Medya & Üretim Masası | `media_prod` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
+| 5 | `selin` | **Selin** | Bilim, Sağlık & Eğitim Masası | `science_edu` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
+| 6 | `tarik` | **Tarık** | Ekonomi, Ekosistem & Dizin Masası | `economy_eco` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
+| 7 | `emre` | **Emre** | Donanım, Robotik & Fiziksel AI Masası | `hardware_robotics` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
+| 8 | `zeynep` | **Zeynep** | Politika, Güvenlik, Telif & Toplum Masası | `policy_society` | `anthropic/claude-sonnet-5` / `openai/gpt-4o` |
 | 9 | `arda` | **Arda** | Doğrulama (Fact-Check) Denetçisi | `fact_check` | `openai/gpt-4o` / `gemini-2.5-flash` |
 | 10 | `ipek` | **İpek** | Görsel Yönetmen (Hibrit Medya) | `visuals` | `gemini-2.5-flash-image` / `google/gemini-2.5-flash-image` |
 | 11 | `ece` | **Ece** | Sosyal Medya & Dağıtım Direktörü | `distribution` | `gemini-2.5-flash` / `openai/gpt-4o-mini` |

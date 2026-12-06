@@ -15,9 +15,9 @@ export const DEFAULT_FAST_FALLBACK_2 = "deepseek/deepseek-chat";
 
 export const DEFAULT_REASONING_PRIMARY = "openai/gpt-4o";
 export const DEFAULT_REASONING_FALLBACK_1 = "gemini-2.5-flash";
-export const DEFAULT_REASONING_FALLBACK_2 = "anthropic/claude-sonnet-4";
+export const DEFAULT_REASONING_FALLBACK_2 = "anthropic/claude-sonnet-5";
 
-export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-4";
+export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-5";
 export const DEFAULT_WRITER_FALLBACK_1 = "openai/gpt-4o";
 export const DEFAULT_WRITER_FALLBACK_2 = "gemini-2.5-flash";
 
@@ -171,6 +171,9 @@ export function upgradeDeprecatedGeminiModel(
   const lower = trimmed.toLowerCase();
   if (lower === "openrouter/free" || lower.startsWith("@cf/") || lower.startsWith("@hf/")) {
     return "";
+  }
+  if (lower === "anthropic/claude-sonnet-4") {
+    return "anthropic/claude-sonnet-5";
   }
   if (lower.startsWith("gemini-3.5-")) {
     return role === "primary" ? "gemini-2.5-flash" : "gemini-2.0-flash";
