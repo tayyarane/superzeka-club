@@ -12,7 +12,8 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "newsroom:run": "tsx scripts/newsroom-runner.ts",
-    "newsroom:test-single": "tsx scripts/test-single-story.ts"
+    "newsroom:test-single": "tsx scripts/test-single-story.ts",
+    "newsroom:workshop": "tsx scripts/generate-workshop.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

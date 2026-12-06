@@ -1,0 +1,414 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  Compass,
+  ExternalLink,
+  Layers,
+  Newspaper,
+  Sparkles,
+} from "lucide-react";
+import {
+  getPublishedToolBySlug,
+  getPublishedTools,
+  getRelatedNewsForTool,
+} from "@/lib/content-service";
+import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
+
+export const revalidate = 60;
+
+interface PageProps {
+  params: Promise<{ slug: string }>;
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const tool = await getPublishedToolBySlug(slug);
+  if (!tool) {
+    return { title: "AI Aracı Bulunamadı" };
+  }
+
+  const siteUrl = getSiteUrl();
+  const canonicalUrl = `${siteUrl}/dizin/${tool.slug}`;
+  const ogImage = toAbsoluteUrl("/images/editorial-hero.jpg");
+  const title = `${tool.name} (${tool.maker}) — Türkçe Puanı, Fiyat ve İnceleme`;
+  const description = `${tool.tagline}. Türkçe skoru: ${tool.turkishScore.toFixed(1)}/10 (${tool.pricing}). ${tool.turkishNote}`;
+
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
+    openGraph: {
+      type: "article",
+      url: canonicalUrl,
+      siteName: "SüperZeka.club",
+      locale: "tr_TR",
+      title,
+      description,
+      images: [
+        {
+          url: ogImage,
+          width: 1200,
+          height: 675,
+          alt: `${tool.name} — SüperZeka.club Dizin`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      site: "@SuperZekaClub",
+      creator: "@SuperZekaClub",
+      title,
+      description,
+      images: [ogImage],
+    },
+  };
+}
+
+export default async function DizinDetailPage({ params }: PageProps) {
+  const { slug } = await params;
+  const tool = await getPublishedToolBySlug(slug);
+
+  if (!tool) {
+    notFound();
+  }
+
+  const [relatedNews, allTools] = await Promise.all([
+    getRelatedNewsForTool(tool, 4),
+    getPublishedTools(),
+  ]);
+
+  const peerTools = allTools
+    .filter(
+      (candidate) =>
+        candidate.slug !== tool.slug &&
+        candidate.categories.some((c) => tool.categories.includes(c))
+    )
+    .slice(0, 3);
+
+  const siteUrl = getSiteUrl();
+  const canonicalUrl = `${siteUrl}/dizin/${tool.slug}`;
+  const scorePercent = Math.min(100, Math.round((tool.turkishScore / 10) * 100));
+
+  const softwareJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: tool.name,
+    applicationCategory: "AIApplication",
+    operatingSystem: "Web",
+    url: tool.url,
+    sameAs: tool.url,
+    description: `${tool.tagline}. ${tool.description}`,
+    inLanguage: "tr-TR",
+    creator: {
+      "@type": "Organization",
+      name: tool.maker,
+    },
+    publisher: {
+      "@type": "NewsMediaOrganization",
+      name: "SüperZeka.club",
+      url: siteUrl,
+      logo: {
+        "@type": "ImageObject",
+        url: `${siteUrl}/icon.png`,
+        width: 512,
+        height: 512,
+      },
+    },
+    offers: {
+      "@type": "Offer",
+      ...(tool.pricing === "Ücretsiz" ? { price: "0", priceCurrency: "USD" } : {}),
+      description: tool.pricingDetail,
+      url: tool.url,
+    },
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: tool.turkishScore.toFixed(1),
+      bestRating: "10",
+      worstRating: "1",
+      ratingCount: 1,
+    },
+    mainEntityOfPage: {
+      "@type": "WebPage",
+      "@id": canonicalUrl,
+    },
+  };
+
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(softwareJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+
+      <div className="mx-auto max-w-7xl border-x border-[var(--grid-line)]">
+        {/* Üst Gezinme Şeridi */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-3.5 sm:px-10">
+          <Link
+            href="/dizin"
+            className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>03 / Tüm Dizin Araçları</span>
+          </Link>
+
+          <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            GÜNCELLEME: {tool.updatedAt}
+          </span>
+        </div>
+
+        {/* Ana Hero & Türkçe Skor Kartı */}
+        <header className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+          <div className="p-6 sm:p-10 lg:col-span-8">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                <Compass className="h-3.5 w-3.5" />
+                <span>{tool.maker}</span>
+              </span>
+              <span className="text-[var(--text-muted)]">•</span>
+              <span
+                className={`border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                  tool.pricing === "Ücretsiz"
+                    ? "border-emerald-600/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "border-[var(--grid-line)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                }`}
+              >
+                {tool.pricing}
+              </span>
+              {tool.isOpenWeights && (
+                <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Açık Ağırlık
+                </span>
+              )}
+            </div>
+
+            <h1 className="mt-4 font-display text-3xl font-bold tracking-[-0.04em] leading-[1.04] text-[var(--text-primary)] sm:text-5xl">
+              {tool.name}
+            </h1>
+
+            <p className="mt-3 text-base font-medium text-[var(--text-primary)]/90 sm:text-lg">
+              {tool.tagline}
+            </p>
+
+            <p className="mt-4 max-w-2xl text-sm leading-[1.78] text-[var(--text-secondary)] sm:text-[15.5px]">
+              {tool.description}
+            </p>
+
+            <div className="mt-6 flex flex-wrap gap-2">
+              {tool.categories.map((cat) => (
+                <span
+                  key={cat}
+                  className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-secondary)]"
+                >
+                  {cat}
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <a
+                href={tool.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-[2px] bg-[var(--text-primary)] px-6 py-3 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+              >
+                <span>Resmi Siteye Git</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+
+              <Link
+                href="/dizin"
+                className="inline-flex items-center gap-2 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-3 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--text-primary)] transition-colors"
+              >
+                <span>Diğer Modelleri Karşılaştır</span>
+              </Link>
+            </div>
+          </div>
+
+          {/* Sağ 4 Sütun: Türkçe Performans & Özet Metrik Kutusu */}
+          <aside className="flex flex-col justify-between bg-[var(--bg-surface)] p-6 sm:p-8 lg:col-span-4">
+            <div>
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                EDİTORYAL TÜRKÇE TESTİ
+              </span>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="font-display text-5xl font-bold tracking-[-0.04em] text-[var(--text-primary)]">
+                  {tool.turkishScore.toFixed(1)}
+                </span>
+                <span className="font-mono text-sm text-[var(--text-muted)]">/ 10</span>
+              </div>
+
+              <div className="mt-3 h-1.5 w-full bg-[var(--grid-line)]">
+                <div
+                  className="h-full bg-[var(--accent)]"
+                  style={{ width: `${scorePercent}%` }}
+                />
+              </div>
+
+              <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+                {tool.turkishNote}
+              </p>
+            </div>
+
+            <div className="mt-6 space-y-4 border-t border-[var(--grid-line)] pt-5">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                  FİYATLANDIRMA DETAYI
+                </p>
+                <p className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                  {tool.pricingDetail}
+                </p>
+              </div>
+
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                  EN İYİ KULLANIM ALANI
+                </p>
+                <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  {tool.bestFor}
+                </p>
+              </div>
+            </div>
+          </aside>
+        </header>
+
+        {/* Kullanım Özeti & Değerlendirme */}
+        <section className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] md:grid-cols-3 md:divide-x md:divide-y-0">
+          <div className="p-6 sm:p-8">
+            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>TÜRKÇE DESTEĞİ</span>
+            </div>
+            <h2 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)]">
+              {tool.turkishScore >= 9.2
+                ? "Üst Düzey Doğal Türkçe"
+                : "Güçlü Teknik Türkçe"}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {tool.turkishNote}
+            </p>
+          </div>
+
+          <div className="p-6 sm:p-8">
+            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+              <Layers className="h-3.5 w-3.5" />
+              <span>ÖNERİLEN SENARYOLAR</span>
+            </div>
+            <h2 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)]">
+              Hangi İşlerde Öne Çıkar?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {tool.bestFor}
+            </p>
+          </div>
+
+          <div className="p-6 sm:p-8">
+            <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>ERİŞİM &amp; LİSANS</span>
+            </div>
+            <h2 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)]">
+              {tool.pricing} {tool.isOpenWeights ? "• Açık Ağırlıklı" : "• Bulut Hizmeti"}
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {tool.pricingDetail}
+            </p>
+          </div>
+        </section>
+
+        {/* İlgili /nabiz Haberleri (Çapraz SEO İç Linkleme) */}
+        {relatedNews.length > 0 && (
+          <section className="border-b border-[var(--grid-line)]">
+            <div className="flex items-center justify-between border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-4 sm:px-10">
+              <div className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                <Newspaper className="h-4 w-4" />
+                <span>İlgili Nabız Dosyaları</span>
+              </div>
+              <Link
+                href="/nabiz"
+                className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:text-[var(--accent)]"
+              >
+                Tüm Haberler →
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] md:grid-cols-2 md:divide-x md:divide-y-0">
+              {relatedNews.map((article, idx) => (
+                <Link
+                  key={article.id}
+                  href={`/nabiz/${article.slug}`}
+                  className={`arch-cell group flex flex-col justify-between p-6 sm:p-8 ${
+                    idx >= 2 ? "md:border-t md:border-[var(--grid-line)]" : ""
+                  }`}
+                >
+                  <div>
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                      {article.deskLabel ?? article.category} • {article.publishedAt}
+                    </span>
+                    <h3 className="mt-2 font-display text-lg font-bold tracking-tight text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                      {article.title}
+                    </h3>
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {article.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                    <span>Dosyayı Oku</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Benzer Araçlar */}
+        {peerTools.length > 0 && (
+          <section>
+            <div className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-4 sm:px-10">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
+                Benzer Dizin Araçları
+              </span>
+            </div>
+            <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] md:grid-cols-3 md:divide-x md:divide-y-0">
+              {peerTools.map((peer) => (
+                <Link
+                  key={peer.slug}
+                  href={`/dizin/${peer.slug}`}
+                  className="arch-cell group flex flex-col justify-between p-6 sm:p-7"
+                >
+                  <div>
+                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <span>{peer.maker}</span>
+                      <span className="font-bold text-[var(--accent)]">
+                        {peer.turkishScore.toFixed(1)} / 10
+                      </span>
+                    </div>
+                    <h3 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                      {peer.name}
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {peer.tagline}
+                    </p>
+                  </div>
+                  <span className="mt-4 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                    <span>Detayı İncele</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+    </>
+  );
+}

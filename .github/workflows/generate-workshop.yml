@@ -1,0 +1,54 @@
+name: Generate Atolye Workshop Guide (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Üretilecek uygulamalı Türkçe Atölye rehberi konusu"
+        required: true
+        type: string
+      track:
+        description: "Atölye kulvarı"
+        required: true
+        default: "Günlük Hayat"
+        type: choice
+        options:
+          - Günlük Hayat
+          - Üretim Masası
+
+jobs:
+  generate-workshop:
+    name: Generate Turkish Atolye Draft (Claude Sonnet 5 + Ipek)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Atolye Workshop Draft (No X Publish)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEXT_PUBLIC_SITE_URL: ${{ secrets.SITE_URL || 'https://superzeka.club' }}
+          SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET || 'article-covers' }}
+          AI_WRITER_PRIMARY: ${{ secrets.AI_WRITER_PRIMARY || 'anthropic/claude-sonnet-5' }}
+          AI_WRITER_FALLBACK_1: ${{ secrets.AI_WRITER_FALLBACK_1 }}
+          AI_WRITER_FALLBACK_2: ${{ secrets.AI_WRITER_FALLBACK_2 }}
+          AI_IMAGE_MODEL: ${{ secrets.AI_IMAGE_MODEL }}
+          WORKSHOP_TOPIC: ${{ inputs.topic }}
+          WORKSHOP_TRACK: ${{ inputs.track }}
+        run: npm run newsroom:workshop -- --topic "$WORKSHOP_TOPIC" --track "$WORKSHOP_TRACK"

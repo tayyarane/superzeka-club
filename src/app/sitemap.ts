@@ -1,5 +1,8 @@
 import type { MetadataRoute } from "next";
-import { getPublishedSitemapEntries } from "@/lib/content-service";
+import {
+  getPublishedSitemapEntries,
+  getPublishedToolSitemapEntries,
+} from "@/lib/content-service";
 import { getSiteUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
@@ -71,7 +74,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  const publishedEntries = await getPublishedSitemapEntries();
+  const [publishedEntries, toolEntries] = await Promise.all([
+    getPublishedSitemapEntries(),
+    getPublishedToolSitemapEntries(),
+  ]);
+
   const articleRoutes: MetadataRoute.Sitemap = publishedEntries.map((entry) => ({
     url: `${siteUrl}/${entry.section}/${entry.slug}`,
     lastModified: entry.lastModified,
@@ -79,5 +86,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: entry.isPinned ? 0.95 : entry.section === "nabiz" ? 0.85 : 0.75,
   }));
 
-  return [...staticRoutes, ...articleRoutes];
+  const toolRoutes: MetadataRoute.Sitemap = toolEntries.map((tool) => ({
+    url: `${siteUrl}/dizin/${tool.slug}`,
+    lastModified: tool.lastModified,
+    changeFrequency: "weekly",
+    priority: 0.8,
+  }));
+
+  return [...staticRoutes, ...articleRoutes, ...toolRoutes];
 }

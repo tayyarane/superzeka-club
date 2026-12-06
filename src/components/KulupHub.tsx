@@ -1,18 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   ArrowUp,
   CheckCircle2,
   Eye,
   Flame,
+  Loader2,
   Plus,
   Rocket,
   Sparkles,
   Users,
   X,
 } from "lucide-react";
-import { clubPrompts as initialPrompts, showcaseItems as initialShowcase } from "@/data/kulup";
+import {
+  clubPrompts as fallbackPrompts,
+  showcaseItems as fallbackShowcase,
+} from "@/data/kulup";
 import { ClubPrompt, ShowcaseItem } from "@/types/content";
 import { CopyButton } from "@/components/CopyButton";
 
@@ -25,7 +30,17 @@ const promptCategories: ("Tümü" | ClubPrompt["category"])[] = [
   "İş & Analiz",
 ];
 
-export function KulupHub() {
+const LIKED_CLUB_STORAGE_KEY = "superzeka-club-liked-entries";
+
+interface KulupHubProps {
+  initialPrompts?: ClubPrompt[];
+  initialShowcase?: ShowcaseItem[];
+}
+
+export function KulupHub({
+  initialPrompts = fallbackPrompts,
+  initialShowcase = fallbackShowcase,
+}: KulupHubProps) {
   const [prompts, setPrompts] = useState<ClubPrompt[]>(initialPrompts);
   const [showcase, setShowcase] = useState<ShowcaseItem[]>(initialShowcase);
   const [selectedPromptCat, setSelectedPromptCat] = useState<"Tümü" | ClubPrompt["category"]>(
@@ -35,88 +50,169 @@ export function KulupHub() {
   const [modalOpen, setModalOpen] = useState(false);
   const [entryType, setEntryType] = useState<"prompt" | "showcase">("prompt");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
+  const [authorRole, setAuthorRole] = useState("");
   const [category, setCategory] = useState<ClubPrompt["category"]>("Günlük Hayat");
   const [description, setDescription] = useState("");
   const [promptBody, setPromptBody] = useState("");
   const [stackInput, setStackInput] = useState("Next.js, Tailwind");
+  const [honeypot, setHoneypot] = useState("");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(LIKED_CLUB_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setUpvotedIds(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const filteredPrompts =
     selectedPromptCat === "Tümü"
       ? prompts
       : prompts.filter((p) => p.category === selectedPromptCat);
 
-  const handleUpvote = (id: string) => {
-    const alreadyUpvoted = upvotedIds.includes(id);
-    setUpvotedIds((prev) =>
-      alreadyUpvoted ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-    setShowcase((prev) =>
-      prev.map((item) =>
-        item.id === id
-          ? { ...item, upvotes: item.upvotes + (alreadyUpvoted ? -1 : 1) }
-          : item
-      )
-    );
+  const handleUpvote = async (id: string, kind: "showcase" | "prompt") => {
+    if (upvotedIds.includes(id)) return;
+
+    const nextLiked = [...upvotedIds, id];
+    setUpvotedIds(nextLiked);
+
+    if (kind === "showcase") {
+      setShowcase((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, upvotes: item.upvotes + 1 } : item
+        )
+      );
+    } else {
+      setPrompts((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, saves: item.saves + 1 } : item
+        )
+      );
+    }
+
+    try {
+      window.localStorage.setItem(LIKED_CLUB_STORAGE_KEY, JSON.stringify(nextLiked));
+    } catch {
+      // ignore storage errors
+    }
+
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/club", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "like", id }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { likesCount?: number };
+      if (typeof data.likesCount === "number") {
+        if (kind === "showcase") {
+          setShowcase((prev) =>
+            prev.map((item) =>
+              item.id === id ? { ...item, upvotes: data.likesCount! } : item
+            )
+          );
+        } else {
+          setPrompts((prev) =>
+            prev.map((item) =>
+              item.id === id ? { ...item, saves: data.likesCount! } : item
+            )
+          );
+        }
+      }
+    } catch {
+      // optimistic UI korunur
+    }
   };
 
   const resetForm = () => {
     setTitle("");
     setAuthor("");
+    setAuthorRole("");
     setDescription("");
     setPromptBody("");
     setStackInput("Next.js, Tailwind");
+    setHoneypot("");
+    setFormError(null);
   };
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || submitting) return;
 
-    if (entryType === "prompt") {
-      const newPrompt: ClubPrompt = {
-        id: `prompt-user-${Date.now()}`,
-        title: title.trim(),
-        category,
-        author: author.trim() || "Kulüp Üyesi",
-        authorRole: "Yeni Katkı • Önizleme",
-        description:
-          description.trim() || "Kulüp üyesi tarafından paylaşılan çalışan Türkçe istem.",
-        promptText:
-          promptBody.trim() ||
-          "Bana bu konuyu sade, adım adım ve günlük hayattan örnekle anlat.",
-        recommendedModel: "Claude / Gemini / ChatGPT",
-        saves: 1,
-        createdAt: "Az önce",
+    setSubmitting(true);
+    setFormError(null);
+
+    try {
+      const res = await fetch("/api/club", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entry_type: entryType,
+          title: title.trim(),
+          summary:
+            description.trim() ||
+            (entryType === "prompt"
+              ? "Kulüp üyesi tarafından paylaşılan çalışan Türkçe istem."
+              : "SüperZeka Atölye prensipleriyle kısa sürede inşa edilen yeni mini proje."),
+          prompt_text: entryType === "prompt" ? promptBody.trim() : undefined,
+          tool_used:
+            entryType === "showcase"
+              ? stackInput.trim() || "Next.js, AI API"
+              : "Claude / Gemini / ChatGPT",
+          category: entryType === "prompt" ? category : "Topluluk Vitrini",
+          author_name: author.trim(),
+          author_role: authorRole.trim() || "Topluluk Üyesi",
+          website: honeypot,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        status?: string;
+        message?: string;
+        prompt?: ClubPrompt;
+        showcase?: ShowcaseItem;
       };
-      setPrompts((prev) => [newPrompt, ...prev]);
-      setToastMessage("Promptun Kulüp arşivine eklendi (Canlı önizleme).");
-    } else {
-      const newItem: ShowcaseItem = {
-        id: `show-user-${Date.now()}`,
-        title: title.trim(),
-        makerName: author.trim() || "Kulüp Üreticisi",
-        makerTag: "Topluluk Üyesi",
-        summary:
-          description.trim() ||
-          "SüperZeka Atölye prensipleriyle kısa sürede inşa edilen yeni mini proje.",
-        stack: stackInput
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        buildTime: "1 gün",
-        upvotes: 1,
-        demoLabel: "Yeni Vitrin",
-        createdAt: "Az önce",
-      };
-      setShowcase((prev) => [newItem, ...prev]);
-      setToastMessage("Projen 'Bugün AI ile Ne Ürettim?' vitrinine eklendi.");
+
+      if (!res.ok || data.status === "error") {
+        setFormError(
+          data.message ?? "Paylaşım kaydedilemedi. Lütfen alanları kontrol edip tekrar dene."
+        );
+        return;
+      }
+
+      if (entryType === "prompt" && data.prompt) {
+        setPrompts((prev) => [data.prompt!, ...prev]);
+        setToastMessage(
+          data.message ?? "Promptun canlı Kulüp kütüphanesinde yayınlandı."
+        );
+      } else if (entryType === "showcase" && data.showcase) {
+        setShowcase((prev) => [data.showcase!, ...prev]);
+        setToastMessage(
+          data.message ?? "Projen 'Bugün AI ile Ne Ürettim?' vitrinine eklendi."
+        );
+      }
+
+      resetForm();
+      setModalOpen(false);
+      window.setTimeout(() => setToastMessage(null), 4500);
+    } catch {
+      setFormError("Bağlantı hatası oluştu. Lütfen tekrar dene.");
+    } finally {
+      setSubmitting(false);
     }
-
-    resetForm();
-    setModalOpen(false);
-    window.setTimeout(() => setToastMessage(null), 3500);
   };
 
   return (
@@ -126,24 +222,27 @@ export function KulupHub() {
         <div className="max-w-2xl">
           <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
             <Users className="h-3.5 w-3.5" />
-            <span>04 / KULÜP — ÜRETİM VİTRİNİ & PROMPT ARŞİVİ</span>
+            <span>04 / KULÜP — TÜRK AI KANTİNİ &amp; PROMPT ARŞİVİ</span>
           </div>
           <h1 className="mt-3 font-display text-4xl font-bold tracking-[-0.04em] leading-[1.04] sm:text-5xl">
             Birlikte Üret, Çalışan Promptu Paylaş.
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
             Bugün yapay zekayla çıkardığın mini ürünü sergile veya test edilmiş Türkçe promptunu
-            tek tıkla topluluğa bırak.
+            canlı olarak topluluğa bırak.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={() => {
+            setFormError(null);
+            setModalOpen(true);
+          }}
           className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[2px] bg-[var(--text-primary)] px-5 py-3 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
         >
           <Plus className="h-4 w-4" />
-          <span>Yeni Konu / Prompt Ekle</span>
+          <span>Yeni Proje / Prompt Ekle</span>
         </button>
       </header>
 
@@ -184,8 +283,6 @@ export function KulupHub() {
                           {item.demoLabel}
                         </span>
                         <span>•</span>
-                        <span>{item.buildTime}</span>
-                        <span>•</span>
                         <span>{item.createdAt}</span>
                       </div>
                       <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -195,8 +292,9 @@ export function KulupHub() {
 
                     <button
                       type="button"
-                      onClick={() => handleUpvote(item.id)}
-                      className={`flex shrink-0 flex-col items-center border px-3 py-1.5 font-mono text-xs font-bold transition-colors cursor-pointer active:scale-95 ${
+                      disabled={upvoted}
+                      onClick={() => void handleUpvote(item.id, "showcase")}
+                      className={`flex shrink-0 flex-col items-center border px-3 py-1.5 font-mono text-xs font-bold transition-colors cursor-pointer disabled:cursor-default active:scale-95 ${
                         upvoted
                           ? "border-[var(--accent)] bg-[var(--accent)] text-white"
                           : "border-[var(--grid-line)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -208,7 +306,7 @@ export function KulupHub() {
                     </button>
                   </div>
 
-                  <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">
                     {item.summary}
                   </p>
                 </div>
@@ -239,7 +337,7 @@ export function KulupHub() {
         <div className="flex flex-col border-b border-[var(--grid-line)] lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2 px-6 py-4 sm:px-8 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
             <Flame className="h-4 w-4" />
-            <span>Çalışan Türkçe Prompt Kütüphanesi</span>
+            <span>Çalışan Türkçe Prompt Kütüphanesi ({filteredPrompts.length})</span>
           </div>
 
           <div className="flex flex-wrap divide-x divide-[var(--grid-line)] border-t border-[var(--grid-line)] lg:border-l lg:border-t-0">
@@ -264,63 +362,82 @@ export function KulupHub() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2">
-          {filteredPrompts.map((prompt, idx) => (
-            <article
-              key={prompt.id}
-              className={`arch-cell flex flex-col justify-between border-b border-[var(--grid-line)] p-6 sm:p-8 ${
-                idx % 2 === 1 ? "lg:border-l border-[var(--grid-line)]" : ""
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                        {prompt.category}
-                      </span>
-                      {prompt.isPromptOfTheDay && (
-                        <span className="inline-flex items-center gap-1 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-primary)]">
-                          <Sparkles className="h-2.5 w-2.5 text-[var(--accent)]" />
-                          Günün Seçimi
+          {filteredPrompts.map((prompt, idx) => {
+            const upvoted = upvotedIds.includes(prompt.id);
+            return (
+              <article
+                key={prompt.id}
+                className={`arch-cell flex flex-col justify-between border-b border-[var(--grid-line)] p-6 sm:p-8 ${
+                  idx % 2 === 1 ? "lg:border-l border-[var(--grid-line)]" : ""
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                          {prompt.category}
                         </span>
-                      )}
+                        {prompt.isPromptOfTheDay && (
+                          <span className="inline-flex items-center gap-1 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-primary)]">
+                            <Sparkles className="h-2.5 w-2.5 text-[var(--accent)]" />
+                            Günün Seçimi
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
+                        {prompt.title}
+                      </h3>
                     </div>
-                    <h3 className="mt-2 font-display text-lg font-bold tracking-tight text-[var(--text-primary)]">
-                      {prompt.title}
-                    </h3>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={upvoted}
+                        onClick={() => void handleUpvote(prompt.id, "prompt")}
+                        className={`inline-flex items-center gap-1 border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition-colors cursor-pointer disabled:cursor-default ${
+                          upvoted
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                            : "border-[var(--grid-line)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        }`}
+                        aria-label="Promptu beğen"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                        <span>{prompt.saves}</span>
+                      </button>
+                      <CopyButton
+                        text={prompt.promptText}
+                        label="Kopyala"
+                        copiedLabel="Kopyalandı ✓"
+                        variant="solid"
+                      />
+                    </div>
                   </div>
 
-                  <CopyButton
-                    text={prompt.promptText}
-                    label="Kopyala"
-                    copiedLabel="Kopyalandı ✓"
-                    variant="solid"
-                  />
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {prompt.description}
+                  </p>
+
+                  <div className="mt-4 border border-white/12 bg-[#09090C] p-4 text-zinc-100">
+                    <pre className="whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed">
+                      {prompt.promptText}
+                    </pre>
+                  </div>
                 </div>
 
-                <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {prompt.description}
-                </p>
-
-                <div className="mt-4 border border-white/12 bg-[#09090C] p-4 text-zinc-100">
-                  <pre className="whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed">
-                    {prompt.promptText}
-                  </pre>
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--grid-line)] pt-3.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+                  <span>
+                    {prompt.author} • {prompt.authorRole}
+                  </span>
+                  <span>{prompt.recommendedModel}</span>
                 </div>
-              </div>
-
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--grid-line)] pt-3.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                <span>
-                  {prompt.author} • {prompt.authorRole}
-                </span>
-                <span>{prompt.recommendedModel}</span>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       </section>
 
-      {/* YENİ KONU / PROMPT EKLEME ÖNİZLEME MODALI */}
+      {/* YENİ PROJE / PROMPT EKLEME MODALI (CANLI SUPABASE KAYDI) */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-4 overflow-y-auto"
@@ -340,16 +457,19 @@ export function KulupHub() {
             </button>
 
             <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-              Canlı Önizlemeli Paylaşım
+              Canlı Topluluk Paylaşımı
             </p>
             <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">
-              Yeni Konu veya Prompt Ekle
+              Yeni Proje veya Türkçe Prompt Ekle
             </h2>
 
             <div className="mt-4 inline-grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-1">
               <button
                 type="button"
-                onClick={() => setEntryType("prompt")}
+                onClick={() => {
+                  setEntryType("prompt");
+                  setFormError(null);
+                }}
                 className={`px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                   entryType === "prompt"
                     ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
@@ -360,7 +480,10 @@ export function KulupHub() {
               </button>
               <button
                 type="button"
-                onClick={() => setEntryType("showcase")}
+                onClick={() => {
+                  setEntryType("showcase");
+                  setFormError(null);
+                }}
                 className={`px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                   entryType === "showcase"
                     ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
@@ -371,10 +494,29 @@ export function KulupHub() {
               </button>
             </div>
 
+            {formError && (
+              <div className="mt-4 flex items-start gap-2 border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <form
               onSubmit={handlePublish}
               className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-12"
             >
+              {/* Botlara karşı gizli honeypot alanı */}
+              <input
+                type="text"
+                name="website"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                className="hidden"
+              />
+
               <div className="space-y-3.5 md:col-span-7">
                 <div>
                   <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
@@ -383,6 +525,9 @@ export function KulupHub() {
                   <input
                     type="text"
                     required
+                    minLength={4}
+                    maxLength={140}
+                    disabled={submitting}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={
@@ -390,7 +535,7 @@ export function KulupHub() {
                         ? "Örn: Toplantı Kaydını 5 Aksiyon Maddesine Çevir"
                         : "Örn: Yurt Oda Gider Bölüştürücü"
                     }
-                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                   />
                 </div>
 
@@ -401,49 +546,69 @@ export function KulupHub() {
                     </label>
                     <input
                       type="text"
+                      maxLength={60}
+                      disabled={submitting}
                       value={author}
                       onChange={(e) => setAuthor(e.target.value)}
                       placeholder="Örn: Ali Demir"
-                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                     />
                   </div>
 
-                  {entryType === "prompt" ? (
-                    <div>
-                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Kategori
-                      </label>
-                      <select
-                        value={category}
-                        onChange={(e) =>
-                          setCategory(e.target.value as ClubPrompt["category"])
-                        }
-                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-                      >
-                        {promptCategories
-                          .filter((c) => c !== "Tümü")
-                          .map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <div>
-                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                        Kullanılan Araçlar
-                      </label>
-                      <input
-                        type="text"
-                        value={stackInput}
-                        onChange={(e) => setStackInput(e.target.value)}
-                        placeholder="Next.js, Gemini API"
-                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-                      />
-                    </div>
-                  )}
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Rol / Şehir
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      disabled={submitting}
+                      value={authorRole}
+                      onChange={(e) => setAuthorRole(e.target.value)}
+                      placeholder="Örn: Geliştirici • Ankara"
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
                 </div>
+
+                {entryType === "prompt" ? (
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Kategori
+                    </label>
+                    <select
+                      disabled={submitting}
+                      value={category}
+                      onChange={(e) =>
+                        setCategory(e.target.value as ClubPrompt["category"])
+                      }
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                    >
+                      {promptCategories
+                        .filter((c) => c !== "Tümü")
+                        .map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                      Kullanılan Araçlar
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      disabled={submitting}
+                      value={stackInput}
+                      onChange={(e) => setStackInput(e.target.value)}
+                      placeholder="Next.js, Gemini API"
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
@@ -451,10 +616,14 @@ export function KulupHub() {
                   </label>
                   <textarea
                     rows={2}
+                    required
+                    minLength={10}
+                    maxLength={1200}
+                    disabled={submitting}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="İnsanların bunu neden denemesi gerektiğini 1-2 cümlede özetle..."
-                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                   />
                 </div>
 
@@ -466,19 +635,30 @@ export function KulupHub() {
                     <textarea
                       rows={4}
                       required
+                      minLength={10}
+                      maxLength={3000}
+                      disabled={submitting}
                       value={promptBody}
                       onChange={(e) => setPromptBody(e.target.value)}
                       placeholder="Kopyalanacak tam istemi yaz. Değişkenler için [KÖŞELİ PARANTEZ] kullan..."
-                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
                     />
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  className="w-full rounded-[2px] bg-[var(--text-primary)] px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
+                  disabled={submitting}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-[2px] bg-[var(--text-primary)] px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer disabled:opacity-65"
                 >
-                  Önizlemeyi Kulüpte Yayınla
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Yayınlanıyor...</span>
+                    </>
+                  ) : (
+                    <span>Kulüpte Canlı Yayınla</span>
+                  )}
                 </button>
               </div>
 
@@ -491,7 +671,7 @@ export function KulupHub() {
 
                 <div className="border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] p-4">
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                    {entryType === "prompt" ? category : "Yeni Vitrin"}
+                    {entryType === "prompt" ? category : "Topluluk Vitrini"}
                   </span>
 
                   <h3 className="mt-2 font-display text-base font-bold leading-snug text-[var(--text-primary)]">

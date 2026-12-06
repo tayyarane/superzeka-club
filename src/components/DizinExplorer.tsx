@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowUpRight,
   Compass,
   ExternalLink,
   Heart,
@@ -253,7 +255,12 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
                       {tool.maker}
                     </p>
                     <h2 className="mt-1 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                      {tool.name}
+                      <Link
+                        href={`/dizin/${tool.slug}`}
+                        className="hover:text-[var(--accent)] transition-colors"
+                      >
+                        {tool.name}
+                      </Link>
                     </h2>
                     <p className="mt-1 text-xs font-medium text-[var(--text-primary)]/90">
                       {tool.tagline}
@@ -294,19 +301,28 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
                   </div>
                 </div>
 
-                <div className="mt-6 flex items-center justify-between border-t border-[var(--grid-line)] pt-4">
-                  <span className="truncate pr-2 font-mono text-[10px] text-[var(--text-muted)]">
+                <div className="mt-6 flex items-center justify-between gap-3 border-t border-[var(--grid-line)] pt-4">
+                  <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
                     {tool.pricingDetail}
                   </span>
-                  <a
-                    href={tool.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
-                  >
-                    <span>Aç</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Link
+                      href={`/dizin/${tool.slug}`}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)] hover:underline"
+                    >
+                      <span>İncele</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </Link>
+                    <a
+                      href={tool.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
+                    >
+                      <span>Aç</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
                 </div>
               </article>
             );

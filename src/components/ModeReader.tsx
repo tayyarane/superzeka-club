@@ -33,6 +33,7 @@ import { WeeklyZReportBox } from "@/components/WeeklyZReportBox";
 
 interface ModeReaderProps {
   contentId: string;
+  articleSlug?: string;
   editionCode: string;
   backHref: string;
   backLabel: string;
@@ -327,6 +328,7 @@ function parseSourceEntry(raw: string): { label: string; url: string | null } {
 
 export function ModeReader({
   contentId,
+  articleSlug,
   editionCode,
   backHref,
   backLabel,
@@ -991,7 +993,11 @@ export function ModeReader({
       </div>
 
       {/* Yorum & Ajan Kıvılcımı Tartışma Bölümü */}
-      <AgentSparkDiscussion contentId={contentId} spark={spark} />
+      <AgentSparkDiscussion
+        contentId={contentId}
+        articleSlug={articleSlug ?? contentId}
+        spark={spark}
+      />
 
       {/* Makale Sonu Hafif "Haftalık Z Raporu" Bülten Kutusu */}
       {!isContinuation && (

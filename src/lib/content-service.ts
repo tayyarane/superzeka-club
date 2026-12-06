@@ -14,13 +14,20 @@ import { newsArticles as mockNewsArticles } from "@/data/nabiz";
 import { workshopGuides as mockWorkshopGuides } from "@/data/atolye";
 import { aiTools as mockAiTools } from "@/data/dizin";
 import {
+  clubPrompts as mockClubPrompts,
+  showcaseItems as mockShowcaseItems,
+} from "@/data/kulup";
+import { formatRelativeTurkishTime } from "@/lib/community-utils";
+import {
   AgentMeta,
   AgentSpark,
   AiTool,
   ArticleAuthor,
+  ClubPrompt,
   NewsArticle,
   NewsCategory,
   PricingTier,
+  ShowcaseItem,
   SimpleContent,
   TechnicalContent,
   ToolCategory,
@@ -759,15 +766,20 @@ function mapRowToWorkshopGuide(
   const subtitle = asString(row.summary_simple ?? row.subtitle ?? row.summary, "");
 
   const beat = parseBeatKey(row.beat ?? asRecord(row.agent_meta)?.beat);
+  const metaRecord = asRecord(row.agent_meta ?? row.agentMeta);
   const beatInfo = beat ? BEAT_DESCRIPTORS[beat] : null;
   const audience = asString(row.audience);
-  const track = resolveWorkshopTrack(beat, audience, asString(row.track ?? row.category));
+  const track = resolveWorkshopTrack(
+    beat,
+    audience,
+    asString(row.track ?? metaRecord?.track ?? row.category)
+  );
 
   const deskLabel = beatInfo?.deskLabel;
   const categoryLabel = deskLabel ? `Atölye • ${deskLabel}` : `Atölye • ${track}`;
   const author = resolveArticleAuthor(row, beat, agentLookup);
 
-  const rawDiff = asString(row.difficulty, "Başlangıç");
+  const rawDiff = asString(row.difficulty ?? metaRecord?.difficulty, "Başlangıç");
   const difficulty: WorkshopGuide["difficulty"] =
     rawDiff === "Orta" || rawDiff === "İleri" ? rawDiff : "Başlangıç";
 
@@ -777,7 +789,10 @@ function mapRowToWorkshopGuide(
     parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : undefined;
   const { dateLabel } = formatTurkishDate(row.published_at ?? row.created_at);
 
-  const toolsNeeded = cleanArticleTags(row.tools_needed ?? row.toolsNeeded, []);
+  const toolsNeeded = cleanArticleTags(
+    row.tools_needed ?? row.toolsNeeded ?? metaRecord?.toolsNeeded,
+    []
+  );
   const tags = cleanArticleTags(
     row.tags,
     toolsNeeded.length > 0 ? toolsNeeded : deskLabel ? [deskLabel] : []
@@ -802,7 +817,7 @@ function mapRowToWorkshopGuide(
       track === "Günlük Hayat" ? "Herkes İçin" : "Üretim Masası"
     ),
     difficulty,
-    duration: asString(row.duration, "5 Dakika"),
+    duration: asString(row.duration ?? metaRecord?.duration, "5 Dakika"),
     toolsNeeded,
     tags,
     publishedAt: dateLabel,
@@ -1390,5 +1405,249 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
     getPublishedSitemapEntriesUncached,
     (entries) => entries.length > 0,
     ROSTER_CACHE_TTL_MS
+  );
+}
+
+export interface SitemapToolEntry {
+  slug: string;
+  lastModified: Date;
+}
+
+/**
+ * `/dizin/[slug]` detay sayfası için slug'a göre tek bir yayınlanmış AI aracını getirir.
+ */
+export async function getPublishedToolBySlug(slug: string): Promise<AiTool | null> {
+  const cleanSlug = slug.trim().toLowerCase();
+  if (!cleanSlug) return null;
+
+  const allTools = await getPublishedTools();
+  const cachedHit = allTools.find((t) => t.slug.toLowerCase() === cleanSlug);
+  if (cachedHit) return cachedHit;
+
+  const clients = await getReadClients();
+  for (const { client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("tools")
+        .select("*")
+        .eq("slug", cleanSlug)
+        .eq("status", "published")
+        .maybeSingle();
+
+      if (!error && data) {
+        return mapRowToAiTool(data as DbRow, 0);
+      }
+    } catch {
+      // devam et
+    }
+  }
+
+  return mockAiTools.find((t) => t.slug.toLowerCase() === cleanSlug) ?? null;
+}
+
+/**
+ * `/sitemap.xml` için canlı `status = 'published'` `/dizin/[slug]` kayıtlarını 60 sn önbellekle döndürür.
+ */
+export async function getPublishedToolSitemapEntries(): Promise<SitemapToolEntry[]> {
+  return withPublicTtlCache(
+    "published_tool_sitemap_entries",
+    async () => {
+      const clients = await getReadClients();
+      for (const { label, client } of clients) {
+        try {
+          const { data, error } = await client
+            .from("tools")
+            .select("*")
+            .eq("status", "published")
+            .limit(500);
+
+          if (error) {
+            console.error(`[content-service] tool sitemap (${label}) hatası:`, error.message);
+            continue;
+          }
+
+          if (data && data.length > 0) {
+            return (data as DbRow[])
+              .map((row) => {
+                const slug = asString(row.slug);
+                if (!slug) return null;
+                const rawDate = asString(row.updated_at ?? row.created_at);
+                const parsed = rawDate ? new Date(rawDate) : new Date();
+                return {
+                  slug,
+                  lastModified: Number.isNaN(parsed.getTime()) ? new Date() : parsed,
+                };
+              })
+              .filter((entry): entry is SitemapToolEntry => entry !== null);
+          }
+
+          if (clients.length > 1 && label === "anon") continue;
+        } catch (err) {
+          console.error(`[content-service] tool sitemap (${label}) beklenmeyen hata:`, err);
+        }
+      }
+
+      return mockAiTools.map((t) => ({
+        slug: t.slug,
+        lastModified: new Date(),
+      }));
+    },
+    (entries) => entries.length > 0,
+    ROSTER_CACHE_TTL_MS
+  );
+}
+
+/**
+ * Bir Dizin aracıyla ilgili canlı `/nabiz/[slug]` haberlerini çapraz bağlar.
+ */
+export async function getRelatedNewsForTool(
+  tool: AiTool,
+  limit = 4
+): Promise<NewsArticle[]> {
+  const allNews = await getPublishedNews({ allowMockFallback: false });
+  if (allNews.length === 0) return [];
+
+  const tokens = Array.from(
+    new Set(
+      [
+        tool.name,
+        tool.maker,
+        ...tool.slug.split("-"),
+        ...tool.name.split(/[\s/()]+/),
+      ]
+        .map((t) => normalizeCompare(t))
+        .filter((t) => t.length >= 3 && !["pro", "api", "sonnet", "local", "search"].includes(t))
+    )
+  );
+
+  const scored = allNews.map((article, idx) => {
+    const haystack = normalizeCompare(
+      `${article.title} ${article.subtitle} ${article.tags.join(" ")} ${article.category} ${article.deskLabel ?? ""}`
+    );
+    let score = 0;
+    for (const token of tokens) {
+      if (haystack.includes(token)) score += 4;
+    }
+    if (
+      tool.categories.includes("Kod") &&
+      (article.beat === "models_code" || article.category === "Modeller")
+    ) {
+      score += 1;
+    }
+    if (tool.categories.includes("Görsel") && article.beat === "media_prod") {
+      score += 1;
+    }
+    return { article, score, idx };
+  });
+
+  const matched = scored
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, limit)
+    .map((item) => item.article);
+
+  return matched.length > 0 ? matched : allNews.slice(0, Math.min(3, limit));
+}
+
+const VALID_CLUB_PROMPT_CATEGORIES: ClubPrompt["category"][] = [
+  "Günlük Hayat",
+  "Yazılım",
+  "Öğrenme",
+  "İçerik",
+  "İş & Analiz",
+];
+
+/**
+ * `/kulup` sayfası için canlı Supabase `club_entries` kayıtlarını (vitrin + Türkçe promptlar) döndürür.
+ */
+export async function getPublishedClubEntries(): Promise<{
+  prompts: ClubPrompt[];
+  showcase: ShowcaseItem[];
+}> {
+  return withPublicTtlCache(
+    "published_club_entries",
+    async () => {
+      const clients = await getReadClients();
+      for (const { label, client } of clients) {
+        try {
+          const { data, error } = await client
+            .from("club_entries")
+            .select(
+              "id, entry_type, title, summary, prompt_text, tool_used, category, author_name, author_role, likes_count, created_at"
+            )
+            .eq("status", "published")
+            .order("created_at", { ascending: false })
+            .limit(120);
+
+          if (error) {
+            console.warn(`[content-service] club_entries (${label}) uyarısı:`, error.message);
+            continue;
+          }
+
+          if (data && data.length > 0) {
+            const rows = data as DbRow[];
+            const prompts: ClubPrompt[] = rows
+              .filter((r) => r.entry_type === "prompt")
+              .map((row, idx) => {
+                const rawCat = asString(row.category, "Günlük Hayat") as ClubPrompt["category"];
+                const category = VALID_CLUB_PROMPT_CATEGORIES.includes(rawCat)
+                  ? rawCat
+                  : "Günlük Hayat";
+                const likes = asNumber(row.likes_count, 0);
+                return {
+                  id: asString(row.id, `club-p-${idx}`),
+                  title: asString(row.title, "Türkçe Prompt"),
+                  category,
+                  author: asString(row.author_name, "Kulüp Üyesi"),
+                  authorRole: asString(row.author_role, "Topluluk Katkısı"),
+                  description: asString(row.summary, ""),
+                  promptText: asString(row.prompt_text, ""),
+                  recommendedModel: asString(row.tool_used, "Claude / Gemini / ChatGPT"),
+                  saves: likes,
+                  isPromptOfTheDay: idx === 0 && likes >= 300,
+                  createdAt: formatRelativeTurkishTime(row.created_at),
+                };
+              });
+
+            const showcase: ShowcaseItem[] = rows
+              .filter((r) => r.entry_type === "showcase")
+              .map((row, idx) => {
+                const stack = asString(row.tool_used, "Next.js, AI API")
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                return {
+                  id: asString(row.id, `club-s-${idx}`),
+                  title: asString(row.title, "Topluluk Projesi"),
+                  makerName: asString(row.author_name, "Kulüp Üreticisi"),
+                  makerTag: asString(row.author_role, "Topluluk Üyesi"),
+                  summary: asString(row.summary, ""),
+                  stack: stack.length > 0 ? stack : ["AI Aracı"],
+                  buildTime: "Canlı Katkı",
+                  upvotes: asNumber(row.likes_count, 0),
+                  demoLabel: asString(row.category, "Topluluk Vitrini"),
+                  createdAt: formatRelativeTurkishTime(row.created_at),
+                };
+              });
+
+            return {
+              prompts: prompts.length > 0 ? prompts : mockClubPrompts,
+              showcase: showcase.length > 0 ? showcase : mockShowcaseItems,
+            };
+          }
+
+          if (clients.length > 1 && label === "anon") continue;
+        } catch (err) {
+          console.warn(`[content-service] club_entries (${label}) beklenmeyen hata:`, err);
+        }
+      }
+
+      return {
+        prompts: mockClubPrompts,
+        showcase: mockShowcaseItems,
+      };
+    },
+    (res) => res.prompts !== mockClubPrompts || res.showcase !== mockShowcaseItems,
+    PUBLIC_CACHE_TTL_MS
   );
 }

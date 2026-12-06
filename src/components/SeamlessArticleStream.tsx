@@ -124,6 +124,7 @@ export function SeamlessArticleStream({
       <div ref={primaryRef}>
         <ModeReader
           contentId={article.id}
+          articleSlug={article.slug}
           editionCode={article.editionCode}
           backHref="/nabiz"
           backLabel="Tüm Nabız Haberleri"
@@ -174,6 +175,7 @@ export function SeamlessArticleStream({
           <div className="border-t border-[var(--grid-line)]">
             <ModeReader
               contentId={nextArticle.id}
+              articleSlug={nextArticle.slug}
               editionCode={nextArticle.editionCode}
               backHref="/nabiz"
               backLabel="Tüm Nabız Haberleri"

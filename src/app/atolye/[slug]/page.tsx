@@ -169,6 +169,7 @@ export default async function AtolyeDetailPage({ params }: PageProps) {
       />
       <ModeReader
         contentId={guide.id}
+        articleSlug={guide.slug}
         editionCode={guide.editionCode}
         backHref="/atolye"
         backLabel="Tüm Atölye Rehberleri"
