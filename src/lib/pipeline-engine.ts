@@ -52,7 +52,22 @@ const MAX_FACT_CHECK_CLUSTERS = 20;
 const MAX_STORIES_PER_CYCLE = 4;
 const MIN_KAAN_IMPACT_SCORE = 7.5;
 const MAX_EDITOR_REVISIONS = 1;
+export const MIN_DEEP_ANALYSIS_WORDS = 450;
 const LOCK_DURATION_MS = 8 * 60 * 1000; // 8 dakika iş kilidi
+
+export const FORBIDDEN_CLICHE_REGEX =
+  /(?:yeni\s+(?:bir\s+)?dönem|dönemi\b|dönem\s+başlıyor|çığır\s+açan|oyun\s+değiştirici|form\s+faktörü|paradigma\s+kayması|devrim\s+niteliğinde)/gi;
+
+/**
+ * Başlık ve makale metnindeki yasaklı klişeleri deterministik regex ile yakalar.
+ */
+export function detectForbiddenCliches(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(FORBIDDEN_CLICHE_REGEX) ?? [];
+  return Array.from(
+    new Set(matches.map((m) => m.replace(/\s+/g, " ").trim()))
+  );
+}
 
 // ----------------------------------------------------------------------------
 // 6 İhtisas Masası Belirgin Muhabir Sesleri & Zanaat Eksenleri
@@ -1507,6 +1522,7 @@ export async function executeWriteArticle(
     articleId?: string;
     articleSlug?: string;
     internalLinkCandidatesCount?: number;
+    primarySourceText?: string;
   }
 > {
   const story = (payload.story ?? payload) as Partial<SelectedStory>;
@@ -1609,7 +1625,7 @@ export async function executeWriteArticle(
           })
         : fetchReadableSourceText(candidateUrls, fallbackSummaries, {
             maxSources: 2,
-            maxChars: 8_000,
+            maxChars: 12_000,
             timeoutMs: 10_000,
           }),
       supabase.from("agents").select("*").eq("slug", reporterSlug).maybeSingle(),
@@ -1692,6 +1708,26 @@ ${String(previousArticle.verdict ?? "")}
     ? `1. Kerem'in KUTU 2 (Doğrulanmış Sayılar) verilerinden temiz bir **Markdown tablo** (\`| Metrik / Model | Değer | Not |\`) kur; tabloya yalnızca KUTU 2 / kaynakta birebir geçen sayıları yaz.`
     : `1. **TABLO YASAĞI:** Kerem'in KUTU 2 alanı **"VERİ YOK"** olarak kilitlidir. Kesinlikle Markdown tablo açma ve hiçbir sayı/yüzde/benchmark uydurma.`;
 
+  // Kerem KUTU 5'te 2+ resmi birincil görsel/grafik varsa, kapak dışındaki 1–2 grafiği Derin Analiz'e zorunlu göm
+  const box5Media = researchDossier?.box5_official_media ?? researchDossier?.officialMedia ?? [];
+  const inlineChartAssets = box5Media.length >= 2 ? box5Media.slice(1, 3) : [];
+  const inlineChartMandatoryBlock =
+    inlineChartAssets.length > 0
+      ? `\n[ZORUNLU BİRİNCİL GRAFİK / DİYAGRAM GÖMME — KUTU 5 KAPAK DIŞI]\nKerem birincil kaynaktan ${box5Media.length} resmi görsel/grafik çıkardı (ilki kapak olarak kullanılacak). Aşağıdaki kapak dışı resmi grafiklerden en az ${inlineChartAssets.length} tanesini Derin Analiz'in ilgili alt başlığının altına birebir Markdown görsel + kaynak atfı olarak ZORUNLU göm:\n${inlineChartAssets
+          .map(
+            (m, i) =>
+              `${i + 1}) ![${m.caption.replace(/[\[\]]/g, "")}](${m.imageUrl})\n   *Kaynak: ${m.sourceName}*`
+          )
+          .join("\n")}\n`
+      : "";
+
+  const inlineChartRuleText =
+    inlineChartAssets.length > 0
+      ? `4. **ZORUNLU BİRİNCİL GRAFİK:** Yukarıda verilen kapak dışı ${inlineChartAssets.length} resmi birincil grafik URL'sini (\`![Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) Derin Analiz'in ilgili alt başlığına MUTLAKA göm (3. parti basın görseli ASLA koyma).`
+      : `4. KUTU 5'te birincil kaynaktan resmi görsel/grafik varsa uygun yere Markdown görsel (\`![Kısa Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) ekle (3. parti basın görseli ASLA koyma).`;
+
+  const sourceTextForWriter = (fallbackReadable.text || story.summary || title).slice(0, 12_000);
+
   const userPrompt = `Aşağıdaki haberi SüperZeka.club okurları için kendi masa muhabiri sesinle, doğal, keskin ve çeviri kokmayan Türkçe ile ${
     revisionArticleId ? "CERRAHİ REVİZYONLA düzelt" : "yaz"
   }.
@@ -1712,9 +1748,9 @@ HABER BRİFİNGİ:
 - Bölüm: ${section} | Hedef Kitle: ${audience}
 - Kaan (GYY) Editoryal Açısı: ${story.editorial_angle || "Okura net, somut ve kanıta dayalı değer sun."}
 
-${dossierPromptBlock ? `[KEREM'İN 5 KUTULU KİLİTLİ ARAŞTIRMA DOSYASI (DOSSIER)]\n${dossierPromptBlock}\n` : ""}
+${dossierPromptBlock ? `[KEREM'İN 5 KUTULU KİLİTLİ ARAŞTIRMA DOSYASI (DOSSIER)]\n${dossierPromptBlock}\n` : ""}${inlineChartMandatoryBlock}
 [DOĞRULANMIŞ BİRİNCİL KAYNAK TAM METNİ]
-${fallbackReadable.text || story.summary || title}
+${sourceTextForWriter}
 
 [OTOMATİK İÇ LİNK ADAYLARI — SÜPERZEKA.CLUB ARŞİVİ]
 ${internalLinksPromptBlock}
@@ -1736,13 +1772,14 @@ KATMAN 1 — SADE ANLATIM (220–320 kelime):
 
 KATMAN 2 — DERİN ANALİZ (${deepDirective.modeLabel} — 550–850 kelime — ZORUNLU):
 - Sade Anlatım'dan tek bir cümle veya girişi **ASLA tekrar etme**; doğrudan derinliğe in.
+- **MİNİMUM DERİNLİK ŞARTI:** \`technical_content\` kesinlikle **550–850 kelime** bandında (asla 450 kelimenin altında!) olmalıdır; kısa/yüzeysel özet yazarsan Kaan'ın deterministik kapısı otomatik reddeder.
 - Kategori Yönergesi: ${deepDirective.guidance}
 - "technical_summary": 3–4 cümlelik (≥180 karakter) yoğun analitik özet ("summary_simple" tekrarlanmasın).
 - "technical_content": **550–850 kelime** bandında temiz Markdown. Zorunlu yapı sırası:
   ${tableInstruction}
   2. \`## İşin Mutfağı\`: KUTU 1 ve KUTU 3'teki somut teknik/stratejik mekanizmayı kendi masanın Sorgulama Ekseniyle çözümle.
   3. \`## Eksik / Risk / Maliyet\`: Genel laf yasak — bu habere özel donanım/enerji/maliyet/telif/güvenlik/tekrarlanabilirlik kısıtını ve İmza Kuralını somut yaz.
-  4. KUTU 5'te birincil kaynaktan resmi görsel/grafik varsa uygun yere Markdown görsel (\`![Kısa Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) ekle (3. parti basın görseli ASLA koyma).
+  ${inlineChartRuleText}
   5. İç link adayı varsa \`[Başlık](/nabiz/slug)\` formatında 1–2 doğal SüperZeka.club iç linki ver.
   6. \`## Birincil Kaynaklar\`: KUTU 4'teki paywallsız birincil URL'leri (GitHub, arXiv/alphaXiv, Hugging Face, resmi site, YouTube demo) temiz Markdown liste olarak ekle.
 - "technical_bullets": Habere özel 3–4 somut bulgu maddesi (her biri en az 1 tam cümle).
@@ -2163,6 +2200,7 @@ YALNIZCA geçerli JSON döndür.`;
         title: finalTitle,
         story,
         research_dossier: researchDossier,
+        primary_source_text: sourceTextForWriter,
         internal_link_candidates_count: internalLinkCandidates.length,
         revision_count: revisionCount,
       });
@@ -2179,6 +2217,7 @@ YALNIZCA geçerli JSON döndür.`;
     articleId: targetArticleId,
     articleSlug: uniqueSlug,
     internalLinkCandidatesCount: internalLinkCandidates.length,
+    primarySourceText: sourceTextForWriter,
     modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
     result: {
       message: `${authorName} (${beatInfo.deskLabel}) "${finalTitle}" ${
@@ -2264,16 +2303,28 @@ export async function executePostFactCheck(
   const verdict = String(rec.verdict ?? "").trim();
 
   const dossierFullBlock = formatResearchDossierForPrompt(researchDossier);
-  const rawExcerptBlock = researchDossier?.primarySourceExcerpt ?? "";
+  // Asimetrik kaynak koruması: Arda, yazara verilen birincil kaynak doğrulama metninin TAMAMINI
+  // (en az 10.000 karaktere kadar, 12.000 üst sınırı) görsün ki kaynakta geçen sayılara yanlış FAIL vermesin!
+  const payloadPrimaryText =
+    typeof payload.primary_source_text === "string" ? payload.primary_source_text.trim() : "";
+  const dossierExcerptText = researchDossier?.primarySourceExcerpt?.trim() ?? "";
+  const rawExcerptBlock = (
+    payloadPrimaryText.length >= dossierExcerptText.length
+      ? payloadPrimaryText
+      : dossierExcerptText
+  ).slice(0, 12_000);
 
   // KESİNTİSİZ TAM METİN DENETİMİ (asla .slice(0, 4800) kırpması yok!)
   const userPrompt = `Sen Arda, SüperZeka.club Doğrulama (Fact-Check) Masası Denetçisisin. Üsluba, başlık estetiğine veya SEO'ya BAKMA; yalnızca %100 gerçeklik ve veri doğrulaması yap.
 
-Solunda yazarın TAM taslağı, sağında Kerem'in 5 Kutulu Kilitli Araştırma Dosyası (ve doğrulanmış birincil kaynak metni) var.
+Solunda yazarın TAM taslağı, sağında Kerem'in 5 Kutulu Kilitli Araştırma Dosyası VE yazara verilmiş olan DOĞRULANMIŞ BİRİNCİL KAYNAK TAM METNİ (${rawExcerptBlock.length} karakter) var.
+
+KRİTİK DOĞRULAMA KURALI:
+- Bir sayı, metrik, model adı veya teknik bulgu KUTU 2 özetinde listelenmemiş olsa dahi aşağıdaki [DOĞRULANMIŞ BİRİNCİL KAYNAK TAM METNİ] içinde geçiyorsa O VERİ DOĞRUDUR (PASS) — asla yanlış FAIL verme! Yalnızca ne KUTU 1–5'te ne de birincil kaynak tam metninde hiç bulunmayan uydurma sayı/iddia için FAIL ver.
 
 YAPACAĞIN 2 SİYAH-BEYAZ TEST (Her biri "PASS" veya "FAIL" + 1 cümle birebir kanıt/alıntı):
-1. T1_zero_hallucination: Taslaktaki her sayı, tarih, model/ürün adı, fiyat/maliyet ve "ilk kez / en hızlı / %X daha iyi" gibi olgusal iddia Kerem'in Dossier'ında veya birincil kaynak metninde birebir var mı? Tek bir uydurma veri/rakam varsa o cümleyi birebir alıntılayarak FAIL ver.
-2. T2_table_honesty: Kerem'in KUTU 2 (box2_verified_numbers) alanı somut veri içeriyorken temiz bir Markdown tablo konulmuş mu; KUTU 2 "VERİ YOK" olarak kilitliyken uydurma tablo açılmamış mı? (KUTU 2 = "${
+1. T1_zero_hallucination: Taslaktaki her sayı, tarih, model/ürün adı, fiyat/maliyet ve "ilk kez / en hızlı / %X daha iyi" gibi olgusal iddia Kerem'in Dossier'ında VEYA aşağıdaki birincil kaynak tam metninde geçiyor mu? İkisinde de hiç bulunmayan uydurma bir veri/rakam varsa o cümleyi birebir alıntılayarak FAIL ver.
+2. T2_table_honesty: Kerem'in KUTU 2 (box2_verified_numbers) alanı veya birincil kaynak somut sayısal veri içeriyorken temiz bir Markdown tablo konulmuş mu; KUTU 2 "VERİ YOK" olarak kilitliyken uydurma tablo açılmamış mı? (KUTU 2 = "${
     researchDossier
       ? researchDossier.box2_verified_numbers === "VERİ YOK"
         ? "VERİ YOK"
@@ -2282,9 +2333,9 @@ YAPACAĞIN 2 SİYAH-BEYAZ TEST (Her biri "PASS" veya "FAIL" + 1 cümle birebir k
   }"). Veri yokken uydurulmuş tablo varsa kesinlikle FAIL ver.
 
 [KEREM'İN 5 KUTULU KİLİTLİ DOSSIER'I]
-${dossierFullBlock || "Dossier eksik — yalnızca aşağıda varsa kaynak metnine göre kontrol et."}
+${dossierFullBlock || "Dossier eksik — aşağıdaki birincil kaynak tam metnine göre kontrol et."}
 
-[DOĞRULANMIŞ BİRİNCİL KAYNAK METNİ]
+[DOĞRULANMIŞ BİRİNCİL KAYNAK TAM METNİ (${rawExcerptBlock.length} karakter — YAZARA VERİLEN BİREBİR METİN)]
 ${rawExcerptBlock || "Ek metin yok."}
 
 [YAZARIN KESİNTİSİZ TAM TASLAĞI]
@@ -2480,9 +2531,29 @@ export async function executeEditorReview(
   const simpleWordCount = simpleBody.split(/\s+/).filter(Boolean).length;
   const deepWordCount = techBody.split(/\s+/).filter(Boolean).length;
 
+  // Deterministik kod kontrolleri (LLM'in gözden kaçırmasını kalıcı olarak engeller)
+  const detectedCliches = detectForbiddenCliches(
+    `${title}\n${summarySimple}\n${simpleBody}\n${techSummary}\n${techBody}`
+  );
+  const deepTooShort = deepWordCount < MIN_DEEP_ANALYSIS_WORDS;
+
+  const deterministicWarnings: string[] = [];
+  if (detectedCliches.length > 0) {
+    deterministicWarnings.push(
+      `[KOD KLİŞE TARAYICISI — ZORUNLU K3 FAIL]: Başlık/metinde şu yasaklı klişeler yakalandı: ${detectedCliches
+        .map((c) => `"${c}"`)
+        .join(", ")}. K3_cliche_hygiene kesinlikle FAIL olmalıdır; lütfen copy_edit_patch (title / summary_simple / content_replacements) ile bu ifadelerin tamamını doğal, somut Türkçe ile değiştir.`
+    );
+  }
+  if (deepTooShort) {
+    deterministicWarnings.push(
+      `[KOD KELİME KAPISI — ZORUNLU K1 FAIL]: Derin Analiz yalnızca ${deepWordCount} kelime (< ${MIN_DEEP_ANALYSIS_WORDS} alt sınırı). K1_layer_separation kesinlikle FAIL işaretlenecektir.`
+    );
+  }
+
   // KESİNTİSİZ TAM METİN İNCELEMESİ — SOYUT 0-100 PUANLAMA YOK, K1-K6 SİYAH-BEYAZ CETVEL!
   const userPrompt = `Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin (Akşam Masası). Soyut 0–100 puan VERME; aşağıdaki makalenin TAMAMINI kesintisiz okuyup K1–K6 siyah-beyaz baskı cetvelini uygula.
-
+${deterministicWarnings.length > 0 ? `\n${deterministicWarnings.join("\n")}\n` : ""}
 ARDA (DOĞRULAMA MASASI) T1–T2 RAPORU:
 - T1_zero_hallucination: ${ardaReport.T1_zero_hallucination.status} — ${ardaReport.T1_zero_hallucination.evidence}
 - T2_table_honesty: ${ardaReport.T2_table_honesty.status} — ${ardaReport.T2_table_honesty.evidence}
@@ -2543,7 +2614,27 @@ YALNIZCA şu JSON formatında yanıt ver:
       "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Akşam Masası'nda K1–K6 siyah-beyaz baskı cetvelini uygularsın; ağır hatayı cerrahi revizyona gönderir, yalnızca K3/K6 üslup/SEO pürüzü varsa copy_edit_patch ile kendin düzeltip baskıya verirsin.",
   });
 
-  const kaanReport = llm.data!;
+  const kaanReport: KaanEditorialGateReport = {
+    ...llm.data!,
+  };
+
+  // Deterministik K1 derinlik kapısı: technical_content < 450 kelime ise zorunlu K1 FAIL (cerrahi revizyon tetikler)
+  if (deepTooShort) {
+    kaanReport.K1_layer_separation = {
+      status: "FAIL",
+      reason: `Derin Analiz çok yüzeysel/kısa (${deepWordCount} kelime < ${MIN_DEEP_ANALYSIS_WORDS}); en az 550–850 kelime bandında mimari mekanizma, karşılaştırma ve somut kısıtlarla derinleştir.`,
+    };
+  }
+
+  // Deterministik K3 klişe regex kapısı: başlık veya gövdede yasaklı klişe varsa zorunlu K3 FAIL
+  if (detectedCliches.length > 0) {
+    kaanReport.K3_cliche_hygiene = {
+      status: "FAIL",
+      reason: `Deterministik klişe tarayıcısı yasaklı ifade yakaladı: ${detectedCliches
+        .map((c) => `"${c}"`)
+        .join(", ")}.`,
+    };
+  }
 
   const t1Pass = ardaReport.T1_zero_hallucination.status === "PASS";
   const t2Pass = ardaReport.T2_table_honesty.status === "PASS";

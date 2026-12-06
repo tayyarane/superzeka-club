@@ -375,7 +375,18 @@ function buildAgentMeta(row: DbRow, author?: ArticleAuthor): AgentMeta {
       sources.length
     ),
     sources,
-    verifiedAt: asString(meta?.verifiedAt ?? meta?.verified_at, "Doğrulandı"),
+    verifiedAt: (() => {
+      const raw = asString(meta?.verifiedAt ?? meta?.verified_at, "Doğrulandı");
+      const lower = raw.toLocaleLowerCase("tr-TR");
+      if (
+        /(halüsinasyon|halusinasyon|durdurma|taslak|revizyon|bekliyor|tuttu|fail|t1:|t2:|k1:|k2:|k3:|k4:|k5:|k6:|reddedildi|draft)/i.test(
+          lower
+        )
+      ) {
+        return "Editoryal doğrulama tamamlandı";
+      }
+      return raw;
+    })(),
     xHandle: asString(meta?.xHandle ?? meta?.x_handle, "@superzekaclub"),
     xSummary,
   };

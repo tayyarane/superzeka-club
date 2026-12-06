@@ -294,6 +294,7 @@ async function main(): Promise<void> {
         slug: writeOut.articleSlug,
         story,
         research_dossier: dossier,
+        primary_source_text: writeOut.primarySourceText ?? dossier.primarySourceExcerpt,
         internal_link_candidates_count: writeOut.internalLinkCandidatesCount ?? 0,
         revision_count: revisionCount,
       },

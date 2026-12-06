@@ -26,7 +26,7 @@ export const REASONING_TIMEOUT_MS = 90_000; // 90 sn
 export const WRITER_TIMEOUT_MS = 120_000; // 120 sn
 const DEFAULT_FAST_MAX_TOKENS = 2500;
 const DEFAULT_REASONING_MAX_TOKENS = 3200;
-const DEFAULT_WRITER_MAX_TOKENS = 5000; // Claude Sonnet 4 OpenRouter ön-provizyon 402 riskini önler
+const DEFAULT_WRITER_MAX_TOKENS = 8192; // Claude Sonnet 5 tam çift-katman JSON çıktısının kesilmesini önler
 const INTER_PROVIDER_DELAY_MS = 1_500;
 
 export interface RunTaskLLMOptions<T = unknown> {
@@ -359,32 +359,46 @@ async function callOpenRouterWithAbort(params: {
         ? `${params.userPrompt}\n\n[KESİN JSON ÇIKTI KURALI]: Yanıtına doğrudan '{' karakteri ile başla, markdown code fence (\`\`\`) veya ön/son açıklama yazma; tüm string içindeki satır sonlarını \\n olarak kaçışla.`
         : params.userPrompt;
 
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://superzeka.club",
-        "X-Title": "SuperZeka.club Newsroom v2",
-      },
-      body: JSON.stringify({
+    const sendRequest = async (includeResponseFormat: boolean) => {
+      const requestBody: Record<string, unknown> = {
         model: params.model,
         temperature: params.temperature,
         max_tokens: params.maxOutputTokens,
-        // Anthropic modelleri OpenRouter'da json_object response_format'ı desteklemez;
-        // diğer modellerde (OpenAI, DeepSeek) kesin JSON modu açılır.
-        ...(params.jsonMode && !isAnthropic
-          ? { response_format: { type: "json_object" } }
-          : {}),
+        ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
+        // Anthropic adaptive thinking tokenlarının JSON bütçesini yemesini önle
+        ...(isAnthropic ? { reasoning: { effort: "low", exclude: true } } : {}),
         messages: [
           { role: "system", content: params.systemPrompt },
           { role: "user", content: effectiveUserPrompt },
         ],
-      }),
-    });
+      };
 
-    const payload = (await res.json().catch(() => ({}))) as OpenRouterResponse;
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://superzeka.club",
+          "X-Title": "SuperZeka.club Newsroom v2",
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as OpenRouterResponse;
+      return { res, payload };
+    };
+
+    // Anthropic Sonnet 5 dahil jsonMode açıkken `response_format: { type: "json_object" }` gönder;
+    // HTTP 400 dönerse `response_format` olmadan tek retry yap.
+    let { res, payload } = await sendRequest(params.jsonMode);
+    if (!res.ok && res.status === 400 && params.jsonMode) {
+      console.warn(
+        `[ai-router] OpenRouter (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan tek retry yapılıyor...`
+      );
+      ({ res, payload } = await sendRequest(false));
+    }
+
     if (!res.ok || payload.error) {
       return {
         ok: false,

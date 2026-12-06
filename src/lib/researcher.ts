@@ -106,7 +106,7 @@ const MIN_READABLE_PAGE_CHARS = 300;
 const FETCH_TIMEOUT_MS = 12_000;
 const GROUNDING_TIMEOUT_MS = 45_000;
 const MAX_HTML_BYTES = 1_500_000;
-const MAX_PRIMARY_EXCERPT_CHARS = 7_500;
+const MAX_PRIMARY_EXCERPT_CHARS = 12_000;
 
 /**
  * Paywall, oturum yönlendirme ve çöp URL kalıpları — Kerem bunları kesinlikle eler.
@@ -1241,7 +1241,7 @@ export async function researchTopic(
       }
     }
     excerptBlocks.push(
-      `[KAYNAK SAYFA: ${page.finalUrl}]\n${page.title ? `Başlık: ${page.title}\n` : ""}${page.text.slice(0, 2600)}`
+      `[KAYNAK SAYFA: ${page.finalUrl}]\n${page.title ? `Başlık: ${page.title}\n` : ""}${page.text.slice(0, 6000)}`
     );
   }
 
@@ -1274,7 +1274,7 @@ export async function researchTopic(
     excerptBlocks.push(
       `[BİRİNCİL KAYNAK TAKİBİ (${candidate.kind.toUpperCase()}): ${hopped.finalUrl}]\n${
         hopped.title ? `Başlık: ${hopped.title}\n` : ""
-      }${hopped.text.slice(0, 2600)}`
+      }${hopped.text.slice(0, 3500)}`
     );
   }
 

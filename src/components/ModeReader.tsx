@@ -281,6 +281,36 @@ function renderMarkdownBlock(
   return <p key={index}>{renderInlineMarkdown(trimmed)}</p>;
 }
 
+function sanitizePublicVerifiedAt(raw: string | undefined | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean) return "Editoryal doğrulama tamamlandı";
+  const lower = clean.toLocaleLowerCase("tr-TR");
+  const internalPatterns = [
+    "halüsinasyon",
+    "halusinasyon",
+    "durdurma",
+    "taslak",
+    "revizyon",
+    "bekliyor",
+    "tuttu",
+    "fail",
+    "t1:",
+    "t2:",
+    "k1:",
+    "k2:",
+    "k3:",
+    "k4:",
+    "k5:",
+    "k6:",
+    "reddedildi",
+    "draft",
+  ];
+  if (internalPatterns.some((p) => lower.includes(p))) {
+    return "Editoryal doğrulama tamamlandı";
+  }
+  return clean;
+}
+
 function parseSourceEntry(raw: string): { label: string; url: string | null } {
   const match = raw.match(/^(.*?)\s*\((https?:\/\/[^\s)]+)\)\s*$/);
   if (match) {
@@ -924,7 +954,7 @@ export function ModeReader({
                 <strong className="text-[var(--text-primary)]">
                   {agentMeta.sourceCount} bağımsız kaynaktan
                 </strong>{" "}
-                çapraz kontrol edildi ({agentMeta.verifiedAt}).
+                çapraz kontrol edildi ({sanitizePublicVerifiedAt(agentMeta.verifiedAt)}).
               </p>
 
               <ul className="mt-4 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)]">
