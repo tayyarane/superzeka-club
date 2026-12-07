@@ -14,7 +14,8 @@
     "newsroom:run": "tsx scripts/newsroom-runner.ts",
     "newsroom:test-single": "tsx scripts/test-single-story.ts",
     "newsroom:workshop": "tsx scripts/generate-workshop.ts",
-    "newsroom:newsletter": "tsx scripts/send-weekly-newsletter.ts"
+    "newsroom:newsletter": "tsx scripts/send-weekly-newsletter.ts",
+    "newsroom:sync-dizin": "tsx scripts/sync-dizin.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

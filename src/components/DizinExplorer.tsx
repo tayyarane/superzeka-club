@@ -5,12 +5,17 @@ import Link from "next/link";
 import {
   ArrowUpRight,
   Compass,
+  Cpu,
+  Download,
   ExternalLink,
   Heart,
   Search,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
+import { CopyButton } from "@/components/CopyButton";
+import { HardwareModelMatcher } from "@/components/HardwareModelMatcher";
 import { aiTools as fallbackTools } from "@/data/dizin";
 import { AiTool } from "@/types/content";
 
@@ -184,6 +189,9 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
         </div>
       </header>
 
+      {/* Dizin 2.0: Bilgisayarını Test Et, Ücretsiz Modelini Bul */}
+      <HardwareModelMatcher tools={tools} />
+
       {/* Araç Mimari Grid'i */}
       {filteredTools.length === 0 ? (
         <div className="p-16 text-center">
@@ -231,6 +239,11 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
                       {tool.isOpenWeights && (
                         <span className="border border-[var(--grid-line)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">
                           Açık Ağırlık
+                        </span>
+                      )}
+                      {tool.parametersLabel && (
+                        <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-[var(--text-primary)]">
+                          {tool.parametersLabel}
                         </span>
                       )}
                     </div>
@@ -288,6 +301,48 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
                       {tool.turkishNote}
                     </p>
                   </div>
+
+                  {/* Yerel Kurulum & Terminal Komut Kutusu (Açık Ağırlıklı Modeller) */}
+                  {(tool.ollamaCmd || tool.hfDownloadUrl || tool.minVramGb) && (
+                    <div className="mt-4 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                          <Cpu className="h-3 w-3 text-[var(--accent)]" />
+                          <span>
+                            {tool.minVramGb ? `Min ${tool.minVramGb} GB VRAM` : "Yerel Kurulum"}
+                            {tool.minRamGb ? ` • ${tool.minRamGb} GB RAM` : ""}
+                          </span>
+                        </span>
+                        {tool.hfDownloadUrl && (
+                          <a
+                            href={tool.hfDownloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>HF İndir ↗</span>
+                          </a>
+                        )}
+                      </div>
+
+                      {tool.ollamaCmd && (
+                        <div className="mt-2 flex items-center justify-between gap-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2.5 py-1.5">
+                          <span className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-[var(--text-primary)]">
+                            <Terminal className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                            <code className="truncate">{tool.ollamaCmd}</code>
+                          </span>
+                          <CopyButton
+                            text={tool.ollamaCmd}
+                            label="Kopyala"
+                            copiedLabel="Kopyalandı"
+                            size="sm"
+                            className="shrink-0 !px-2 !py-1 !text-[10px]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-4 flex flex-wrap gap-1.5">
                     {tool.categories.map((cat) => (

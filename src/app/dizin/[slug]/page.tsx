@@ -6,11 +6,15 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Compass,
+  Cpu,
+  Download,
   ExternalLink,
   Layers,
   Newspaper,
   Sparkles,
+  Terminal,
 } from "lucide-react";
+import { CopyButton } from "@/components/CopyButton";
 import {
   getPublishedToolBySlug,
   getPublishedTools,
@@ -259,6 +263,16 @@ export default async function DizinDetailPage({ params }: PageProps) {
                 <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   {tool.isOpenWeights ? "Açık Ağırlık" : "Bulut API / Web"}
                 </span>
+                {tool.parametersLabel && (
+                  <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                    {tool.parametersLabel}
+                  </span>
+                )}
+                {tool.minVramGb && (
+                  <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                    Min {tool.minVramGb} GB VRAM
+                  </span>
+                )}
                 <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
                   {tool.categories.length} Kategori
                 </span>
@@ -284,6 +298,81 @@ export default async function DizinDetailPage({ params }: PageProps) {
             </div>
           </aside>
         </header>
+
+        {/* Açık Ağırlıklı Yerel Kurulum & Donanım Kutusu */}
+        {(tool.ollamaCmd || tool.hfDownloadUrl || tool.minVramGb) && (
+          <section className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] bg-[var(--bg-surface)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+            <div className="p-6 sm:p-8 lg:col-span-5">
+              <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                <Cpu className="h-3.5 w-3.5" />
+                <span>YEREL DONANIM GEREKSİNİMİ</span>
+              </div>
+              <h2 className="mt-2 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                Kendi Bilgisayarında Ücretsiz Çalıştır
+              </h2>
+              <div className="mt-4 flex flex-wrap gap-2.5 font-mono text-xs">
+                {tool.parametersLabel && (
+                  <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-1.5 font-semibold text-[var(--text-primary)]">
+                    Parametre: {tool.parametersLabel}
+                  </span>
+                )}
+                {tool.minVramGb && (
+                  <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-1.5 font-semibold text-[var(--accent)]">
+                    Min VRAM: {tool.minVramGb} GB
+                  </span>
+                )}
+                {tool.minRamGb && (
+                  <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[var(--text-secondary)]">
+                    Önerilen RAM: {tool.minRamGb} GB
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-center gap-4 p-6 sm:p-8 lg:col-span-7">
+              {tool.ollamaCmd && (
+                <div>
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+                    TEK KOMUTLA OLLAMA KURULUMU
+                  </span>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-2.5 font-mono text-sm text-[var(--text-primary)]">
+                      <Terminal className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <code className="truncate">{tool.ollamaCmd}</code>
+                    </div>
+                    <CopyButton
+                      text={tool.ollamaCmd}
+                      label="Komutu Kopyala"
+                      copiedLabel="Kopyalandı"
+                      variant="solid"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                {tool.hfDownloadUrl && (
+                  <a
+                    href={tool.hfDownloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-[2px] border border-[var(--text-primary)] bg-[var(--text-primary)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-white transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Hugging Face İndir ↗</span>
+                  </a>
+                )}
+                <Link
+                  href="/dizin#donanim-testi"
+                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                >
+                  <span>Bilgisayarımı Test Et</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Kullanım Özeti & Değerlendirme */}
         <section className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] md:grid-cols-3 md:divide-x md:divide-y-0">

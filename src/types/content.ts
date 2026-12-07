@@ -145,6 +145,11 @@ export interface AiTool {
   url: string;
   featuredOnHome?: boolean;
   isOpenWeights?: boolean;
+  minVramGb?: number | null;
+  minRamGb?: number | null;
+  parametersLabel?: string | null;
+  ollamaCmd?: string | null;
+  hfDownloadUrl?: string | null;
   updatedAt: string;
 }
 

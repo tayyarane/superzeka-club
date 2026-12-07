@@ -793,6 +793,12 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
     : "Freemium";
   const { dateLabel } = formatTurkishDate(row.updated_at ?? row.created_at);
 
+  const rawMinVram = Number(row.min_vram_gb ?? row.minVramGb);
+  const rawMinRam = Number(row.min_ram_gb ?? row.minRamGb);
+  const parametersLabel = asString(row.parameters_label ?? row.parametersLabel).trim() || null;
+  const ollamaCmd = asString(row.ollama_cmd ?? row.ollamaCmd).trim() || null;
+  const hfDownloadUrl = asString(row.hf_download_url ?? row.hfDownloadUrl).trim() || null;
+
   return {
     id,
     slug: asString(row.slug, name.toLowerCase().replace(/[^a-z0-9]+/g, "-")),
@@ -815,6 +821,11 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
     url: asString(row.url, "https://superzeka.club"),
     featuredOnHome: Boolean(row.featured_on_home ?? row.featuredOnHome ?? index < 3),
     isOpenWeights: Boolean(row.is_open_weights ?? row.isOpenWeights),
+    minVramGb: Number.isFinite(rawMinVram) && rawMinVram > 0 ? Math.round(rawMinVram) : null,
+    minRamGb: Number.isFinite(rawMinRam) && rawMinRam > 0 ? Math.round(rawMinRam) : null,
+    parametersLabel,
+    ollamaCmd,
+    hfDownloadUrl,
     updatedAt: dateLabel,
   };
 }
