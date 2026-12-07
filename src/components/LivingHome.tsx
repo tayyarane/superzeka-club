@@ -77,11 +77,11 @@ export function LivingHome({
     .filter((a) => Boolean(a.agentMeta.xSummary?.trim()))
     .slice(0, 4);
 
-  const featuredTools = (
-    tools.filter((t) => t.featuredOnHome).length >= 3
-      ? tools.filter((t) => t.featuredOnHome)
-      : tools
-  ).slice(0, 3);
+  // Sol sütun (03 / Dizin Endeksi: 5 araç) ve sağ sütun (04 / Sosyal Nabız: 3-4 kart) görsel yüksekliğini dengele
+  const featuredTools = [
+    ...tools.filter((t) => t.featuredOnHome),
+    ...tools.filter((t) => !t.featuredOnHome),
+  ].slice(0, 5);
 
   const isHeroManifesto = Boolean(
     heroArticle &&
@@ -407,8 +407,8 @@ export function LivingHome({
               {featuredTools.map((tool, idx) => (
                 <Link
                   key={tool.id}
-                  href="/dizin"
-                  className="arch-cell group flex items-center justify-between gap-4 px-5 py-5 sm:px-7"
+                  href={`/dizin/${tool.slug}`}
+                  className="arch-cell group flex items-center justify-between gap-4 px-5 py-4.5 sm:px-7"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2.5">

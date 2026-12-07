@@ -584,19 +584,19 @@ interface ParsedPageResult {
   media: PrimaryMediaAsset[];
 }
 
-async function fetchAndParsePage(
-  rawUrl: string,
+function extractArxivPaperId(rawUrl: string): string | null {
+  const match = rawUrl
+    .trim()
+    .match(/^https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d+(?:v\d+)?)(?:\.pdf)?(?:[/?#].*)?$/i);
+  return match?.[1] ?? null;
+}
+
+async function fetchSingleHtmlPage(
+  targetUrl: string,
   sourceLabelHint: string | undefined,
-  filteredGarbageUrls: string[]
+  filteredGarbageUrls: string[],
+  arxivHtmlPaperId?: string
 ): Promise<ParsedPageResult | null> {
-  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
-  let targetUrl = rawUrl.trim();
-  const arxivPdfMatch = targetUrl.match(
-    /^https?:\/\/arxiv\.org\/pdf\/(\d{4}\.\d+(?:v\d+)?)(?:\.pdf)?/i
-  );
-  if (arxivPdfMatch) {
-    targetUrl = `https://arxiv.org/abs/${arxivPdfMatch[1]}`;
-  }
   if (isGarbageOrPaywallUrl(targetUrl)) {
     filteredGarbageUrls.push(targetUrl);
     return null;
@@ -636,7 +636,16 @@ async function fetchAndParsePage(
 
     const { document } = parseHTML(html);
     const pageHost = extractHostname(finalUrl);
-    const sourceName = sourceLabelHint?.trim() || pageHost || "Resmi Kaynak";
+    const sourceName =
+      arxivHtmlPaperId
+        ? `arXiv:${arxivHtmlPaperId}`
+        : sourceLabelHint?.trim() || pageHost || "Resmi Kaynak";
+
+    // arXiv HTML5 sayfalarında görece figür yolları (`x1.png`, `extracted/...`) için
+    // mutlaka `https://arxiv.org/html/<id>/` (sonunda slash) temel URL'si kullanılır!
+    const mediaResolveBase = arxivHtmlPaperId
+      ? `https://arxiv.org/html/${arxivHtmlPaperId}/`
+      : finalUrl;
 
     // 1) Paywallsız birincil proje linklerini ayıkla
     const linkMap = new Map<string, PrimaryLink & { priority: number }>();
@@ -644,7 +653,7 @@ async function fetchAndParsePage(
 
     for (const anchor of anchors) {
       const href = anchor.getAttribute("href") ?? "";
-      const absUrl = resolveAbsoluteUrl(href, finalUrl);
+      const absUrl = resolveAbsoluteUrl(href, mediaResolveBase);
       if (!absUrl || absUrl === finalUrl) continue;
       if (isGarbageOrPaywallUrl(absUrl)) continue;
 
@@ -677,6 +686,7 @@ async function fetchAndParsePage(
     // 2) Resmi medya çıkarımı — YALNIZCA birincil kaynak sayfalarından (3. parti basın ASLA değil)
     const media: PrimaryMediaAsset[] = [];
     const seenImgUrls = new Set<string>();
+    const maxMediaCandidates = arxivHtmlPaperId ? 6 : 4;
 
     if (!isThirdPartyPressUrl(finalUrl)) {
       const addMediaCandidate = (
@@ -685,7 +695,7 @@ async function fetchAndParsePage(
         isOfficialHero: boolean
       ) => {
         if (!rawImg) return;
-        const absImg = resolveAbsoluteUrl(rawImg, finalUrl);
+        const absImg = resolveAbsoluteUrl(rawImg, mediaResolveBase);
         if (!absImg || seenImgUrls.has(absImg)) return;
         if (!isPrimaryMediaAllowedPage(finalUrl, absImg)) return;
         seenImgUrls.add(absImg);
@@ -710,36 +720,44 @@ async function fetchAndParsePage(
 
       if (
         ogImage &&
+        !arxivHtmlPaperId &&
         !/opengraph\.githubassets\.com/i.test(ogImage) &&
         !/arxiv\.org\/static/i.test(ogImage)
       ) {
         addMediaCandidate(ogImage, `${ogTitle} — Resmi Lansman Görseli`, true);
       }
 
-      const imgNodes = Array.from(
-        document.querySelectorAll("article img, main img, figure img, .markdown-body img")
-      ).slice(0, 25);
+      const imgSelector = arxivHtmlPaperId
+        ? "figure img, .ltx_figure img, .ltx_table img"
+        : "article img, main img, figure img, .markdown-body img";
+      const imgNodes = Array.from(document.querySelectorAll(imgSelector)).slice(0, 30);
 
       for (const img of imgNodes) {
-        if (media.length >= 4) break;
+        if (media.length >= maxMediaCandidates) break;
         const src =
           img.getAttribute("src") ??
           img.getAttribute("data-src") ??
           img.getAttribute("data-original");
         if (!src) continue;
 
+        const imgClass = (img.getAttribute("class") ?? "").toLowerCase();
+        if (imgClass.includes("ltx_math") || imgClass.includes("ltx_equation")) continue;
+
         const w = Number(img.getAttribute("width") ?? 0);
         const h = Number(img.getAttribute("height") ?? 0);
-        if ((w > 0 && w < 380) || (h > 0 && h < 200)) continue;
+        if ((w > 0 && w < 260) || (h > 0 && h < 140)) continue;
 
         const figure = img.closest("figure");
         const figCaption =
-          figure?.querySelector("figcaption")?.textContent ??
+          figure?.querySelector("figcaption, .ltx_caption")?.textContent ??
           img.getAttribute("alt") ??
           "";
         addMediaCandidate(
           src,
-          figCaption || `${sourceName} teknik grafik / görsel`,
+          figCaption ||
+            (arxivHtmlPaperId
+              ? `${sourceName} bilimsel şema / grafik`
+              : `${sourceName} teknik grafik / görsel`),
           media.length === 0
         );
       }
@@ -778,6 +796,35 @@ async function fetchAndParsePage(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchAndParsePage(
+  rawUrl: string,
+  sourceLabelHint: string | undefined,
+  filteredGarbageUrls: string[]
+): Promise<ParsedPageResult | null> {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+  const trimmedUrl = rawUrl.trim();
+  const arxivId = extractArxivPaperId(trimmedUrl);
+
+  // arXiv makalelerinde önce HTML5 tam metin + bilimsel figür sürümünü (`arxiv.org/html/<id>`) dene;
+  // 404/timeout/hata olursa otomatik olarak `/abs/<id>` özet sayfasına düş.
+  if (arxivId) {
+    const htmlUrl = `https://arxiv.org/html/${arxivId}`;
+    const htmlParsed = await fetchSingleHtmlPage(
+      htmlUrl,
+      sourceLabelHint,
+      filteredGarbageUrls,
+      arxivId
+    );
+    if (htmlParsed && htmlParsed.text.length >= 600) {
+      return htmlParsed;
+    }
+    const absUrl = `https://arxiv.org/abs/${arxivId}`;
+    return fetchSingleHtmlPage(absUrl, sourceLabelHint, filteredGarbageUrls);
+  }
+
+  return fetchSingleHtmlPage(trimmedUrl, sourceLabelHint, filteredGarbageUrls);
 }
 
 interface GeminiGroundingApiResponse {

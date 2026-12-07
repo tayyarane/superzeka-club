@@ -232,11 +232,11 @@ export default async function DizinDetailPage({ params }: PageProps) {
             </div>
           </div>
 
-          {/* Sağ 4 Sütun: Türkçe Performans & Özet Metrik Kutusu */}
+          {/* Sağ 4 Sütun: Yalnızca Puan + Hızlı Rozetler & Aksiyonlar (Tekrarsız) */}
           <aside className="flex flex-col justify-between bg-[var(--bg-surface)] p-6 sm:p-8 lg:col-span-4">
             <div>
               <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                EDİTORYAL TÜRKÇE TESTİ
+                EDİTORYAL TÜRKÇE PUANI
               </span>
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="font-display text-5xl font-bold tracking-[-0.04em] text-[var(--text-primary)]">
@@ -252,29 +252,35 @@ export default async function DizinDetailPage({ params }: PageProps) {
                 />
               </div>
 
-              <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
-                {tool.turkishNote}
-              </p>
+              <div className="mt-5 flex flex-wrap gap-2">
+                <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+                  {tool.pricing}
+                </span>
+                <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  {tool.isOpenWeights ? "Açık Ağırlık" : "Bulut API / Web"}
+                </span>
+                <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                  {tool.categories.length} Kategori
+                </span>
+              </div>
             </div>
 
-            <div className="mt-6 space-y-4 border-t border-[var(--grid-line)] pt-5">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                  FİYATLANDIRMA DETAYI
-                </p>
-                <p className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                  {tool.pricingDetail}
-                </p>
-              </div>
-
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
-                  EN İYİ KULLANIM ALANI
-                </p>
-                <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">
-                  {tool.bestFor}
-                </p>
-              </div>
+            <div className="mt-6 space-y-2.5 border-t border-[var(--grid-line)] pt-5">
+              <a
+                href={tool.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-[2px] bg-[var(--accent)] px-4 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-white hover:bg-[var(--accent-hover)] transition-colors"
+              >
+                <span>Aracı Hemen Dene</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+              <Link
+                href="/dizin"
+                className="flex w-full items-center justify-center gap-2 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:border-[var(--text-primary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <span>Tüm Dizin ({allTools.length})</span>
+              </Link>
             </div>
           </aside>
         </header>

@@ -13,10 +13,11 @@ interface SplitHeadlinesProps {
 
 export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps) {
   const list = articles;
-  const [activeId, setActiveId] = useState<string>(list[0]?.id ?? "");
-  if (list.length === 0) return null;
+  const visibleList = list.slice(0, 10);
+  const [activeId, setActiveId] = useState<string>(visibleList[0]?.id ?? "");
+  if (visibleList.length === 0) return null;
   const activeArticle =
-    list.find((a) => a.id === activeId) ?? list[0];
+    visibleList.find((a) => a.id === activeId) ?? visibleList[0];
 
   return (
     <section className="border-b border-[var(--grid-line)]">
@@ -139,9 +140,10 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
           </div>
         </div>
 
-        {/* Sağ: İnce Çizgilerle Ayrılmış Etkileşimli Haber Dizini */}
-        <div className="divide-y divide-[var(--grid-line)] lg:col-span-7">
-          {list.map((article, idx) => {
+        {/* Sağ: İnce Çizgilerle Ayrılmış Etkileşimli Haber Dizini (En Güncel 10 Haber) */}
+        <div className="flex flex-col justify-between lg:col-span-7">
+          <div className="divide-y divide-[var(--grid-line)]">
+            {visibleList.map((article, idx) => {
             const isActive = article.id === activeArticle.id;
             const indexNumber = String(idx + 1).padStart(2, "0");
 
@@ -229,6 +231,15 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
               </Link>
             );
           })}
+          </div>
+
+          <Link
+            href="/nabiz"
+            className="flex items-center justify-between border-t border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-4 sm:px-8 font-mono text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-primary)] hover:bg-[var(--text-primary)] hover:text-[var(--bg-canvas)] transition-colors"
+          >
+            <span>Tüm Nabız Akışını Gör ({list.length}) →</span>
+            <ArrowRight className="h-4 w-4 text-[var(--accent)]" />
+          </Link>
         </div>
       </div>
     </section>

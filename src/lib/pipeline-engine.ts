@@ -74,7 +74,13 @@ export function detectForbiddenCliches(text: string): string[] {
 // ----------------------------------------------------------------------------
 export const DESK_VOICE_PROFILES: Record<
   BeatKey,
-  { persona: string; checklist: string; signatureRule: string }
+  {
+    persona: string;
+    checklist: string;
+    signatureRule: string;
+    goodExample: string;
+    badExample: string;
+  }
 > = {
   models_code: {
     persona:
@@ -83,6 +89,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Bu gerçek bir mimari kırılma mı, yoksa daha fazla işlem gücüyle şişirilmiş bir ölçekleme mi? Eval sızıntısı (contamination) veya gizli çıkarım maliyeti nerede?",
     signatureRule:
       "Geliştiriciye/mühendise doğrudan maliyet, açık/kapalı lisans veya üretim ortamı uyumluluğu hükmü vermeden yazıyı bitirme.",
+    goodExample:
+      "FP4 nicemleme artık tek bir 24 GB kartta 70B sınıfı modeli saniyede 42 tokenla koşturuyor; asıl sürpriz hız değil, kod testlerindeki kaybın %1,2'de kalması.",
+    badExample:
+      "X, Y şirketi tarafından geliştirilen ve yazılım geliştiriciler için tasarlanmış yeni nesil bir yapay zeka dil modelidir.",
   },
   media_prod: {
     persona:
@@ -91,6 +101,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Bu tek seferlik şov demosu mu, yoksa karakter/ışık/kurgu tutarlılığı ve ince ayar kontrolü veren gerçek bir üretim aracı mı? Ticari telif riski kimin sırtında kalıyor?",
     signatureRule:
       "Yaratıcı iş akışında kazandırılan somut adımı ve tutarlılık/telif açığını yan yana koymadan yazıyı bitirme.",
+    goodExample:
+      "Reklam kurgucularının üç saatlik maskeleme işini 90 saniyeye indiren güncelleme, kamera açısı değiştiğinde yüz tutarlılığını hâlâ 4. saniyede bozuyor.",
+    badExample:
+      "Yeni video üretim aracı, yaratıcı sektörler için geliştirilen yapay zeka destekli bir medya platformudur.",
   },
   science_edu: {
     persona:
@@ -99,6 +113,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Çalışma hakemli dergide mi yayımlandı yoksa ön-baskı (preprint) mı? Deney tasarımı, örneklem ve kontrol grubu sağlam mı? Laboratuvar dışı gerçek dünyada tekrarlanabilir mi?",
     signatureRule:
       "Çalışmanın deneysel kısıtlarını ve hakem/tekrarlanabilirlik durumunu açıkça belirtmeden yazıyı kapatma.",
+    goodExample:
+      "Üç yıl boyunca laboratuvarda kristalleştirilemeyen enzim ailesi 14 saatte katlandı; ancak sonuçlar henüz hakem sürecinden geçmemiş bir ön-baskıya ve 112 örneklik dar sete dayanıyor.",
+    badExample:
+      "Bu bilimsel çalışma, araştırmacılar tarafından sağlık alanında kullanılmak üzere geliştirilen yapay zeka tabanlı bir sistemdir.",
   },
   economy_eco: {
     persona:
@@ -107,6 +125,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Bu hamlenin birim ekonomisi (unit economics) tutuyor mu? Dağıtım kanalı ve rekabet hendeği (moat) kimin elinde? Müşteri yarın rakibe geçse gerçekte ne kaybeder?",
     signatureRule:
       "Etkilenen somut rakibi, fiyatlama baskısını veya gelir mekanizmasını adını koyarak yazmadan makaleyi bitirme.",
+    goodExample:
+      "Token fiyatını bir gecede %60 kıran hamle, küçük API aracılarının brüt marjını sıfırlarken kurumsal sözleşmeleri yeniden bulut devlerinin eline topluyor.",
+    badExample:
+      "X girişimi, şirketlerin yapay zeka süreçlerini yönetmesi için kurulan ve yeni yatırım alan bir teknoloji şirketidir.",
   },
   hardware_robotics: {
     persona:
@@ -115,6 +137,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Bunu gerçek dünyada çalıştıracak elektrik, VRAM, soğutma, aktüatör ve tedarik zinciri nerede? Kağıt üstündeki TOPS veya laboratuvar videosu gerçek saha yükünde ne veriyor?",
     signatureRule:
       "Donanım, enerji, saha dayanıklılığı veya tedarik zinciri darboğazına dokunmadan yazıyı bitirme.",
+    goodExample:
+      "Depoda 18 kiloluk koliyi devirmeden kaldıran kol demoda kusursuz görünüyor; fakat 1,4 kW anlık çekişle pil paketi gerçek vardiyanın ancak 75 dakikasına dayanıyor.",
+    badExample:
+      "Yeni nesil insansı robot, fabrikalarda görev almak üzere tasarlanmış yapay zeka destekli bir donanım ürünüdür.",
   },
   policy_society: {
     persona:
@@ -123,6 +149,10 @@ export const DESK_VOICE_PROFILES: Record<
       "Bu kuralın gerçek yaptırımı ve açık kapısı ne? Güvenlik vaadi gönüllü şirket beyanı mı yoksa bağlayıcı dış denetim mi? Hukuki veya toplumsal emsal en çok kimi etkiler?",
     signatureRule:
       "İddia edilen kural/vaat ile uygulamadaki fiili boşluğu (gri alanı) yan yana koymadan yazıyı kapatma.",
+    goodExample:
+      "Yürürlüğe giren eğitim verisi şeffaflık şartı yayıncılara dava zemini açsa da açık ağırlıklı modeller için tanımlanan istisna fiiliyatta dev laboratuvarlara geniş bir kaçış koridoru bırakıyor.",
+    badExample:
+      "Yeni düzenleme, yapay zeka teknolojilerinin güvenli kullanımını sağlamak amacıyla hazırlanan bir yasal çerçevedir.",
   },
 };
 const STALE_PROCESSING_MS = 10 * 60 * 1000; // 10 dk+ zombi reaper eşiği
@@ -141,11 +171,12 @@ const ALLOWED_REPORTER_SLUGS = new Set([
 // ----------------------------------------------------------------------------
 // Zorunlu Doğal Türkçe Editoryal Kalite Kalkanı (Muhabirler & Ece)
 // ----------------------------------------------------------------------------
-const NATURAL_TURKISH_QUALITY_SHIELD = `ZORUNLU EDİTORYAL KALİTE KALKANI:
+export const NATURAL_TURKISH_QUALITY_SHIELD = `ZORUNLU EDİTORYAL KALİTE KALKANI:
 1. DOĞRUDAN KAYNAĞA DAYANMA: Verilen tam metin ve kaynak özetlerindeki gerçek rakamları, benchmark skorlarını, fiyat/maliyet verilerini ve somut teknik detayları kullan. Kaynakta geçmeyen hiçbir rakamı, özelliği veya iddiayı ASLA uydurma.
 2. SIFIR ÇEVİRİ TÜRKÇESİ — KESİN YASAKLI KALIPLAR: İngilizce Silikon Vadisi jargonunu birebir Türkçeye çevirme. Şu ifadeleri HİÇBİR YERDE kullanma: "form faktörü", "dağıtım gücü", "oyun değiştirici", "devrim niteliğinde", "paradigma kayması", "yeni bir çağ başlatıyor", "yapay zeka dünyasında heyecan verici", "hızla değişen dünyada", "çığır açan", "sonuç olarak", "özetlemek gerekirse".
 3. BAŞLIK KLİŞE KALKANI (KESİN YASAK): Makale başlığında ("title") şu boş kalıpları ASLA kullanma: "Yeni Bir Dönem", "... Dönemi", "Dönem Başlıyor", "Çığır Açan". Başlık somut gelişmeyi, gerçek sayıyı, ürün/model adını veya tekniği doğrudan söylesin.
-4. DOĞAL VE KESKİN RİTİM: Kısa, net, tek nefeste okunan modern Türkçe kur. Dolgu giriş cümlelerini at; hem Sade Anlatım'da hem Derin Analiz'de ilk cümleden doğrudan olaya, kanıta ve gerçek etkisine gir.`;
+4. DOĞAL VE KESKİN RİTİM: Kısa, net, tek nefeste okunan modern Türkçe kur. Dolgu giriş cümlelerini at; hem Sade Anlatım'da hem Derin Analiz'de ilk cümleden doğrudan olaya, kanıta ve gerçek etkisine gir.
+5. SÖZLÜK TANIMI & BASIN BÜLTENİ YASAĞI: İlk cümlede ASLA "X, Y tarafından geliştirilen bir Z sistemidir" gibi ansiklopedi/basın bülteni tanımı yapma. İlk cümleden doğrudan somut gerilime, gerçek etkiye veya sahneye gir.`;
 
 // ----------------------------------------------------------------------------
 // Zod Doğrulama Şemaları (AI Router v2)
@@ -1738,6 +1769,8 @@ MASA MUHABİRİ KİMLİĞİN, SORGULAMA EKSENİN VE İMZA KURALIN:
 - Kimlik: ${voiceProfile.persona}
 - Zorunlu Sorgulama Ekseni: ${voiceProfile.checklist}
 - İmza Kuralı: ${voiceProfile.signatureRule}
+- Böyle yazarım (Örnek): "${voiceProfile.goodExample}"
+- Böyle ASLA yazmam: "${voiceProfile.badExample}"
 - KİLİT KURAL: Kerem'in 5 Kutulu Kilitli Dossier'ı ve aşağıdaki birincil kaynak metni dışından TEK BİR sayı, tarih, fiyat veya olgusal iddia ASLA ekleme!
 
 HABER BRİFİNGİ:

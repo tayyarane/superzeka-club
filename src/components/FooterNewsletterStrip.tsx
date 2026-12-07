@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Check, Loader2 } from "lucide-react";
 
 const STORAGE_JOINED_KEY = "superzeka-z-raporu-joined";
@@ -12,6 +13,7 @@ type SubmitState =
   | { kind: "error"; message: string };
 
 export function FooterNewsletterStrip() {
+  const pathname = usePathname();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>({ kind: "idle" });
   const [highlighted, setHighlighted] = useState(false);
@@ -86,6 +88,11 @@ export function FooterNewsletterStrip() {
       });
     }
   };
+
+  // Ana sayfada (/) LivingHome zaten WeeklyZReportBox gösterdiği için çift bülten kutusunu gizle
+  if (pathname === "/") {
+    return null;
+  }
 
   return (
     <section

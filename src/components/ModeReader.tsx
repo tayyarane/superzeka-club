@@ -52,6 +52,7 @@ interface ModeReaderProps {
   spark: AgentSpark;
   topBanner?: React.ReactNode;
   isContinuation?: boolean;
+  isWorkshop?: boolean;
 }
 
 function normalizeCompare(val: string): string {
@@ -347,7 +348,9 @@ export function ModeReader({
   spark,
   topBanner,
   isContinuation = false,
+  isWorkshop,
 }: ModeReaderProps) {
+  const isWorkshopMode = typeof isWorkshop === "boolean" ? isWorkshop : backHref === "/atolye";
   const hasTechSummary = Boolean(
     technical.executiveSummary && technical.executiveSummary.trim().length > 0
   );
@@ -665,7 +668,9 @@ export function ModeReader({
                     {hasOneLiner && (
                       <div>
                         <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                          01 / Tek Cümlede Ne Oldu?
+                          {isWorkshopMode
+                            ? "01 / Bu Rehberle Ne Kuracaksın?"
+                            : "01 / Tek Cümlede Ne Oldu?"}
                         </p>
                         <p className="mt-2.5 font-display text-xl font-bold leading-snug text-[var(--text-primary)]">
                           {cleanOneLiner}
@@ -953,10 +958,20 @@ export function ModeReader({
 
               <p className="mt-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                 {agentMeta.compiledBy} tarafından{" "}
-                <strong className="text-[var(--text-primary)]">
-                  {agentMeta.sourceCount} bağımsız kaynaktan
-                </strong>{" "}
-                çapraz kontrol edildi ({sanitizePublicVerifiedAt(agentMeta.verifiedAt)}).
+                {agentMeta.sourceCount <= 1 ? (
+                  <>
+                    <strong className="text-[var(--text-primary)]">birincil kaynaktan</strong>{" "}
+                    doğrulandı
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-[var(--text-primary)]">
+                      {agentMeta.sourceCount} bağımsız kaynaktan
+                    </strong>{" "}
+                    çapraz kontrol edildi
+                  </>
+                )}{" "}
+                ({sanitizePublicVerifiedAt(agentMeta.verifiedAt)}).
               </p>
 
               <ul className="mt-4 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)]">

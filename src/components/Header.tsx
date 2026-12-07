@@ -24,13 +24,7 @@ export function Header() {
 
   const handleJoinClick = () => {
     setMobileMenuOpen(false);
-    const target = document.getElementById("haftalik-z-raporu");
-    if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      window.dispatchEvent(new CustomEvent("superzeka:focus-newsletter"));
-    } else {
-      setJoinModalOpen(true);
-    }
+    setJoinModalOpen(true);
   };
 
   const isActive = (href: string) =>

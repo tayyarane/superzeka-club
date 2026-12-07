@@ -188,6 +188,7 @@ export default async function AtolyeDetailPage({ params }: PageProps) {
         simple={guide.simple}
         technical={guide.technical}
         spark={guide.spark}
+        isWorkshop
       />
     </>
   );

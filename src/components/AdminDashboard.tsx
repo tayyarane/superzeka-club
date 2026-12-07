@@ -223,9 +223,15 @@ export function AdminDashboard({
   const [artSourceName, setArtSourceName] = useState("");
   const [artSourceUrl, setArtSourceUrl] = useState("");
   const [artCoverImage, setArtCoverImage] = useState("/images/editorial-edge.jpg");
+  const [artCoverBroken, setArtCoverBroken] = useState(false);
   const [artStatus, setArtStatus] = useState<"draft" | "published">("draft");
   const [artDistribution, setArtDistribution] = useState<ArticleDistribution | null>(null);
   const [savingArticle, setSavingArticle] = useState(false);
+
+  // GYY Direktifli Revize Masası State
+  const [reviseDirective, setReviseDirective] = useState("");
+  const [reviseSaveAsRule, setReviseSaveAsRule] = useState(false);
+  const [revisingArticle, setRevisingArticle] = useState(false);
 
   // Araç Formu State
   const [toolFormOpen, setToolFormOpen] = useState(false);
@@ -430,8 +436,11 @@ export function AdminDashboard({
     setArtSourceName("");
     setArtSourceUrl("");
     setArtCoverImage("/images/editorial-edge.jpg");
+    setArtCoverBroken(false);
     setArtStatus("draft");
     setArtDistribution(null);
+    setReviseDirective("");
+    setReviseSaveAsRule(false);
     setArticleFormOpen(true);
   };
 
@@ -452,11 +461,74 @@ export function AdminDashboard({
     setArtSourceName(a.source_name ?? a.agent_meta?.compiledBy ?? "");
     setArtSourceUrl(a.source_url ?? "");
     setArtCoverImage(
-      a.cover_image_url ?? a.cover_image ?? "/images/editorial-edge.jpg"
+      a.cover_image ?? a.cover_image_url ?? "/images/editorial-edge.jpg"
     );
+    setArtCoverBroken(false);
     setArtStatus(a.status === "published" ? "published" : "draft");
     setArtDistribution(a.distribution ?? a.agent_meta?.distribution ?? null);
+    setReviseDirective("");
+    setReviseSaveAsRule(false);
     setArticleFormOpen(true);
+  };
+
+  const handleReviseWithDirective = async () => {
+    if (!editingArticleId || revisingArticle) return;
+    const cleaned = reviseDirective.trim();
+    if (cleaned.length < 6) {
+      showToast("err", "Lütfen en az 6 karakterlik net bir GYY direktifi yazın.");
+      return;
+    }
+
+    setRevisingArticle(true);
+    try {
+      const res = await fetch("/api/admin/articles/revise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          articleId: editingArticleId,
+          directive: cleaned,
+          saveAsRule: reviseSaveAsRule,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        article?: RawArticle;
+        usedModel?: string;
+        reporterSlug?: string;
+        reResearched?: boolean;
+        ruleSaved?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.article) {
+        showToast("err", json.error ?? "Yayın masası revizyonu tamamlanamadı.");
+        return;
+      }
+
+      const updated = json.article;
+      setArtTitle(updated.title ?? artTitle);
+      setArtSummary(updated.summary ?? updated.subtitle ?? updated.simple?.tldr ?? artSummary);
+      setArtContent(extractArticleContent(updated));
+      setReviseDirective("");
+      setReviseSaveAsRule(false);
+      await loadAllData();
+
+      const extraNotes = [
+        json.usedModel ? `Model: ${json.usedModel}` : "",
+        json.reResearched ? "Kerem kaynağı yeniden taradı" : "",
+        json.ruleSaved ? `${json.reporterSlug ?? "yazar"} kalıcı kuralına eklendi` : "",
+      ]
+        .filter(Boolean)
+        .join(" • ");
+
+      showToast(
+        "ok",
+        `Yazı GYY direktifiyle revize edildi.${extraNotes ? ` (${extraNotes})` : ""}`
+      );
+    } catch {
+      showToast("err", "Revize isteği sırasında ağ hatası oluştu.");
+    } finally {
+      setRevisingArticle(false);
+    }
   };
 
   const handleSaveArticle = async (e: React.FormEvent) => {
@@ -1308,10 +1380,30 @@ export function AdminDashboard({
                   <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
                     Kapak Görseli
                   </label>
+                  <div className="mb-2.5 overflow-hidden border border-[var(--grid-line)] bg-[var(--bg-canvas)] aspect-video">
+                    {artCoverImage.trim() && !artCoverBroken ? (
+                      <img
+                        src={artCoverImage.trim()}
+                        alt={artTitle || "Canlı 16:9 kapak önizlemesi"}
+                        onError={() => setArtCoverBroken(true)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-4 text-center font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <span>16:9 Kapak Önizlemesi Yok / Yüklenemedi</span>
+                        <span className="text-[9px] opacity-75">
+                          Geçerli bir görsel URL&apos;si girin veya İpek ile üretin
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={artCoverImage}
-                    onChange={(e) => setArtCoverImage(e.target.value)}
+                    onChange={(e) => {
+                      setArtCoverImage(e.target.value);
+                      setArtCoverBroken(false);
+                    }}
                     placeholder="/images/editorial-edge.jpg veya https://..."
                     className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
                   />
@@ -1320,7 +1412,10 @@ export function AdminDashboard({
                       <button
                         key={preset.path}
                         type="button"
-                        onClick={() => setArtCoverImage(preset.path)}
+                        onClick={() => {
+                          setArtCoverImage(preset.path);
+                          setArtCoverBroken(false);
+                        }}
                         className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
                       >
                         {preset.label}
@@ -1329,6 +1424,68 @@ export function AdminDashboard({
                   </div>
                 </div>
               </div>
+
+              {/* GYY — Yayın Masasına Direktif Ver (Prompt ile Revize) */}
+              {editingArticleId && (
+                <div className="space-y-3 border border-[var(--accent)]/40 bg-[var(--bg-canvas)] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--grid-line)] pb-2.5">
+                    <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Yayın Masasına Direktif Ver (Prompt ile Revize)</span>
+                    </div>
+                    <span className="font-mono text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                      Claude Sonnet 5 • İlgili Masa Yazarı
+                    </span>
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    disabled={revisingArticle}
+                    value={reviseDirective}
+                    onChange={(e) => setReviseDirective(e.target.value)}
+                    placeholder='Örn: "Girişi basın bülteni gibi yazmışsınız, daha vurucu aç; arXiv şemasını Derin Analiz bölümüne ekle ve fiyat kıyaslamasını netleştir."'
+                    className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                  />
+
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        disabled={revisingArticle}
+                        checked={reviseSaveAsRule}
+                        onChange={(e) => setReviseSaveAsRule(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[var(--accent)]"
+                      />
+                      <span>
+                        Bu direktifi ilgili yazarın kalıcı{" "}
+                        <code className="font-mono text-[11px] text-[var(--text-primary)]">
+                          agent_rules
+                        </code>{" "}
+                        kuralı olarak da kaydet
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={revisingArticle || reviseDirective.trim().length < 6}
+                      onClick={() => void handleReviseWithDirective()}
+                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-[2px] bg-[var(--accent)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-white hover:bg-[var(--accent-hover)] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {revisingArticle ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Yayın Masası Revize Ediyor...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Yayın Masasına Gönder &amp; Revize Et</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Ece — Sosyal Medya & Bülten Dağıtım Kutusu */}
               {artDistribution &&
