@@ -650,9 +650,9 @@ async function generateTurkishModelCardWithGemini(params: {
     }
   };
 
-  // 1) Birincil: Gemini Direct (`ai-router.ts` ile birebir aynı x-goog-api-key formatı: gemini-2.5-flash -> gemini-2.0-flash)
+  // 1) Birincil: Gemini Direct (`gemini-3.5-flash-lite`, x-goog-api-key formatı)
   if (geminiKey) {
-    const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    const geminiModels = ["gemini-3.5-flash-lite"];
     for (const modelName of geminiModels) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), GEMINI_CARD_TIMEOUT_MS);

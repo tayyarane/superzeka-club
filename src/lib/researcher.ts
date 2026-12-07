@@ -1062,8 +1062,7 @@ function compactReasonSlug(raw: string): string {
 
 /**
  * Kerem Canlı Web Taraması — Gemini Google Search Grounding (`tools: [{ google_search: {} }]`).
- * Geçerli kararlı modeller: `gemini-2.5-flash` (birincil) -> `gemini-2.0-flash` (yedek).
- * Var olmayan `gemini-3.5-*` model adları kesinlikle kullanılmaz.
+ * Güncel aktif Gemini 3.x modelleri: `gemini-3.6-flash` (birincil) -> `gemini-3.5-flash-lite` (yedek).
  * Sonuç etiketi: `aktif` veya `hata:<http_status>:<kısa_sebep>`.
  */
 async function runGeminiWebGrounding(params: {
@@ -1105,13 +1104,15 @@ async function runGeminiWebGrounding(params: {
   }
 
   const customGroundingModel = await getEnv("AI_GROUNDING_MODEL");
+  const cleanCustom = customGroundingModel?.trim() || "";
+  const isRetiredGemini = /^(gemini-2\.5-flash|gemini-2\.0-flash)/i.test(cleanCustom);
   const modelCandidates = Array.from(
     new Set(
       [
-        customGroundingModel?.trim() || "",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-      ].filter((m) => m.length > 0 && !m.toLowerCase().startsWith("gemini-3.5-"))
+        cleanCustom && !isRetiredGemini ? cleanCustom : "",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+      ].filter((m) => m.length > 0)
     )
   );
 
@@ -1389,7 +1390,7 @@ function hasStrongNumericSignals(text: string): boolean {
  * Kerem — Saha & Belge Araştırma Şefi (`research_topic` motoru):
  * 1) Paywall / login / idp / <300 karakter çöp sayfaları eler.
  * 2) Kaynak HTML'den birincil proje linklerini çıkarıp en alakalı 2 birincil sayfayı 1-adım takip eder.
- * 3) Gerekirse Gemini Google Search Grounding (`gemini-2.5-flash` -> `gemini-2.0-flash`) çalıştırır
+ * 3) Gerekirse Gemini Google Search Grounding (`gemini-3.6-flash` -> `gemini-3.5-flash-lite`) çalıştırır
  *    ve sonucu `aktif` | `atlandi_birincil_yeterli` | `hata:<status>:<sebep>` olarak loglar.
  * 4) 5 Kutulu Kilitli Araştırma Dosyası (Dossier) çıkarır; `box2_verified_numbers` sayısal veri
  *    bulunamazsa açıkça `"VERİ YOK"` olarak kilitlenir.
