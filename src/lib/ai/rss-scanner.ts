@@ -1,3 +1,8 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { safeAdminUpdate } from "@/lib/admin-db";
+
+export const MAX_CONSECUTIVE_SOURCE_FAILURES = 7;
+
 export interface ScannedFeedItem {
   title: string;
   url: string;
@@ -26,8 +31,11 @@ export interface SourceRecord {
 
 export interface SourceHealthUpdate {
   id: string;
+  name?: string;
+  url?: string;
   ok: boolean;
   consecutive_failures: number;
+  should_deactivate: boolean;
 }
 
 const SOURCE_TIMEOUT_MS = 8_000;
@@ -480,10 +488,20 @@ export async function scanActiveSources(sources: SourceRecord[]): Promise<{
       if (!ok) failedCount += 1;
 
       if (source.id) {
+        const nextFailures = ok ? 0 : (source.consecutive_failures ?? 0) + 1;
+        const shouldDeactivate = !ok && nextFailures >= MAX_CONSECUTIVE_SOURCE_FAILURES;
+        if (shouldDeactivate) {
+          console.warn(
+            `[radar] Ölü/zombi RSS kaynağı otomatik pasifleştiriliyor (${nextFailures} ardışık hata): ${source.name} (${source.url})`
+          );
+        }
         healthUpdates.push({
           id: source.id,
+          name: source.name,
+          url: source.url,
           ok,
-          consecutive_failures: ok ? 0 : (source.consecutive_failures ?? 0) + 1,
+          consecutive_failures: nextFailures,
+          should_deactivate: shouldDeactivate,
         });
       }
 
@@ -501,5 +519,50 @@ export async function scanActiveSources(sources: SourceRecord[]): Promise<{
     scannedCount: sources.length,
     failedCount,
     healthUpdates,
+  };
+}
+
+/**
+ * Kaynak sağlık sayaçlarını (`last_scanned_at`, `consecutive_failures`) günceller.
+ * Üst üste `>= MAX_CONSECUTIVE_SOURCE_FAILURES` (7) kez hata veren ölü/zombi RSS kaynaklarını
+ * otomatik olarak `is_active: false` yaparak tarama yükünden düşer.
+ */
+export async function applySourceHealthUpdates(
+  supabase: SupabaseClient,
+  healthUpdates: SourceHealthUpdate[],
+  scannedAtIso = new Date().toISOString()
+): Promise<{
+  updatedCount: number;
+  deactivatedCount: number;
+  deactivatedNames: string[];
+}> {
+  if (healthUpdates.length === 0) {
+    return { updatedCount: 0, deactivatedCount: 0, deactivatedNames: [] };
+  }
+
+  const deactivatedNames: string[] = [];
+
+  await Promise.allSettled(
+    healthUpdates.map((upd) => {
+      const autoDeactivate =
+        upd.should_deactivate ||
+        (!upd.ok && upd.consecutive_failures >= MAX_CONSECUTIVE_SOURCE_FAILURES);
+
+      if (autoDeactivate) {
+        deactivatedNames.push(upd.name || upd.url || upd.id);
+      }
+
+      return safeAdminUpdate(supabase, "sources", upd.id, {
+        last_scanned_at: scannedAtIso,
+        consecutive_failures: upd.consecutive_failures,
+        ...(autoDeactivate ? { is_active: false } : {}),
+      });
+    })
+  );
+
+  return {
+    updatedCount: healthUpdates.length,
+    deactivatedCount: deactivatedNames.length,
+    deactivatedNames,
   };
 }

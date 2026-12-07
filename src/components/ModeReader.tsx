@@ -506,17 +506,17 @@ export function ModeReader({
 
           {/* Yazar İmzası (Byline) */}
           {author && (
-            <div className="mt-6 flex items-center gap-3.5 border-y border-[var(--grid-line)] py-3.5">
+            <div className="mt-6 flex items-center gap-4 border-y border-[var(--grid-line)] py-4">
               {author.avatarUrl ? (
                 <img
                   src={author.avatarUrl}
                   alt={author.name}
-                  className="h-10 w-10 shrink-0 rounded-full border border-[var(--grid-line-strong)] object-cover"
+                  className="h-14 w-14 shrink-0 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] object-cover object-top"
                 />
               ) : (
                 <span
                   aria-hidden="true"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-xs font-bold tracking-wider text-[var(--bg-canvas)]"
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[2px] border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-sm font-bold tracking-wider text-[var(--bg-canvas)]"
                 >
                   {getAuthorInitials(author.name)}
                 </span>

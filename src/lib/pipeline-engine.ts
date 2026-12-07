@@ -16,6 +16,7 @@ import {
   getInternalLinkCandidates,
 } from "@/lib/ai/memory";
 import {
+  applySourceHealthUpdates,
   scanActiveSources,
   type SourceRecord,
 } from "@/lib/ai/rss-scanner";
@@ -925,16 +926,17 @@ async function executeScanSources(supabase: SupabaseClient): Promise<StepOutcome
   const { items, scannedCount, failedCount, healthUpdates } =
     await scanActiveSources(sources);
 
-  // Kaynak sağlık sayaçlarını (last_scanned_at, consecutive_failures) non-blocking güncelle
-  const scannedAtIso = new Date().toISOString();
-  await Promise.allSettled(
-    healthUpdates.map((upd) =>
-      safeAdminUpdate(supabase, "sources", upd.id, {
-        last_scanned_at: scannedAtIso,
-        consecutive_failures: upd.consecutive_failures,
-      })
-    )
+  // Kaynak sağlık sayaçlarını güncelle; üst üste >= 7 hata veren ölü RSS kaynaklarını otomatik pasifleştir
+  const healthApply = await applySourceHealthUpdates(
+    supabase,
+    healthUpdates,
+    new Date().toISOString()
   );
+  if (healthApply.deactivatedCount > 0) {
+    console.warn(
+      `[radar] ${healthApply.deactivatedCount} ölü/zombi RSS kaynağı otomatik pasifleştirildi: ${healthApply.deactivatedNames.join(", ")}`
+    );
+  }
 
   // Mevcut `articles` tablosundaki URL ve başlıklarla mükerrer kontrolü
   const { data: existingRows } = await supabase

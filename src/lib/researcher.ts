@@ -1,7 +1,9 @@
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { cleanJsonPayload } from "@/lib/ai-router";
+import { BEAT_DESCRIPTORS, getBeatDescriptor } from "@/lib/editorial-desks";
 import { getEnv } from "@/lib/env";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export type PrimaryLinkKind =
   | "github"
@@ -575,6 +577,12 @@ function looksLikePaywallOrBotWall(text: string): boolean {
   return false;
 }
 
+export interface DiscoveredFeedCandidate {
+  url: string;
+  title: string;
+  sourceHost: string;
+}
+
 interface ParsedPageResult {
   url: string;
   finalUrl: string;
@@ -582,6 +590,159 @@ interface ParsedPageResult {
   text: string;
   links: Array<PrimaryLink & { priority: number }>;
   media: PrimaryMediaAsset[];
+  discoveredFeeds: DiscoveredFeedCandidate[];
+}
+
+const NOISY_DISCOVERED_FEED_PATTERNS = [
+  /\/comments?\/(feed|rss|atom)/i,
+  /\/feed\/comments?/i,
+  /comments?\.(xml|rss|atom)(\?|$)/i,
+  /\/commits?\/[^/]+\.atom(\?|$)/i,
+  /\/(issues|pulls|wiki|discussions)\.atom(\?|$)/i,
+  /\/oembed\b/i,
+];
+
+function extractDiscoveredFeedsFromDocument(
+  document: ReturnType<typeof parseHTML>["document"],
+  finalUrl: string,
+  pageTitleFallback: string
+): DiscoveredFeedCandidate[] {
+  if (isThirdPartyPressUrl(finalUrl)) return [];
+  const host = extractHostname(finalUrl);
+  if (!host || host === "arxiv.org" || host.endsWith(".arxiv.org")) return [];
+
+  const linkNodes = Array.from(
+    document.querySelectorAll('head link[rel~="alternate"], link[rel~="alternate"]')
+  );
+  const found: DiscoveredFeedCandidate[] = [];
+  const seen = new Set<string>();
+
+  for (const node of linkNodes) {
+    const typeAttr = (node.getAttribute("type") ?? "").trim().toLowerCase();
+    if (!/^application\/(rss|atom)\+xml\b/i.test(typeAttr)) continue;
+
+    const rawHref = (node.getAttribute("href") ?? "").trim();
+    if (!rawHref) continue;
+
+    const absFeedUrl = resolveAbsoluteUrl(rawHref, finalUrl);
+    if (!absFeedUrl) continue;
+    if (isThirdPartyPressUrl(absFeedUrl)) continue;
+    if (NOISY_DISCOVERED_FEED_PATTERNS.some((re) => re.test(absFeedUrl))) continue;
+
+    const dedupeKey = absFeedUrl.replace(/\/+$/, "").toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const rawTitle = (node.getAttribute("title") ?? "").replace(/\s+/g, " ").trim();
+    const cleanTitle =
+      rawTitle && !/^(rss|atom|feed|rss feed|atom feed)$/i.test(rawTitle)
+        ? rawTitle
+        : pageTitleFallback || host;
+
+    found.push({
+      url: absFeedUrl,
+      title: cleanTitle.slice(0, 120),
+      sourceHost: host,
+    });
+
+    if (found.length >= 2) break;
+  }
+
+  return found;
+}
+
+/**
+ * Kerem'in birincil şirket/proje sayfalarında keşfettiği RSS/Atom akışlarını
+ * `public.sources` tablosunda henüz yoksa `is_active: false` (Admin onayına hazır Aday Kaynak)
+ * olarak non-blocking kaydeder. Hata olursa araştırma akışını ASLA kesmez.
+ */
+async function registerDiscoveredCandidateSources(
+  feeds: DiscoveredFeedCandidate[],
+  beatHint?: string
+): Promise<void> {
+  if (feeds.length === 0) return;
+
+  try {
+    const dedupedMap = new Map<string, DiscoveredFeedCandidate>();
+    for (const feed of feeds) {
+      const key = feed.url.replace(/\/+$/, "").toLowerCase();
+      if (!dedupedMap.has(key)) {
+        dedupedMap.set(key, feed);
+      }
+      if (dedupedMap.size >= 3) break;
+    }
+
+    const candidates = Array.from(dedupedMap.values());
+    if (candidates.length === 0) return;
+
+    const supabase = await getSupabaseAdminClient();
+    if (!supabase) return;
+
+    const lookupVariants = Array.from(
+      new Set(
+        candidates.flatMap((c) => {
+          const noSlash = c.url.replace(/\/+$/, "");
+          return [c.url, noSlash, `${noSlash}/`];
+        })
+      )
+    );
+
+    const { data: existingRows, error: selectErr } = await supabase
+      .from("sources")
+      .select("url")
+      .in("url", lookupVariants);
+
+    if (selectErr) {
+      console.warn("[kerem/feed-discovery] sources kontrolü atlandı:", selectErr.message);
+      return;
+    }
+
+    const existingNormalized = new Set(
+      ((existingRows ?? []) as Array<{ url?: string }>)
+        .map((r) => (typeof r.url === "string" ? r.url.replace(/\/+$/, "").toLowerCase() : ""))
+        .filter(Boolean)
+    );
+
+    const beatInfo = getBeatDescriptor(beatHint) ?? BEAT_DESCRIPTORS.models_code;
+    const rowsToInsert = candidates
+      .filter((c) => !existingNormalized.has(c.url.replace(/\/+$/, "").toLowerCase()))
+      .map((c) => {
+        const isTier1 = isTier1PrimaryUrl(c.url);
+        return {
+          name: `${c.title} (Aday)`.slice(0, 120),
+          url: c.url,
+          beat: beatInfo.key,
+          desk: beatInfo.deskLabel,
+          tier: isTier1 ? 1 : 2,
+          weight: isTier1 ? 2.8 : 2.0,
+          source_type: "rss",
+          keyword_filter: false,
+          is_active: false,
+        };
+      });
+
+    if (rowsToInsert.length === 0) return;
+
+    const { error: insertErr } = await supabase
+      .from("sources")
+      .upsert(rowsToInsert, { onConflict: "url", ignoreDuplicates: true });
+
+    if (insertErr) {
+      console.warn("[kerem/feed-discovery] aday kaynak kaydı atlandı:", insertErr.message);
+      return;
+    }
+
+    console.log(
+      `[kerem/feed-discovery] ${rowsToInsert.length} yeni aday RSS/Atom kaynağı is_active=false olarak kaydedildi: ${rowsToInsert
+        .map((r) => r.url)
+        .join(", ")}`
+    );
+  } catch (err) {
+    console.warn(
+      "[kerem/feed-discovery] non-blocking hata:",
+      err instanceof Error ? err.message : err
+    );
+  }
 }
 
 function extractArxivPaperId(rawUrl: string): string | null {
@@ -763,6 +924,16 @@ async function fetchSingleHtmlPage(
       }
     }
 
+    // 2.5) Otomatik RSS/Atom Aday Kaynak Keşfi (3. parti basın dışındaki birincil sayfalardan)
+    const discoveredFeeds = arxivHtmlPaperId
+      ? []
+      : extractDiscoveredFeedsFromDocument(
+          document,
+          finalUrl,
+          (document.querySelector("title")?.textContent ?? "").replace(/\s+/g, " ").trim() ||
+            sourceName
+        );
+
     // 3) Readability ana metin (<300 krk veya paywall duvarı ise reddet)
     const reader = new Readability(document as unknown as Document);
     const article = reader.parse();
@@ -785,6 +956,7 @@ async function fetchSingleHtmlPage(
       text: bodyText,
       links: Array.from(linkMap.values()).sort((a, b) => b.priority - a.priority),
       media,
+      discoveredFeeds,
     };
   } catch (err) {
     console.warn(
@@ -1237,7 +1409,17 @@ export async function researchTopic(
   const excerptBlocks: string[] = [];
   const primaryLinkMap = new Map<string, PrimaryLink & { priority: number }>();
   const officialMediaMap = new Map<string, PrimaryMediaAsset>();
+  const discoveredFeedMap = new Map<string, DiscoveredFeedCandidate>();
   let youtubeDemoUrl: string | null = null;
+
+  const mergeDiscoveredFeeds = (feeds: DiscoveredFeedCandidate[]) => {
+    for (const feed of feeds) {
+      const key = feed.url.replace(/\/+$/, "").toLowerCase();
+      if (!discoveredFeedMap.has(key) && discoveredFeedMap.size < 4) {
+        discoveredFeedMap.set(key, feed);
+      }
+    }
+  };
 
   const mergeLinks = (links: Array<PrimaryLink & { priority: number }>) => {
     for (const link of links) {
@@ -1281,6 +1463,7 @@ export async function researchTopic(
     fetchedPrimaryUrls.push(page.finalUrl);
     mergeLinks(page.links);
     mergeMedia(page.media);
+    mergeDiscoveredFeeds(page.discoveredFeeds);
     if (!isThirdPartyPressUrl(page.finalUrl)) {
       const classified = classifyPrimaryLink(page.finalUrl);
       if (classified) {
@@ -1319,6 +1502,7 @@ export async function researchTopic(
     hopsRead += 1;
     fetchedPrimaryUrls.push(hopped.finalUrl);
     mergeMedia(hopped.media);
+    mergeDiscoveredFeeds(hopped.discoveredFeeds);
     mergeLinks(
       hopped.links.filter((l) =>
         ["github", "arxiv", "alphaxiv", "huggingface", "youtube"].includes(l.kind)
@@ -1403,6 +1587,7 @@ export async function researchTopic(
         if (officialPage) {
           fetchedPrimaryUrls.push(officialPage.finalUrl);
           mergeMedia(officialPage.media);
+          mergeDiscoveredFeeds(officialPage.discoveredFeeds);
           verifiedReadableExcerpt = [
             verifiedReadableExcerpt,
             `[GROUNDING RESMİ SAYFA: ${officialPage.finalUrl}]\n${officialPage.text.slice(0, 2200)}`,
@@ -1412,6 +1597,14 @@ export async function researchTopic(
         }
       }
     }
+  }
+
+  // Keşfedilen birincil RSS/Atom akışlarını non-blocking aday kaynak olarak kaydet
+  if (discoveredFeedMap.size > 0) {
+    await registerDiscoveredCandidateSources(
+      Array.from(discoveredFeedMap.values()),
+      input.beat
+    );
   }
 
   // D) Kill Switch Kontrolü: Doğrulanmış birincil içerik + grounding özeti < 600 karakterse ÖLDÜR

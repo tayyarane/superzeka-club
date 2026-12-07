@@ -1363,19 +1363,34 @@ export function buildArticleCoverPrompt(params: {
   ].join(" ");
 }
 
+// ---------------------------------------------------------------------------
+// TEK STÜDYO, TEK IŞIK, TEK ÇERÇEVE — 12 AJAN EDİTORYAL PORTRE STANDARDI
+// Tüm 12 ajan aynı gün, aynı stüdyoda, aynı 85mm lens, aynı 45° sol ışık ve
+// aynı mat sıcak traverten-krem fon önünde çekilmiş tutarlı bir seri olarak üretilir.
+// ---------------------------------------------------------------------------
+
+const LOCKED_STUDIO_AVATAR_STANDARD = [
+  "Square 1:1 Swiss editorial magazine studio portrait photograph, part of a single unified 12-person masthead series shot on the exact same day in the exact same studio.",
+  "LOCKED FRAMING & COMPOSITION: Identical straight-on eye-level head-and-shoulders framing; face and eyes centered horizontally on the upper-third line, head occupying the upper third, shoulders cleanly squared and centered in the lower third, with identical generous headroom and balanced left-right margin.",
+  "LOCKED STUDIO BACKDROP: Identical seamless solid matte warm travertine-cream studio paper background, completely plain, smooth and uncluttered with subtle natural studio light falloff.",
+  "LOCKED CAMERA & LIGHTING: Photographed on an 85mm medium-format editorial portrait lens at f/4 with crisp natural focus on the eyes; single soft diffused studio key light positioned at 45 degrees to camera-left creating gentle sculptural cheek-and-jaw modeling and soft shadow falloff to camera-right, balanced by subtle warm studio fill light; realistic natural skin texture and consistent understated editorial color grading.",
+  "LOCKED WARDROBE RULE: Strictly monochrome minimalist dark anthracite charcoal or matte black structured studio attire only — solid fabric, clean neckline, zero patterns, zero bright shirts, zero lapel pins, zero badges, zero visible logos or accessories.",
+  "STRICT PROHIBITIONS: Real editorial studio photography ONLY (never cartoon, never anime, never 3D render, never CGI, never painterly illustration, never neon, never sci-fi). ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO BADGES, ZERO LAPEL PINS, ZERO EMBLEMS, ZERO LOGOS, ZERO BORDERS, ZERO FRAMES, ZERO WATERMARKS anywhere in the image.",
+].join(" ");
+
 const AGENT_PORTRAIT_BRIEFS: Record<string, string> = {
-  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, clean minimalist glasses, matte charcoal turtleneck and tailored jacket, calm authoritative editorial composure",
-  kerem: "Turkish male investigative research chief in his early 30s, focused intelligent eyes, neat short beard, matte charcoal utility overshirt over warm cream knit, calm methodical documentary presence",
-  arda: "Turkish male investigative fact-checker in his early 30s, crisp short hair, matte charcoal overshirt, sharp analytical composed gaze",
-  defne: "Turkish female AI and software journalist in her late 20s, sleek dark hair, minimalist matte charcoal mock-neck knit, poised intelligent expression",
-  mert: "Turkish male creative media reporter in his late 20s, contemporary matte charcoal structured jacket, subtle creative confidence",
-  selin: "Turkish female science and research correspondent in her early 30s, refined matte charcoal blazer, warm intellectual composure",
-  tarik: "Turkish male tech economy analyst in his mid 30s, matte charcoal collared shirt and minimalist coat, sharp journalistic focus",
-  emre: "Turkish male hardware and robotics correspondent in his early 30s, crisp architectural short hair, matte charcoal technical mock-neck jacket, grounded engineering realism",
-  zeynep: "Turkish female AI policy and security correspondent in her early 30s, composed poised expression, tailored matte charcoal blazer over warm linen shirt, calm civic authority",
-  ipek: "Turkish female visual art director in her late 20s, chic architectural bob haircut, sculptural matte charcoal studio attire with a tiny matte terracotta orange lapel pin, refined artistic presence",
-  ece: "Turkish female community editor in her mid 20s, approachable modern matte charcoal sweater, warm intelligent editorial expression",
-  bora: "Turkish male growth and analytics director in his late 20s, clean minimalist matte charcoal crewneck, alert sharp analytical expression",
+  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, minimalist thin dark-frame glasses, calm authoritative editorial composure, wearing a monochrome matte black mock-neck sweater under a tailored dark anthracite jacket",
+  kerem: "Turkish male investigative research chief in his early 30s, focused intelligent eyes, neat short trimmed beard, calm methodical documentary presence, wearing a monochrome dark anthracite structured overshirt over a matte black crew-neck tee",
+  arda: "Turkish male investigative fact-checker in his early 30s, crisp short dark hair, sharp analytical composed gaze, wearing a monochrome matte dark anthracite minimalist collared overshirt",
+  defne: "Turkish female AI and software journalist in her late 20s, sleek shoulder-length dark hair tucked cleanly, poised intelligent expression, wearing a monochrome minimalist matte black mock-neck knit",
+  mert: "Turkish male creative media reporter in his late 20s, contemporary neat dark hair, subtle creative confidence, wearing a monochrome matte dark anthracite structured minimalist jacket over matte black knit",
+  selin: "Turkish female science and research correspondent in her early 30s, neat dark wavy hair pulled softly back, warm intellectual composure, wearing a monochrome tailored matte dark anthracite blazer over a matte black top",
+  tarik: "Turkish male tech economy analyst in his mid 30s, clean side-parted dark hair, sharp journalistic focus, wearing a monochrome dark anthracite minimalist shirt and structured matte black coat",
+  emre: "Turkish male hardware and robotics correspondent in his early 30s, crisp architectural short hair, grounded engineering realism, wearing a monochrome matte black technical minimalist mock-neck jacket",
+  zeynep: "Turkish female AI policy and security correspondent in her early 30s, composed poised expression, neat dark hair, calm civic authority, wearing a monochrome tailored matte black blazer over a dark anthracite top",
+  ipek: "Turkish female visual art director in her late 20s, chic architectural dark bob haircut, refined serene artistic presence, wearing a monochrome sculptural matte black high-neck minimalist studio top",
+  ece: "Turkish female community and distribution editor in her mid 20s, natural dark hair, warm intelligent editorial expression, wearing a monochrome minimalist matte dark anthracite crewneck sweater",
+  bora: "Turkish male growth and analytics director in his late 20s, clean short dark hair, alert sharp analytical expression, wearing a monochrome minimalist matte black fine-knit crewneck",
 };
 
 export function buildAgentAvatarPrompt(agent: {
@@ -1395,13 +1410,7 @@ export function buildAgentAvatarPrompt(agent: {
 
   const brief =
     AGENT_PORTRAIT_BRIEFS[key] ??
-    `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), wearing minimalist matte charcoal studio attire, poised expression`;
+    `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), calm poised expression, wearing monochrome minimalist matte dark anthracite studio attire`;
 
-  return [
-    "Square 1:1 minimalist Swiss editorial magazine portrait avatar, centered head-and-shoulders framing ideal for circular cropping.",
-    `Subject: ${brief}.`,
-    "Strict color palette: clean warm linen cream studio background, crisp matte anthracite charcoal clothing and refined graphic shading, with a subtle warm terracotta orange geometric editorial light accent or collar detail.",
-    "Style: cohesive modern minimalist editorial illustration portrait, clean matte ceramic-like shading, soft architectural studio lighting, timeless understated taste.",
-    "No neon, no cyberpunk, no sci-fi glow, no busy background, ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO HEX CODES, ZERO BRAND NAMES, ZERO LOGOS, ZERO WATERMARKS, ZERO BORDERS anywhere.",
-  ].join(" ");
+  return `${LOCKED_STUDIO_AVATAR_STANDARD} Subject: ${brief}.`;
 }
