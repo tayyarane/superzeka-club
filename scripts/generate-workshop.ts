@@ -40,10 +40,11 @@ function loadLocalEnvIfPresent(): void {
 function parseCliArgs(argv: string[]): {
   topic: string;
   track: WorkshopTrack;
+  trackExplicit: boolean;
   help: boolean;
 } {
   let topic = "";
-  let rawTrack = "Günlük Hayat";
+  let rawTrack = "";
   let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -62,12 +63,13 @@ function parseCliArgs(argv: string[]): {
   }
 
   const normalized = rawTrack.toLocaleLowerCase("tr-TR");
+  const trackExplicit = Boolean(normalized && normalized !== "auto");
   const track: WorkshopTrack =
     normalized.includes("üretim") || normalized.includes("uretim")
       ? "Üretim Masası"
       : "Günlük Hayat";
 
-  return { topic, track, help };
+  return { topic, track, trackExplicit, help };
 }
 
 function printUsage(): void {
@@ -75,17 +77,150 @@ function printUsage(): void {
 SüperZeka.club — 02 Atölye Uygulamalı Türkçe Rehber Üretim Motoru
 
 Kullanım:
-  npm run newsroom:workshop -- --topic "<REHBER KONUSU>" --track "Günlük Hayat"
+  npm run newsroom:workshop -- --topic "<REHBER KONUSU | auto>" --track "Günlük Hayat"
 
 Parametreler:
-  --topic  (zorunlu) Üretilecek uygulamalı Türkçe atölye rehberinin konusu
-  --track  (opsiyonel, varsayılan: "Günlük Hayat") "Günlük Hayat" | "Üretim Masası"
+  --topic  (opsiyonel, varsayılan: "auto") Konu verilmezse veya "auto" ise son 7 günün popüler AI haber ve araçlarından otomatik pratik konu seçilir
+  --track  (opsiyonel, varsayılan: "auto") "Günlük Hayat" | "Üretim Masası" | "auto"
 
 Akış:
-  1) Claude Sonnet 5 (writer katmanı) ile sıfır çeviri kokusu, adım adım uygulamalı Türkçe rehber + kopyalanabilir Türkçe promptlar
-  2) İpek görsel motoru ile 16:9 sıcak İsviçre dergi estetiğinde yazısız kapak görseli
-  3) Supabase \`articles\` tablosuna \`section = 'atolye'\`, \`status = 'draft'\` olarak kayıt (X'e paylaşılmaz)
+  1) --topic boş veya "auto" ise son 7 günün popüler Nabız haberleri + Dizin araçlarından taze bir Atölye konusu seçilir
+  2) Claude Sonnet 5 (writer katmanı) ile sıfır çeviri kokusu, adım adım uygulamalı Türkçe rehber + kopyalanabilir Türkçe promptlar
+  3) İpek görsel motoru ile 16:9 sıcak İsviçre dergi estetiğinde yazısız kapak görseli
+  4) Supabase \`articles\` tablosuna \`section = 'atolye'\`, \`status = 'draft'\` olarak kayıt (X'e paylaşılmaz)
 `);
+}
+
+const AutoWorkshopTopicSchema = z.object({
+  topic: z.string().min(12),
+  track: z.enum(["Günlük Hayat", "Üretim Masası"]),
+  rationale: z.string().min(8).optional(),
+});
+
+const FALLBACK_AUTO_TOPICS: Array<{ topic: string; track: WorkshopTrack }> = [
+  {
+    topic: "Ollama ve Qwen 3 ile Kendi Bilgisayarında İnternetsiz PDF & Sözleşme Asistanı Kurma",
+    track: "Üretim Masası",
+  },
+  {
+    topic: "NotebookLM ile Ders Notları, Uzun Raporlar ve Toplantı Kayıtlarından 5 Dakikada Çalışma Rehberi Çıkarma",
+    track: "Günlük Hayat",
+  },
+  {
+    topic: "Ücretsiz AI Modelleriyle Aylık Ev Bütçesi, Market Listesi ve Harcama Takip Tablosu Oluşturma",
+    track: "Günlük Hayat",
+  },
+  {
+    topic: "Claude veya Cursor ile Kod Bilmeden Tek Hafta Sonunda Kişisel Mini Web Aracı Yayınlama",
+    track: "Üretim Masası",
+  },
+];
+
+async function pickAutoWorkshopTopic(
+  supabase: SupabaseClient,
+  preferredTrack?: WorkshopTrack
+): Promise<{ topic: string; track: WorkshopTrack; rationale: string }> {
+  const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+  const [recentNewsRes, topToolsRes, existingWorkshopsRes] = await Promise.all([
+    supabase
+      .from("articles")
+      .select("title, summary_simple, category, views_count, published_at")
+      .eq("section", "nabiz")
+      .eq("status", "published")
+      .gte("published_at", sevenDaysAgoIso)
+      .order("views_count", { ascending: false })
+      .limit(8),
+    supabase
+      .from("tools")
+      .select("name, maker, tagline, pricing, is_open_weights")
+      .eq("status", "published")
+      .order("turkish_score", { ascending: false })
+      .limit(10),
+    supabase
+      .from("articles")
+      .select("title")
+      .eq("section", "atolye")
+      .order("created_at", { ascending: false })
+      .limit(20),
+  ]);
+
+  const newsLines = ((recentNewsRes.data ?? []) as Array<Record<string, unknown>>)
+    .map((r, i) => `${i + 1}. ${String(r.title ?? "").trim()} (${String(r.category ?? "AI")})`)
+    .filter(Boolean);
+
+  const toolLines = ((topToolsRes.data ?? []) as Array<Record<string, unknown>>)
+    .map(
+      (t, i) =>
+        `${i + 1}. ${String(t.name ?? "").trim()} (${String(t.pricing ?? "Freemium")}${
+          t.is_open_weights ? ", Açık Ağırlık" : ""
+        }) — ${String(t.tagline ?? "").trim()}`
+    )
+    .filter(Boolean);
+
+  const existingTitles = ((existingWorkshopsRes.data ?? []) as Array<Record<string, unknown>>)
+    .map((w) => String(w.title ?? "").trim())
+    .filter(Boolean);
+
+  try {
+    const pickPrompt = [
+      "Son 7 günün popüler yapay zeka gelişmelerinden ve araçlarından ilham alarak SüperZeka.club '02 Atölye' bölümü için TEK BİR somut, hemen uygulanabilir Türkçe atölye konusu seç.",
+      preferredTrack
+        ? `TERCİH EDİLEN KULVAR: ${preferredTrack}`
+        : "KULVAR SEÇİMİ: Okurların bu hafta en çok işine yarayacak kulvarı seç ('Günlük Hayat' veya 'Üretim Masası').",
+      "",
+      "SON 7 GÜNÜN POPÜLER NABIZ HABERLERİ:",
+      newsLines.length > 0 ? newsLines.join("\n") : "(Veri yok — güncel pratik AI araçlarına odaklan)",
+      "",
+      "ÖNE ÇIKAN DİZİN ARAÇLARI:",
+      toolLines.length > 0 ? toolLines.join("\n") : "Qwen 3, Gemma 3, NotebookLM, Claude, Cursor, Ollama",
+      "",
+      "DAHA ÖNCE YAZILMIŞ ATÖLYELER (BUNLARI TEKRAR ETME):",
+      existingTitles.length > 0 ? existingTitles.map((t) => `- ${t}`).join("\n") : "(Henüz yok)",
+      "",
+      "JSON FORMATI (yalnızca geçerli JSON dön):",
+      '{ "topic": "Somut, tıklanabilir, 10 dakikada uygulanabilir Türkçe atölye konusu", "track": "Günlük Hayat veya Üretim Masası", "rationale": "Neden bu hafta seçildi (1 cümle)" }',
+    ].join("\n");
+
+    const llm = await runTaskLLM<z.infer<typeof AutoWorkshopTopicSchema>>({
+      tier: "fast",
+      agentSlug: "kaan",
+      userPrompt: pickPrompt,
+      fallbackSystemPrompt:
+        "Sen SüperZeka.club Atölye Editörüsün. Türkiye'deki okurların bugün hemen açıp 10 dakikada uygulayabileceği, sıfır teori, yüksek pratik değerli atölye konuları seçersin. Sadece geçerli JSON döndür.",
+      jsonMode: true,
+      temperature: 0.55,
+      maxOutputTokens: 600,
+      schema: AutoWorkshopTopicSchema,
+    });
+
+    if (llm.data?.topic) {
+      return {
+        topic: llm.data.topic.trim(),
+        track: preferredTrack ?? llm.data.track,
+        rationale: llm.data.rationale?.trim() || "Son 7 günün trendlerinden otomatik seçildi.",
+      };
+    }
+  } catch (err) {
+    console.warn(
+      "[Atölye Motoru] Otomatik konu seçici LLM hatası, yedek havuza geçiliyor:",
+      err instanceof Error ? err.message : err
+    );
+  }
+
+  const normalizedExisting = existingTitles.map((t) => t.toLocaleLowerCase("tr-TR"));
+  const freshFallback =
+    FALLBACK_AUTO_TOPICS.find(
+      (cand) =>
+        (!preferredTrack || cand.track === preferredTrack) &&
+        !normalizedExisting.some((e) => e.includes(cand.topic.slice(0, 24).toLocaleLowerCase("tr-TR")))
+    ) ?? FALLBACK_AUTO_TOPICS[new Date().getDate() % FALLBACK_AUTO_TOPICS.length];
+
+  return {
+    topic: freshFallback.topic,
+    track: preferredTrack ?? freshFallback.track,
+    rationale: "Yedek pratik Atölye konu havuzundan otomatik seçildi.",
+  };
 }
 
 const WorkshopDraftSchema = z.object({
@@ -234,22 +369,39 @@ Aşağıdaki JSON şemasına birebir uy (tüm metinler doğal, akıcı ve sıfı
 
 async function main(): Promise<void> {
   loadLocalEnvIfPresent();
-  const { topic, track, help } = parseCliArgs(process.argv.slice(2));
+  const parsedArgs = parseCliArgs(process.argv.slice(2));
 
-  if (help || !topic) {
+  if (parsedArgs.help) {
     printUsage();
-    if (!help) {
-      console.error("Hata: --topic parametresi zorunludur.");
-      process.exit(1);
-    }
     return;
+  }
+
+  const supabase = createAdminSupabaseFromEnv();
+  const isAutoTopic =
+    !parsedArgs.topic || parsedArgs.topic.toLocaleLowerCase("tr-TR") === "auto";
+
+  let topic = parsedArgs.topic;
+  let track: WorkshopTrack = parsedArgs.track;
+
+  if (isAutoTopic) {
+    console.log(
+      `\n[Atölye Motoru] Otomatik konu seçimi (auto) başlatılıyor — son 7 günün haberleri ve Dizin araçları taranıyor...`
+    );
+    const autoPicked = await pickAutoWorkshopTopic(
+      supabase,
+      parsedArgs.trackExplicit ? parsedArgs.track : undefined
+    );
+    topic = autoPicked.topic;
+    track = autoPicked.track;
+    console.log(`  ✓ Seçilen Konu : ${topic}`);
+    console.log(`  ✓ Seçilen Kulvar: ${track}`);
+    console.log(`  ✓ Gerekçe      : ${autoPicked.rationale}`);
   }
 
   console.log(`\n[Atölye Motoru] Başlatılıyor...`);
   console.log(`  Konu  : ${topic}`);
   console.log(`  Kulvar: ${track}`);
 
-  const supabase = createAdminSupabaseFromEnv();
   const agentSlug = track === "Üretim Masası" ? "defne" : "mert";
   const beatKey = track === "Üretim Masası" ? "models_code" : "media_prod";
 

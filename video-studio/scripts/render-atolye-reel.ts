@@ -494,11 +494,10 @@ async function tryGenerateTurkishVoiceover(
   );
 
   for (const voice of voicesToTry) {
-    try {
-      console.log(`[Video Studio] Ücretsiz edge-tts seslendirme deneniyor (${voice})...`);
-      const edgeRes = spawnSync(
-        "edge-tts",
-        [
+    const runners: Array<{ cmd: string; args: string[] }> = [
+      {
+        cmd: "edge-tts",
+        args: [
           "--voice",
           voice,
           "--rate=+12%",
@@ -507,30 +506,59 @@ async function tryGenerateTurkishVoiceover(
           "--write-media",
           audioPath,
         ],
-        {
+      },
+      {
+        cmd: "python3",
+        args: [
+          "-m",
+          "edge_tts",
+          "--voice",
+          voice,
+          "--rate=+12%",
+          "--text",
+          narrationText,
+          "--write-media",
+          audioPath,
+        ],
+      },
+    ];
+
+    for (const runner of runners) {
+      try {
+        console.log(
+          `[Video Studio] Ücretsiz edge-tts seslendirme deneniyor (${voice} via ${runner.cmd})...`
+        );
+        const edgeRes = spawnSync(runner.cmd, runner.args, {
           cwd: STUDIO_DIR,
           stdio: "pipe",
           encoding: "utf8",
           timeout: 60_000,
+        });
+
+        if (
+          edgeRes.status === 0 &&
+          fs.existsSync(audioPath) &&
+          fs.statSync(audioPath).size > 1000
+        ) {
+          const kb = (fs.statSync(audioPath).size / 1024).toFixed(1);
+          console.log(`[Video Studio] ✓ Ücretsiz edge-tts seslendirme hazır (${voice}, ${kb} KB)`);
+          return { audioSrc: `audio/${slug}.mp3`, provider: `edge-tts (${voice})` };
         }
-      );
 
-      if (edgeRes.status === 0 && fs.existsSync(audioPath) && fs.statSync(audioPath).size > 1000) {
-        const kb = (fs.statSync(audioPath).size / 1024).toFixed(1);
-        console.log(`[Video Studio] ✓ Ücretsiz edge-tts seslendirme hazır (${voice}, ${kb} KB)`);
-        return { audioSrc: `audio/${slug}.mp3`, provider: `edge-tts (${voice})` };
+        const stderr = (edgeRes.stderr || edgeRes.error?.message || "").trim().slice(0, 180);
+        console.warn(
+          `[Video Studio] ${runner.cmd} (${voice}) başarısız: ${stderr || "komut bulunamadı"}`
+        );
+        if (edgeRes.error && (edgeRes.error as NodeJS.ErrnoException).code === "ENOENT") {
+          continue; // sonraki runner'ı (python3 -m edge_tts) dene
+        }
+        break; // runtime hatasında bir sonraki sese geç
+      } catch (err) {
+        console.warn(
+          `[Video Studio] ${runner.cmd} (${voice}) istisnası:`,
+          err instanceof Error ? err.message : String(err)
+        );
       }
-
-      const stderr = (edgeRes.stderr || edgeRes.error?.message || "").trim().slice(0, 180);
-      console.warn(`[Video Studio] edge-tts (${voice}) başarısız: ${stderr || "komut bulunamadı"}`);
-      if (edgeRes.error && (edgeRes.error as NodeJS.ErrnoException).code === "ENOENT") {
-        break; // edge-tts kurulu değilse diğer sesleri denemeye gerek yok
-      }
-    } catch (err) {
-      console.warn(
-        `[Video Studio] edge-tts (${voice}) istisnası:`,
-        err instanceof Error ? err.message : String(err)
-      );
     }
   }
 

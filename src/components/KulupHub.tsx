@@ -20,6 +20,7 @@ import {
 } from "@/data/kulup";
 import { ClubPrompt, ShowcaseItem } from "@/types/content";
 import { CopyButton } from "@/components/CopyButton";
+import { CorporateWorkshopCta } from "@/components/CorporateWorkshopCta";
 
 const promptCategories: ("Tümü" | ClubPrompt["category"])[] = [
   "Tümü",
@@ -436,6 +437,9 @@ export function KulupHub({
           })}
         </div>
       </section>
+
+      {/* Kurumsal AI Atölyesi & Danışmanlık B2B Kancası */}
+      <CorporateWorkshopCta />
 
       {/* YENİ PROJE / PROMPT EKLEME MODALI (CANLI SUPABASE KAYDI) */}
       {modalOpen && (

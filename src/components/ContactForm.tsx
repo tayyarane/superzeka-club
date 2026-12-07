@@ -1,9 +1,20 @@
 "use client";
 
-import { useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Send } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertCircle, Building2, CheckCircle2, Loader2, Send } from "lucide-react";
+
+const CORPORATE_TOPIC = "Kurumsal AI Atölyesi & Danışmanlık";
+
+const CORPORATE_MESSAGE_TEMPLATE = `Merhaba SüperZeka.club ekibi,
+
+Şirketimiz için Kurumsal AI Atölyesi & Danışmanlık programınız hakkında bilgi ve teklif almak istiyoruz.
+
+- Ekip büyüklüğü: [Örn. 15–30 kişi]
+- Odak departmanlar: [Örn. Yazılım, Ürün, Pazarlama, Operasyon]
+- Tercih edilen format / tarih: [Online / Yerinde]`;
 
 const TOPICS = [
+  CORPORATE_TOPIC,
   "Sponsorluk & Marka İş Birliği",
   "Haber İhbarı & Kaynak Önerisi",
   "Düzeltme Talebi",
@@ -19,9 +30,24 @@ type FormState =
 export function ContactForm() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [topic, setTopic] = useState<string>(TOPICS[0]);
+  const [topic, setTopic] = useState<string>(TOPICS[1]);
   const [message, setMessage] = useState("");
+  const [isCorporatePrefill, setIsCorporatePrefill] = useState(false);
   const [state, setState] = useState<FormState>({ kind: "idle" });
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const konu = (params.get("konu") ?? "").trim().toLowerCase();
+      if (konu === "kurumsal-ai-atolyesi" || konu.includes("kurumsal")) {
+        setTopic(CORPORATE_TOPIC);
+        setIsCorporatePrefill(true);
+        setMessage((prev) => (prev.trim().length === 0 ? CORPORATE_MESSAGE_TEMPLATE : prev));
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +115,16 @@ export function ContactForm() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {isCorporatePrefill && (
+        <div className="flex items-start gap-2.5 border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-3 text-xs text-[var(--text-primary)]">
+          <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <span>
+            <strong>Kurumsal AI Atölyesi &amp; Danışmanlık</strong> talebi otomatik seçildi.
+            Ekip büyüklüğü ve odak alanlarınızı doldurarak doğrudan gönderebilirsiniz.
+          </span>
+        </div>
+      )}
+
       {state.kind === "error" && (
         <div className="flex items-start gap-2.5 border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

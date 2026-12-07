@@ -2,8 +2,8 @@ name: Autonomous Newsroom Engine v2 (Every 2 Hours)
 
 on:
   schedule:
-    # Her 2 saatte bir (UTC 00:00, 02:00, 04:00, ...)
-    - cron: "0 */2 * * *"
+    # Her 2 saatte bir 17. dakikada — GitHub Actions saat başı kuyruk yoğunluğunu (jitter) atlar
+    - cron: "17 */2 * * *"
   workflow_dispatch:
 
 concurrency:

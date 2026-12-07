@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Clock, Coffee, Sparkles, Terminal, Wrench } from "lucide-react";
+import { CorporateWorkshopCta } from "@/components/CorporateWorkshopCta";
 import { workshopGuides as fallbackGuides } from "@/data/atolye";
 import { WorkshopGuide, WorkshopTrack } from "@/types/content";
 
@@ -144,6 +145,9 @@ export function AtolyeHub({ guides = fallbackGuides }: AtolyeHubProps) {
           </Link>
         ))}
       </div>
+
+      {/* Kurumsal AI Atölyesi & Danışmanlık B2B Kancası */}
+      <CorporateWorkshopCta />
     </div>
   );
 }

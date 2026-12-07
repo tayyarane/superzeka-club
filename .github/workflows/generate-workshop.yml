@@ -1,18 +1,23 @@
-name: Generate Atolye Workshop Guide (Manual)
+name: Generate Atolye Workshop Guide (Twice-Weekly + Manual)
 
 on:
+  schedule:
+    # Haftada 2 kez: Çarşamba ve Pazar UTC 08:00 (Türkiye saati 11:00)
+    - cron: "0 8 * * 3,0"
   workflow_dispatch:
     inputs:
       topic:
-        description: "Üretilecek uygulamalı Türkçe Atölye rehberi konusu"
-        required: true
+        description: "Atölye konusu (boş veya 'auto' bırakırsanız son 7 günün trendlerinden otomatik seçilir)"
+        required: false
+        default: "auto"
         type: string
       track:
-        description: "Atölye kulvarı"
-        required: true
-        default: "Günlük Hayat"
+        description: "Atölye kulvarı ('auto' ise konuya göre otomatik seçilir)"
+        required: false
+        default: "auto"
         type: choice
         options:
+          - auto
           - Günlük Hayat
           - Üretim Masası
 
@@ -35,7 +40,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Generate Atolye Workshop Draft (No X Publish)
+      - name: Generate Atolye Workshop Draft (status=draft, No X Publish)
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -45,10 +50,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NEXT_PUBLIC_SITE_URL: ${{ secrets.SITE_URL || 'https://superzeka.club' }}
           SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET || 'article-covers' }}
+          AI_FAST_PRIMARY: ${{ secrets.AI_FAST_PRIMARY }}
           AI_WRITER_PRIMARY: ${{ secrets.AI_WRITER_PRIMARY || 'anthropic/claude-sonnet-5' }}
           AI_WRITER_FALLBACK_1: ${{ secrets.AI_WRITER_FALLBACK_1 }}
           AI_WRITER_FALLBACK_2: ${{ secrets.AI_WRITER_FALLBACK_2 }}
           AI_IMAGE_MODEL: ${{ secrets.AI_IMAGE_MODEL }}
-          WORKSHOP_TOPIC: ${{ inputs.topic }}
-          WORKSHOP_TRACK: ${{ inputs.track }}
+          WORKSHOP_TOPIC: ${{ inputs.topic || 'auto' }}
+          WORKSHOP_TRACK: ${{ inputs.track || 'auto' }}
         run: npm run newsroom:workshop -- --topic "$WORKSHOP_TOPIC" --track "$WORKSHOP_TRACK"
