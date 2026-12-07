@@ -52,16 +52,17 @@ function parseCliArgs(argv: string[]): { slug: string; help: boolean } {
 
 function printUsage(): void {
   console.log(`
-SüperZeka.club — 02 Atölye 60 sn Dikey Video Fabrikası (Remotion 9:16)
+SüperZeka.club — 02 Atölye 30 sn Dikey Video Fabrikası v2 (Remotion 9:16 + edge-tts)
 
 Kullanım:
   npm run render:atolye -- --slug "<ATOLYE_SLUG>"
 
 Akış:
   1) Supabase \`articles\` tablosundan ilgili Atölye rehberini çeker.
-  2) \`gemini-2.5-flash\` ile 5 sahneli sıkı Türkçe video senaryosu JSON'una çevirir.
-  3) Opsiyonel Türkçe seslendirme varsa ekler; yoksa sessiz kinetik altyazılı devam eder.
-  4) \`npx remotion render\` ile \`video-studio/out/<slug>.mp4\` (1080×1920, 30fps) üretir.
+  2) \`gemini-2.5-flash\` ile 5 sahneli sıkı Türkçe video senaryosu (sıfır '...' kesintisi) üretir.
+  3) ELEVENLABS_API_KEY varsa ElevenLabs ile, yoksa ücretsiz \`edge-tts\` (tr-TR-AhmetNeural)
+     ile Türkçe seslendirme MP3'ü oluşturur (hata olursa sessiz kinetik moda düşer).
+  4) \`npx remotion render\` ile \`video-studio/out/<slug>.mp4\` (1080×1920, 30fps, 30.5 sn) üretir.
 `);
 }
 
@@ -82,12 +83,72 @@ function asStringList(val: unknown): string[] {
     .map((v) => v.trim());
 }
 
-function trimClean(text: string, maxLen: number): string {
-  const clean = text.replace(/\s+/g, " ").trim();
+/**
+ * Metni ASLA `…` veya `...` ile kelime ortasından kesmeden temiz tam cümle/ifade sınırında kırpar.
+ */
+function completeSentenceClamp(raw: string, maxLen: number): string {
+  const clean = raw
+    .replace(/\u2026/g, "")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s+/g, " ")
+    .trim();
+
   if (clean.length <= maxLen) return clean;
-  const sliced = clean.slice(0, maxLen - 1);
-  const lastSpace = sliced.lastIndexOf(" ");
-  return `${(lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced).trimEnd()}…`;
+
+  const window = clean.slice(0, maxLen);
+
+  // Önce tam cümle bitişi (. ! ?) ara
+  const sentenceEnd = Math.max(
+    window.lastIndexOf(". "),
+    window.lastIndexOf("! "),
+    window.lastIndexOf("? "),
+    window.endsWith(".") || window.endsWith("!") || window.endsWith("?")
+      ? window.length - 1
+      : -1
+  );
+  if (sentenceEnd >= Math.floor(maxLen * 0.45)) {
+    return window.slice(0, sentenceEnd + 1).trim();
+  }
+
+  // Sonra temiz yan cümle sınırı (; , — :) ara
+  const clauseEnd = Math.max(
+    window.lastIndexOf("; "),
+    window.lastIndexOf(", "),
+    window.lastIndexOf(" — ")
+  );
+  if (clauseEnd >= Math.floor(maxLen * 0.55)) {
+    return window.slice(0, clauseEnd).replace(/[,;—:\-\s]+$/, "").trim();
+  }
+
+  // Son çare: tam kelime sınırı (kesinlikle `…` eklemeden)
+  const lastSpace = window.lastIndexOf(" ");
+  const cut = lastSpace > Math.floor(maxLen * 0.5) ? window.slice(0, lastSpace) : window;
+  return cut.replace(/[,;—:\-\s]+$/, "").trim();
+}
+
+function normalizeForOverlap(text: string): string {
+  return text
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-zçğıöşü0-9\s]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isSameAsDetail(detail: string, candidate?: string): boolean {
+  if (!candidate || candidate.trim().length < 14) return true;
+  const a = normalizeForOverlap(detail);
+  const b = normalizeForOverlap(candidate);
+  if (!a || !b) return true;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+
+  const setA = new Set(a.split(" ").filter((w) => w.length >= 3));
+  const wordsB = b.split(" ").filter((w) => w.length >= 3);
+  if (setA.size === 0 || wordsB.length === 0) return false;
+  let hits = 0;
+  for (const w of wordsB) {
+    if (setA.has(w)) hits += 1;
+  }
+  return hits / wordsB.length >= 0.65;
 }
 
 function buildFallbackReelProps(row: DbRow, slug: string): AtolyeReelProps {
@@ -110,38 +171,56 @@ function buildFallbackReelProps(row: DbRow, slug: string): AtolyeReelProps {
     ...asStringList(simple?.paragraphs),
   ];
 
+  const tools = asStringList(row.tools_needed ?? meta?.toolsNeeded).slice(0, 3);
   const starterPrompt = asStr(
     try30?.starterPrompt ?? codeEx?.snippet ?? row.code_snippet,
-    "Bana bu işi 3 net adımda, jargonsuz Türkçe ile ve doğrudan uygulanabilir tablo halinde çıkar."
+    ""
   );
+
+  const defaultTitles = [
+    "Hedefi ve Çıktıyı Netleştir",
+    "Hazır Promptu Uygula",
+    "Sonucu Kontrol Et ve Kaydet",
+  ];
+  const defaultTags: [string[], string[], string[]] = [
+    tools.length >= 2 ? tools : ["Net Hedef", "Kısa Girdi", "Hızlı Kurulum"],
+    ["Türkçe İstem", "Sıfır Jargon", "Doğrudan Çıktı"],
+    ["Hızlı Teyit", "Tekrar Kullan", "Zaman Kazan"],
+  ];
 
   const makeStep = (idx: 0 | 1 | 2): AtolyeReelStep => {
     const num = (idx === 0 ? "01" : idx === 1 ? "02" : "03") as "01" | "02" | "03";
-    const defaultTitles = [
-      "Hedefi ve Çıktıyı Netleştir",
-      "Türkçe Promptu Uygula",
-      "Sonucu Doğrula ve Kaydet",
-    ];
-    const sourceLine = rawSteps[idx] ?? subtitle;
+    const detail = completeSentenceClamp(rawSteps[idx] ?? subtitle, 105);
+    const cleanedPrompt =
+      idx === 1 && starterPrompt
+        ? completeSentenceClamp(starterPrompt, 108)
+        : "";
+    const hasDistinctPrompt = Boolean(cleanedPrompt) && !isSameAsDetail(detail, cleanedPrompt);
+
     return {
       stepNumber: num,
-      title: trimClean(defaultTitles[idx], 46),
-      detail: trimClean(sourceLine, 135),
-      promptPreview: trimClean(
-        idx === 1 ? starterPrompt : rawSteps[idx] ?? starterPrompt,
-        140
-      ),
-      captionLine: `Adım ${num} • ${trimClean(defaultTitles[idx], 48)}`,
+      title: completeSentenceClamp(defaultTitles[idx], 36),
+      detail,
+      cardKind: hasDistinctPrompt ? "prompt" : "workflow",
+      promptPreview: hasDistinctPrompt ? cleanedPrompt : undefined,
+      actionTags: defaultTags[idx],
+      workflowNote: hasDistinctPrompt
+        ? undefined
+        : completeSentenceClamp(
+            rawSteps[idx + 3] ?? "Bu adımı 2 dakikada kendi iş akışına uyarla.",
+            92
+          ),
+      captionLine: completeSentenceClamp(`Adım ${num}: ${defaultTitles[idx]}`, 56),
     };
   };
 
   return {
     slug,
     track,
-    durationLabel: asStr(row.duration ?? meta?.duration, "60 SANİYE"),
-    hookBadge: "02 ATÖLYE • 60 SANİYEDE ÖĞREN",
-    hookHeadline: trimClean(title, 78),
-    hookSubline: trimClean(subtitle, 115),
+    durationLabel: "30 SANİYE",
+    hookBadge: "02 ATÖLYE • 30 SANİYEDE ÖĞREN",
+    hookHeadline: completeSentenceClamp(title, 66),
+    hookSubline: completeSentenceClamp(subtitle, 96),
     steps: [makeStep(0), makeStep(1), makeStep(2)],
     ctaUrl: "SüperZeka.club/atolye",
     ctaHeadline: "Tam Rehber ve Hazır Promptlar Sitede",
@@ -175,27 +254,53 @@ async function generateScriptWithGemini(
     `Gelişmiş Prompt/Örnek: ${asStr(codeEx?.snippet ?? row.code_snippet).slice(0, 600)}`,
   ].join("\n");
 
-  const prompt = `Sen SüperZeka.club dikey video (Reels / Shorts / TikTok) senaryo editörüsün.
-Aşağıdaki Türkçe Atölye rehberini 1080x1920 dikey, 50 saniyelik, 5 sahneli sıkı kinetik video JSON'una dönüştür.
+  const prompt = `Sen SüperZeka.club 30 saniyelik yüksek ritimli dikey video (Reels / TikTok / Shorts) senaryo editörüsün.
+Aşağıdaki Türkçe Atölye rehberini 1080x1920 dikey, 30.5 saniyelik, 5 sahneli sıkı kinetik video JSON'una dönüştür.
 
-KURALLAR:
+KESİN KURALLAR:
 - Sıfır çeviri kokusu, sıfır klişe ("yeni bir dönem", "çığır açan", "oyun değiştirici", "devrim niteliğinde" YASAK).
-- Kısa, net, ekranda 2 saniyede okunabilir Türkçe cümleler yaz.
-- Her adım için kopyalanabilir gerçek bir kısa Türkçe prompt önizlemesi ver (maks 130 karakter).
-- Yalnızca geçerli JSON döndür:
+- ASLA üç nokta ("..." veya "…") kullanma; her alan kendi içinde biten tam ve kısa bir Türkçe cümle olsun.
+- \`hookSubline\` en fazla 92 karakterlik tam cümle olsun.
+- Her adım için \`detail\` en fazla 102 karakterlik tam cümle olsun.
+- Eğer o adımda gerçekten kopyalanabilir bir Türkçe AI istemi varsa \`cardKind: "prompt"\` ve \`promptPreview\` (en fazla 106 karakter, \`detail\` ile AYNI metin OLMAYAN gerçek istem) ver.
+- Eğer o adım bir kurulum/kontrol/iş akışı adımıysa \`cardKind: "workflow"\`, 3 kısa etiket (\`actionTags\`, her biri 2-3 kelime) ve 1 kısa \`workflowNote\` (en fazla 90 karakter) ver; \`promptPreview\` alanını boş bırak.
+- En az 1 adımda \`cardKind: "prompt"\`, en az 1 adımda \`cardKind: "workflow"\` kullan ki video akışı zengin dursun.
+
+Yalnızca geçerli JSON döndür:
 {
-  "hookHeadline": "Maks 72 karakter, yüksek merak uyandıran somut Türkçe kanca başlık",
-  "hookSubline": "Maks 105 karakter, videonun somut vaadi",
+  "hookHeadline": "En fazla 62 karakter, somut fayda veren vurucu Türkçe başlık",
+  "hookSubline": "En fazla 92 karakter, tam biten tek cümlelik vaat",
   "steps": [
     {
       "stepNumber": "01",
-      "title": "Maks 40 karakter fiil odaklı başlık",
-      "detail": "Maks 125 karakter net açıklama",
-      "promptPreview": "Maks 130 karakter kopyalanabilir kısa Türkçe prompt",
-      "captionLine": "Maks 58 karakter alt kinetik altyazı"
+      "title": "En fazla 34 karakter fiil odaklı başlık",
+      "detail": "En fazla 102 karakter tam cümle açıklama",
+      "cardKind": "prompt",
+      "promptPreview": "En fazla 106 karakter, detail'den farklı kopyalanabilir gerçek Türkçe prompt",
+      "actionTags": ["Etiket 1", "Etiket 2", "Etiket 3"],
+      "workflowNote": "",
+      "captionLine": "En fazla 54 karakter kısa özet cümle"
     },
-    { "stepNumber": "02", "title": "...", "detail": "...", "promptPreview": "...", "captionLine": "..." },
-    { "stepNumber": "03", "title": "...", "detail": "...", "promptPreview": "...", "captionLine": "..." }
+    {
+      "stepNumber": "02",
+      "title": "...",
+      "detail": "...",
+      "cardKind": "workflow",
+      "promptPreview": "",
+      "actionTags": ["Etiket 1", "Etiket 2", "Etiket 3"],
+      "workflowNote": "En fazla 90 karakter net aksiyon çıktısı",
+      "captionLine": "..."
+    },
+    {
+      "stepNumber": "03",
+      "title": "...",
+      "detail": "...",
+      "cardKind": "prompt",
+      "promptPreview": "...",
+      "actionTags": ["Etiket 1", "Etiket 2", "Etiket 3"],
+      "workflowNote": "",
+      "captionLine": "..."
+    }
   ],
   "ctaHeadline": "Tam Rehber ve Hazır Promptlar Sitede"
 }
@@ -251,12 +356,41 @@ ${sourceContext}`;
         const s = parsed.steps![idx] ?? {};
         const fb = fallback.steps[idx];
         const num = (idx === 0 ? "01" : idx === 1 ? "02" : "03") as "01" | "02" | "03";
+
+        const title = completeSentenceClamp(asStr(s.title, fb.title), 38);
+        const detail = completeSentenceClamp(asStr(s.detail, fb.detail), 108);
+        const rawPrompt = completeSentenceClamp(asStr(s.promptPreview, ""), 110);
+        const tags = Array.isArray(s.actionTags)
+          ? s.actionTags
+              .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+              .map((t) => completeSentenceClamp(t, 22))
+              .slice(0, 3)
+          : fb.actionTags ?? ["Hızlı Kurulum", "Net Çıktı", "Hemen Uygula"];
+
+        const duplicatePrompt = isSameAsDetail(detail, rawPrompt);
+        const cardKind: "prompt" | "workflow" =
+          s.cardKind === "workflow" || duplicatePrompt ? "workflow" : "prompt";
+
+        const workflowNote =
+          cardKind === "workflow"
+            ? completeSentenceClamp(
+                asStr(s.workflowNote, fb.workflowNote ?? "Bu adımı doğrudan iş akışına ekle."),
+                94
+              )
+            : undefined;
+
         return {
           stepNumber: num,
-          title: trimClean(asStr(s.title, fb.title), 46),
-          detail: trimClean(asStr(s.detail, fb.detail), 140),
-          promptPreview: trimClean(asStr(s.promptPreview, fb.promptPreview), 145),
-          captionLine: trimClean(asStr(s.captionLine, fb.captionLine ?? fb.title), 64),
+          title,
+          detail,
+          cardKind,
+          promptPreview: cardKind === "prompt" ? rawPrompt : undefined,
+          actionTags: tags.length >= 2 ? tags : ["Net Hedef", "Hızlı Uygula", "Temiz Çıktı"],
+          workflowNote,
+          captionLine: completeSentenceClamp(
+            asStr(s.captionLine, fb.captionLine ?? `Adım ${num}: ${title}`),
+            58
+          ),
         };
       }
     ) as [AtolyeReelStep, AtolyeReelStep, AtolyeReelStep];
@@ -264,10 +398,10 @@ ${sourceContext}`;
     return {
       ...fallback,
       slug,
-      hookHeadline: trimClean(asStr(parsed.hookHeadline, fallback.hookHeadline), 78),
-      hookSubline: trimClean(asStr(parsed.hookSubline, fallback.hookSubline), 115),
+      hookHeadline: completeSentenceClamp(asStr(parsed.hookHeadline, fallback.hookHeadline), 66),
+      hookSubline: completeSentenceClamp(asStr(parsed.hookSubline, fallback.hookSubline), 96),
       steps: normalizedSteps,
-      ctaHeadline: trimClean(asStr(parsed.ctaHeadline, fallback.ctaHeadline), 60),
+      ctaHeadline: completeSentenceClamp(asStr(parsed.ctaHeadline, fallback.ctaHeadline), 56),
     };
   } catch (err) {
     console.warn(
@@ -278,63 +412,130 @@ ${sourceContext}`;
   }
 }
 
+function buildCompactNarrationScript(props: AtolyeReelProps): string {
+  // ~30 sn hedefi için sıkı, doğal, hızlı akışlı Türkçe seslendirme metni
+  const clean = (s: string) => s.replace(/\[[^\]]+\]/g, "ilgili alan").replace(/\s+/g, " ").trim();
+  return [
+    `${clean(props.hookHeadline)}.`,
+    `Birinci adım: ${clean(props.steps[0].title)}. ${clean(props.steps[0].detail)}`,
+    `İkinci adım: ${clean(props.steps[1].title)}. ${clean(props.steps[1].detail)}`,
+    `Üçüncü adım: ${clean(props.steps[2].title)}. ${clean(props.steps[2].detail)}`,
+    "Tam rehber ve hazır Türkçe promptlar SüperZeka nokta club atölyede.",
+  ].join(" ");
+}
+
 /**
- * Opsiyonel Türkçe TTS seslendirme (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID tanımlıysa).
- * Tanımlı değilse veya hata verirse asla durmaz; sessiz kinetik altyazılı MP4 üretilir.
+ * Türkçe seslendirme motoru:
+ * 1) ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID tanımlıysa ElevenLabs
+ * 2) Değilse ücretsiz `edge-tts` (`tr-TR-AhmetNeural` / `tr-TR-EmelNeural`)
+ * 3) Hata veya `EDGE_TTS_VOICE=none` durumunda durmadan sessiz kinetik MP4 ile devam
  */
-async function tryGenerateOptionalTurkishVoiceover(
+async function tryGenerateTurkishVoiceover(
   props: AtolyeReelProps,
   slug: string
-): Promise<string | undefined> {
-  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-  const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim();
-  if (!apiKey || !voiceId) return undefined;
-
-  const narrationText = [
-    props.hookHeadline,
-    `Birinci adım: ${props.steps[0].title}. ${props.steps[0].detail}`,
-    `İkinci adım: ${props.steps[1].title}. ${props.steps[1].detail}`,
-    `Üçüncü adım: ${props.steps[2].title}. ${props.steps[2].detail}`,
-    "Tam rehber ve kopyalanabilir hazır promptlar SüperZeka nokta club atölye sayfasında.",
-  ].join(" ");
-
-  try {
-    const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`,
-      {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-          "Content-Type": "application/json",
-          Accept: "audio/mpeg",
-        },
-        body: JSON.stringify({
-          text: narrationText,
-          model_id: "eleven_multilingual_v2",
-          voice_settings: { stability: 0.55, similarity_boost: 0.75 },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      console.warn(`[Video Studio] Opsiyonel TTS HTTP ${res.status}; sessiz kinetik moda geçildi.`);
-      return undefined;
-    }
-
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    const audioDir = path.join(STUDIO_DIR, "public", "audio");
-    fs.mkdirSync(audioDir, { recursive: true });
-    const audioPath = path.join(audioDir, `${slug}.mp3`);
-    fs.writeFileSync(audioPath, bytes);
-    console.log(`[Video Studio] ✓ Opsiyonel Türkçe seslendirme oluşturuldu: ${audioPath}`);
-    return `audio/${slug}.mp3`;
-  } catch (err) {
-    console.warn(
-      "[Video Studio] Opsiyonel TTS başarısız, sessiz kinetik MP4 ile devam ediliyor:",
-      err instanceof Error ? err.message : String(err)
-    );
-    return undefined;
+): Promise<{ audioSrc?: string; provider: string }> {
+  const voicePreference = (process.env.EDGE_TTS_VOICE ?? "tr-TR-AhmetNeural").trim();
+  if (voicePreference.toLowerCase() === "none") {
+    return { provider: "disabled" };
   }
+
+  const audioDir = path.join(STUDIO_DIR, "public", "audio");
+  fs.mkdirSync(audioDir, { recursive: true });
+  const audioPath = path.join(audioDir, `${slug}.mp3`);
+  const narrationText = buildCompactNarrationScript(props);
+
+  // 1) ElevenLabs (varsa)
+  const elevenKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const elevenVoice = process.env.ELEVENLABS_VOICE_ID?.trim();
+  if (elevenKey && elevenVoice) {
+    try {
+      const res = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(elevenVoice)}`,
+        {
+          method: "POST",
+          headers: {
+            "xi-api-key": elevenKey,
+            "Content-Type": "application/json",
+            Accept: "audio/mpeg",
+          },
+          body: JSON.stringify({
+            text: narrationText,
+            model_id: "eleven_multilingual_v2",
+            voice_settings: { stability: 0.55, similarity_boost: 0.75 },
+          }),
+        }
+      );
+
+      if (res.ok) {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > 1000) {
+          fs.writeFileSync(audioPath, bytes);
+          console.log(`[Video Studio] ✓ ElevenLabs Türkçe seslendirme üretildi: ${audioPath}`);
+          return { audioSrc: `audio/${slug}.mp3`, provider: "elevenlabs" };
+        }
+      } else {
+        console.warn(`[Video Studio] ElevenLabs HTTP ${res.status}; ücretsiz edge-tts deneniyor...`);
+      }
+    } catch (err) {
+      console.warn(
+        "[Video Studio] ElevenLabs hatası; ücretsiz edge-tts deneniyor:",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  // 2) Ücretsiz edge-tts fallback (tr-TR-AhmetNeural → tr-TR-EmelNeural)
+  const voicesToTry = Array.from(
+    new Set([
+      voicePreference || "tr-TR-AhmetNeural",
+      "tr-TR-AhmetNeural",
+      "tr-TR-EmelNeural",
+    ])
+  );
+
+  for (const voice of voicesToTry) {
+    try {
+      console.log(`[Video Studio] Ücretsiz edge-tts seslendirme deneniyor (${voice})...`);
+      const edgeRes = spawnSync(
+        "edge-tts",
+        [
+          "--voice",
+          voice,
+          "--rate=+12%",
+          "--text",
+          narrationText,
+          "--write-media",
+          audioPath,
+        ],
+        {
+          cwd: STUDIO_DIR,
+          stdio: "pipe",
+          encoding: "utf8",
+          timeout: 60_000,
+        }
+      );
+
+      if (edgeRes.status === 0 && fs.existsSync(audioPath) && fs.statSync(audioPath).size > 1000) {
+        const kb = (fs.statSync(audioPath).size / 1024).toFixed(1);
+        console.log(`[Video Studio] ✓ Ücretsiz edge-tts seslendirme hazır (${voice}, ${kb} KB)`);
+        return { audioSrc: `audio/${slug}.mp3`, provider: `edge-tts (${voice})` };
+      }
+
+      const stderr = (edgeRes.stderr || edgeRes.error?.message || "").trim().slice(0, 180);
+      console.warn(`[Video Studio] edge-tts (${voice}) başarısız: ${stderr || "komut bulunamadı"}`);
+      if (edgeRes.error && (edgeRes.error as NodeJS.ErrnoException).code === "ENOENT") {
+        break; // edge-tts kurulu değilse diğer sesleri denemeye gerek yok
+      }
+    } catch (err) {
+      console.warn(
+        `[Video Studio] edge-tts (${voice}) istisnası:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  console.warn("[Video Studio] Seslendirme üretilemedi; sessiz kinetik altyazılı MP4 ile devam ediliyor.");
+  return { provider: "silent" };
 }
 
 async function main(): Promise<void> {
@@ -364,7 +565,7 @@ async function main(): Promise<void> {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 
-  console.log(`\n[Video Studio] Atölye rehberi çekiliyor: slug="${slug}"`);
+  console.log(`\n[Video Studio v2] Atölye rehberi çekiliyor: slug="${slug}"`);
   const { data: row, error } = await supabase
     .from("articles")
     .select("*")
@@ -380,21 +581,21 @@ async function main(): Promise<void> {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const fallbackProps = buildFallbackReelProps(row as DbRow, slug);
-  console.log("[Video Studio] gemini-2.5-flash ile 5 sahneli Türkçe video senaryosu hazırlanıyor...");
+  console.log("[Video Studio v2] gemini-2.5-flash ile 30 sn sıkı Türkçe senaryo hazırlanıyor...");
   const reelProps = await generateScriptWithGemini(row as DbRow, slug, fallbackProps);
 
-  // Opsiyonel Türkçe seslendirme (hata verirse sessiz kinetik devam)
-  const audioFile = await tryGenerateOptionalTurkishVoiceover(reelProps, slug);
-  if (audioFile) {
-    reelProps.audioSrc = audioFile;
+  // Türkçe seslendirme (ElevenLabs → ücretsiz edge-tts → sessiz kinetik fallback)
+  const voiceResult = await tryGenerateTurkishVoiceover(reelProps, slug);
+  if (voiceResult.audioSrc) {
+    reelProps.audioSrc = voiceResult.audioSrc;
   }
 
   const propsPath = path.join(OUT_DIR, `${slug}.props.json`);
   const outputMp4Path = path.join(OUT_DIR, `${slug}.mp4`);
   fs.writeFileSync(propsPath, JSON.stringify(reelProps, null, 2), "utf8");
 
-  console.log(`[Video Studio] Senaryo kaydedildi: ${propsPath}`);
-  console.log(`[Video Studio] Remotion 9:16 MP4 render başlıyor -> ${outputMp4Path}`);
+  console.log(`[Video Studio v2] Senaryo kaydedildi: ${propsPath}`);
+  console.log(`[Video Studio v2] Remotion 9:16 MP4 render başlıyor -> ${outputMp4Path}`);
 
   const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
   const render = spawnSync(
@@ -426,17 +627,17 @@ async function main(): Promise<void> {
 
   const sizeMb = (fs.statSync(outputMp4Path).size / (1024 * 1024)).toFixed(2);
   console.log(`\n=============================================================`);
-  console.log(`✓ 9:16 ATÖLYE REEL HAZIR`);
+  console.log(`✓ 9:16 ATÖLYE REEL v2 HAZIR`);
   console.log(`  Slug  : ${slug}`);
   console.log(`  Çıktı : ${outputMp4Path} (${sizeMb} MB)`);
-  console.log(`  Boyut : 1080x1920 @ 30fps (50 sn, H.264 / yuv420p)`);
-  console.log(`  Ses   : ${audioFile ? "Türkçe seslendirme + kinetik altyazı" : "Sessiz kinetik altyazılı"}`);
+  console.log(`  Boyut : 1080x1920 @ 30fps (30.5 sn, Reels güvenli alanlı)`);
+  console.log(`  Ses   : ${voiceResult.provider}`);
   console.log(`=============================================================\n`);
 }
 
 main().catch((err) => {
   console.error(
-    "[Video Studio] KRİTİK HATA:",
+    "[Video Studio v2] KRİTİK HATA:",
     err instanceof Error ? err.message : String(err)
   );
   process.exit(1);

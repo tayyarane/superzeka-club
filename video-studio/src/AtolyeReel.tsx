@@ -9,11 +9,17 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import type { AtolyeReelProps, AtolyeReelStep } from "./types";
+import {
+  HOOK_DURATION_FRAMES,
+  OUTRO_DURATION_FRAMES,
+  STEP_DURATION_FRAMES,
+  type AtolyeReelProps,
+  type AtolyeReelStep,
+} from "./types";
 
 const COLORS = {
   obsidian: "#0B0B0E",
-  obsidianCard: "#131319",
+  obsidianCard: "#13131A",
   linen: "#F7F6F2",
   linenSubtle: "#EAE7DE",
   ink: "#0D0D0D",
@@ -30,6 +36,40 @@ const FONT_SANS =
   '"Inter", "Noto Sans", "DejaVu Sans", system-ui, -apple-system, sans-serif';
 const FONT_MONO =
   '"JetBrains Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+// Reels / TikTok / Shorts UI Güvenli Bölgeleri (1080×1920)
+const SAFE_PADDING = {
+  top: 170,
+  right: 140, // Sağdaki beğeni/yorum/paylaşım ikonları için güvenli alan
+  bottom: 280, // Alttaki açıklama/ses/kullanıcı adı barı için güvenli alan
+  left: 64,
+};
+
+function normalizeForOverlap(text: string): string {
+  return text
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^a-zçğıöşü0-9\s]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isDuplicateOfDetail(detail: string, promptPreview?: string): boolean {
+  if (!promptPreview || promptPreview.trim().length < 14) return true;
+  const a = normalizeForOverlap(detail);
+  const b = normalizeForOverlap(promptPreview);
+  if (!a || !b) return true;
+  if (a === b || a.includes(b) || b.includes(a)) return true;
+
+  const wordsA = new Set(a.split(" ").filter((w) => w.length >= 3));
+  const wordsB = b.split(" ").filter((w) => w.length >= 3);
+  if (wordsA.size === 0 || wordsB.length === 0) return false;
+
+  let overlap = 0;
+  for (const w of wordsB) {
+    if (wordsA.has(w)) overlap += 1;
+  }
+  return overlap / wordsB.length >= 0.65;
+}
 
 const SceneProgressHeader: React.FC<{
   track: string;
@@ -58,7 +98,7 @@ const SceneProgressHeader: React.FC<{
       <div
         style={{
           width: "100%",
-          height: 10,
+          height: 12,
           backgroundColor: darkSurface ? "rgba(255,255,255,0.12)" : "rgba(13,13,13,0.10)",
         }}
       >
@@ -77,18 +117,12 @@ const SceneProgressHeader: React.FC<{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "32px 64px 26px 64px",
+          padding: `28px ${SAFE_PADDING.right}px 22px ${SAFE_PADDING.left}px`,
           borderBottom: `2px solid ${borderCol}`,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <div
-            style={{
-              width: 22,
-              height: 22,
-              backgroundColor: COLORS.accent,
-            }}
-          />
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ width: 22, height: 22, backgroundColor: COLORS.accent }} />
           <span
             style={{
               fontFamily: FONT_DISPLAY,
@@ -108,8 +142,8 @@ const SceneProgressHeader: React.FC<{
         <div
           style={{
             fontFamily: FONT_MONO,
-            fontSize: 22,
-            fontWeight: 600,
+            fontSize: 21,
+            fontWeight: 700,
             letterSpacing: "0.14em",
             textTransform: "uppercase",
             color: subCol,
@@ -122,8 +156,71 @@ const SceneProgressHeader: React.FC<{
   );
 };
 
+/* Görsel `01 — 02 — 03` Adım Çubuğu */
+const StepStepperBar: React.FC<{ activeStep: 1 | 2 | 3 }> = ({ activeStep }) => {
+  const steps: Array<{ num: 1 | 2 | 3; label: string }> = [
+    { num: 1, label: "01" },
+    { num: 2, label: "02" },
+    { num: 3, label: "03" },
+  ];
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        width: "100%",
+        marginBottom: 46,
+      }}
+    >
+      {steps.map((s, idx) => {
+        const isActive = s.num === activeStep;
+        const isDone = s.num < activeStep;
+        return (
+          <React.Fragment key={s.label}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 82,
+                height: 58,
+                backgroundColor: isActive
+                  ? COLORS.accent
+                  : isDone
+                    ? COLORS.ink
+                    : "transparent",
+                border: `3px solid ${
+                  isActive ? COLORS.accent : isDone ? COLORS.ink : COLORS.hairlineLight
+                }`,
+                fontFamily: FONT_MONO,
+                fontSize: 28,
+                fontWeight: 800,
+                color: isActive || isDone ? "#FFFFFF" : COLORS.mutedDark,
+                flexShrink: 0,
+              }}
+            >
+              {s.label}
+            </div>
+            {idx < steps.length - 1 && (
+              <div
+                style={{
+                  flex: 1,
+                  height: 4,
+                  backgroundColor: isDone ? COLORS.ink : COLORS.hairlineLight,
+                  margin: "0 14px",
+                }}
+              />
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+};
+
 /* ============================================================================
- * SAHNE 1 (0–6 sn / 180 kare): Güçlü Kanca Başlık + "02 ATÖLYE • 60 SANİYEDE ÖĞREN"
+ * SAHNE 1 (0–4 sn / 120 kare): Güçlü Kanca Başlık + "02 ATÖLYE • 30 SANİYEDE ÖĞREN"
  * ========================================================================== */
 const HookScene: React.FC<{
   badge: string;
@@ -134,37 +231,43 @@ const HookScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const badgeIn = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
-  const titleIn = spring({ frame: frame - 8, fps, config: { damping: 16, stiffness: 110 } });
-  const subIn = spring({ frame: frame - 20, fps, config: { damping: 18, stiffness: 100 } });
-  const exitOpacity = interpolate(frame, [160, 180], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const badgeIn = spring({ frame, fps, config: { damping: 14, stiffness: 150 } });
+  const titleIn = spring({ frame: frame - 6, fps, config: { damping: 15, stiffness: 135 } });
+  const subIn = spring({ frame: frame - 14, fps, config: { damping: 16, stiffness: 120 } });
+  const exitProgress = interpolate(
+    frame,
+    [HOOK_DURATION_FRAMES - 12, HOOK_DURATION_FRAMES],
+    [0, 1],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+  );
 
   return (
     <AbsoluteFill
       style={{
         backgroundColor: COLORS.obsidian,
         color: COLORS.linen,
-        padding: "210px 68px 140px 68px",
+        padding: `${SAFE_PADDING.top}px ${SAFE_PADDING.right}px ${SAFE_PADDING.bottom}px ${SAFE_PADDING.left}px`,
         display: "flex",
         flexDirection: "column",
-        justifyContent: "space-between",
-        opacity: exitOpacity,
+        justifyContent: "center",
+        opacity: 1 - exitProgress,
+        transform: `translateY(${exitProgress * -36}px)`,
       }}
     >
-      {/* Arka Plan İnce İsviçre Izgara Çizgisi */}
+      {/* Arka Plan İnce İsviçre Çerçeve */}
       <div
         style={{
           position: "absolute",
-          inset: "150px 44px 72px 44px",
+          top: 135,
+          left: 38,
+          right: 112,
+          bottom: 245,
           border: `1px solid ${COLORS.hairlineDark}`,
           pointerEvents: "none",
         }}
       />
 
-      <div style={{ zIndex: 2, marginTop: 48 }}>
+      <div style={{ zIndex: 2 }}>
         <div
           style={{
             display: "inline-flex",
@@ -178,7 +281,7 @@ const HookScene: React.FC<{
             fontWeight: 700,
             letterSpacing: "0.14em",
             textTransform: "uppercase",
-            transform: `translateY(${interpolate(badgeIn, [0, 1], [28, 0])}px)`,
+            transform: `translateY(${interpolate(badgeIn, [0, 1], [24, 0])}px)`,
             opacity: badgeIn,
           }}
         >
@@ -187,15 +290,15 @@ const HookScene: React.FC<{
 
         <h1
           style={{
-            marginTop: 52,
+            marginTop: 48,
             marginBottom: 0,
             fontFamily: FONT_DISPLAY,
-            fontSize: 82,
+            fontSize: 88,
             fontWeight: 800,
-            lineHeight: 1.07,
+            lineHeight: 1.06,
             letterSpacing: "-0.04em",
             color: COLORS.linen,
-            transform: `translateY(${interpolate(titleIn, [0, 1], [48, 0])}px)`,
+            transform: `translateY(${interpolate(titleIn, [0, 1], [44, 0])}px)`,
             opacity: titleIn,
           }}
         >
@@ -204,8 +307,8 @@ const HookScene: React.FC<{
 
         <div
           style={{
-            marginTop: 44,
-            width: 140,
+            marginTop: 42,
+            width: 150,
             height: 8,
             backgroundColor: COLORS.accent,
             transform: `scaleX(${titleIn})`,
@@ -215,134 +318,120 @@ const HookScene: React.FC<{
 
         <p
           style={{
-            marginTop: 42,
+            marginTop: 38,
+            marginBottom: 0,
             fontFamily: FONT_SANS,
-            fontSize: 40,
-            lineHeight: 1.45,
-            color: "#D4D3CC",
-            maxWidth: 900,
-            transform: `translateY(${interpolate(subIn, [0, 1], [32, 0])}px)`,
+            fontSize: 42,
+            lineHeight: 1.42,
+            color: "#D8D7D0",
+            transform: `translateY(${interpolate(subIn, [0, 1], [28, 0])}px)`,
             opacity: subIn,
           }}
         >
           {subline}
         </p>
-      </div>
 
-      <div
-        style={{
-          zIndex: 2,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          borderTop: `2px solid ${COLORS.hairlineDark}`,
-          paddingTop: 30,
-          fontFamily: FONT_MONO,
-          fontSize: 24,
-          letterSpacing: "0.12em",
-          textTransform: "uppercase",
-          color: COLORS.mutedLight,
-        }}
-      >
-        <span>3 ADIMDA UYGULA</span>
-        <span style={{ color: COLORS.accent }}>{track}</span>
+        <div
+          style={{
+            marginTop: 56,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 18,
+            borderTop: `2px solid ${COLORS.hairlineDark}`,
+            paddingTop: 24,
+            fontFamily: FONT_MONO,
+            fontSize: 24,
+            letterSpacing: "0.14em",
+            textTransform: "uppercase",
+            color: COLORS.mutedLight,
+            opacity: subIn,
+          }}
+        >
+          <span>3 SOMUT ADIM</span>
+          <span style={{ color: COLORS.accent }}>•</span>
+          <span style={{ color: COLORS.accent }}>{track}</span>
+        </div>
       </div>
     </AbsoluteFill>
   );
 };
 
 /* ============================================================================
- * SAHNE 2–4: Adım 01 / 02 / 03 Kinetik Kart + Kopyalanabilir Türkçe Prompt
+ * SAHNE 2–4 (Her biri 7.5 sn / 225 kare): Dikey Ortalanmış Güvenli Alan + Adım Çubuğu
  * ========================================================================== */
 const StepScene: React.FC<{
   step: AtolyeReelStep;
-  durationFrames: number;
-}> = ({ step, durationFrames }) => {
+  activeStep: 1 | 2 | 3;
+}> = ({ step, activeStep }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const cardIn = spring({ frame, fps, config: { damping: 16, stiffness: 115 } });
-  const promptIn = spring({ frame: frame - 18, fps, config: { damping: 18, stiffness: 105 } });
-  const fadeOut = interpolate(frame, [durationFrames - 18, durationFrames], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 145 } });
+  const cardIn = spring({ frame: frame - 12, fps, config: { damping: 16, stiffness: 130 } });
+  const exitProgress = interpolate(
+    frame,
+    [STEP_DURATION_FRAMES - 12, STEP_DURATION_FRAMES],
+    [0, 1],
+    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+  );
 
-  // Kinetik yazma efekti: prompt metnini ilk ~55 karede pürüzsüz aç
+  const showPromptBox =
+    step.cardKind !== "workflow" && !isDuplicateOfDetail(step.detail, step.promptPreview);
+  const promptText = (step.promptPreview ?? "").trim();
+
+  // Canlı daktilo efekti + yanıp sönen turuncu imleç
   const revealChars = Math.floor(
-    interpolate(frame, [24, 90], [0, step.promptPreview.length], {
+    interpolate(frame, [16, 78], [0, promptText.length], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     })
   );
-  const visiblePrompt = step.promptPreview.slice(0, Math.max(1, revealChars));
+  const visiblePrompt = promptText.slice(0, Math.max(1, revealChars));
+  const cursorVisible = Math.floor(frame / 8) % 2 === 0;
+
+  const fallbackTags =
+    step.actionTags && step.actionTags.length >= 2
+      ? step.actionTags.slice(0, 3)
+      : ["Hızlı Kurulum", "Net Çıktı", "Hemen Uygula"];
 
   return (
     <AbsoluteFill
       style={{
         backgroundColor: COLORS.linen,
         color: COLORS.ink,
-        padding: "190px 64px 110px 64px",
+        padding: `${SAFE_PADDING.top}px ${SAFE_PADDING.right}px ${SAFE_PADDING.bottom}px ${SAFE_PADDING.left}px`,
         display: "flex",
         flexDirection: "column",
-        justifyContent: "space-between",
-        opacity: fadeOut,
+        justifyContent: "center",
+        opacity: 1 - exitProgress,
+        transform: `translateY(${exitProgress * -30}px)`,
       }}
     >
-      <div style={{ zIndex: 2 }}>
-        {/* Büyük İsviçre Adım Numarası + Çizgi */}
+      <div style={{ zIndex: 2, width: "100%" }}>
+        {/* 01 — 02 — 03 Görsel Adım Çubuğu */}
         <div
           style={{
-            display: "flex",
-            alignItems: "baseline",
-            justifyContent: "space-between",
-            borderBottom: `3px solid ${COLORS.ink}`,
-            paddingBottom: 24,
-            transform: `translateY(${interpolate(cardIn, [0, 1], [32, 0])}px)`,
-            opacity: cardIn,
+            transform: `translateY(${interpolate(enter, [0, 1], [22, 0])}px)`,
+            opacity: enter,
           }}
         >
-          <span
-            style={{
-              fontFamily: FONT_MONO,
-              fontSize: 30,
-              fontWeight: 700,
-              letterSpacing: "0.18em",
-              textTransform: "uppercase",
-              color: COLORS.accent,
-            }}
-          >
-            ADIM {step.stepNumber} / 03
-          </span>
-          <span
-            style={{
-              fontFamily: FONT_DISPLAY,
-              fontSize: 120,
-              fontWeight: 800,
-              lineHeight: 0.85,
-              letterSpacing: "-0.05em",
-              color: COLORS.ink,
-            }}
-          >
-            {step.stepNumber}
-          </span>
+          <StepStepperBar activeStep={activeStep} />
         </div>
 
-        {/* Adım Başlığı ve Somut Açıklama */}
+        {/* Büyük Başlık + Kısa Tam Cümle Açıklama */}
         <div
           style={{
-            marginTop: 46,
-            transform: `translateY(${interpolate(cardIn, [0, 1], [44, 0])}px)`,
-            opacity: cardIn,
+            transform: `translateY(${interpolate(enter, [0, 1], [36, 0])}px)`,
+            opacity: enter,
           }}
         >
           <h2
             style={{
               margin: 0,
               fontFamily: FONT_DISPLAY,
-              fontSize: 70,
+              fontSize: 74,
               fontWeight: 800,
-              lineHeight: 1.08,
+              lineHeight: 1.07,
               letterSpacing: "-0.035em",
               color: COLORS.ink,
             }}
@@ -351,99 +440,201 @@ const StepScene: React.FC<{
           </h2>
           <p
             style={{
-              marginTop: 28,
+              marginTop: 26,
               marginBottom: 0,
               fontFamily: FONT_SANS,
-              fontSize: 38,
-              lineHeight: 1.48,
-              color: "#32302B",
+              fontSize: 40,
+              lineHeight: 1.44,
+              color: "#2F2D28",
             }}
           >
             {step.detail}
           </p>
         </div>
 
-        {/* Kopyalanabilir Türkçe Prompt Kutusu */}
-        <div
-          style={{
-            marginTop: 54,
-            backgroundColor: COLORS.obsidian,
-            border: `2px solid ${COLORS.ink}`,
-            borderLeft: `12px solid ${COLORS.accent}`,
-            padding: "36px 40px",
-            transform: `translateY(${interpolate(promptIn, [0, 1], [40, 0])}px)`,
-            opacity: promptIn,
-          }}
-        >
+        {/* Gerçek ayrı prompt varsa siyah Prompt Kutusu, yoksa 2–3 etiketli Aksiyon / İş Akışı Kartı */}
+        {showPromptBox ? (
           <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 22,
-              fontFamily: FONT_MONO,
-              fontSize: 22,
-              fontWeight: 700,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-              color: COLORS.accent,
+              marginTop: 46,
+              backgroundColor: COLORS.obsidian,
+              border: `2px solid ${COLORS.ink}`,
+              borderLeft: `12px solid ${COLORS.accent}`,
+              padding: "34px 36px",
+              transform: `translateY(${interpolate(cardIn, [0, 1], [32, 0])}px) scale(${interpolate(
+                cardIn,
+                [0, 1],
+                [0.97, 1]
+              )})`,
+              opacity: cardIn,
             }}
           >
-            <span>KOPYALANABİLİR TÜRKÇE PROMPT</span>
-            <span style={{ color: COLORS.mutedLight }}>CTRL+C</span>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 20,
+                fontFamily: FONT_MONO,
+                fontSize: 21,
+                fontWeight: 700,
+                letterSpacing: "0.14em",
+                textTransform: "uppercase",
+                color: COLORS.accent,
+              }}
+            >
+              <span>KOPYALANABİLİR TÜRKÇE PROMPT</span>
+              <span style={{ color: COLORS.mutedLight }}>CTRL+C</span>
+            </div>
+
+            <p
+              style={{
+                margin: 0,
+                fontFamily: FONT_MONO,
+                fontSize: 33,
+                lineHeight: 1.48,
+                color: COLORS.linen,
+                whiteSpace: "pre-wrap",
+              }}
+            >
+              &ldquo;{visiblePrompt}
+              <span
+                style={{
+                  display: "inline-block",
+                  width: 14,
+                  height: 32,
+                  marginLeft: 4,
+                  verticalAlign: "middle",
+                  backgroundColor: COLORS.accent,
+                  opacity: cursorVisible ? 1 : 0,
+                }}
+              />
+              &rdquo;
+            </p>
           </div>
-
-          <p
+        ) : (
+          <div
             style={{
-              margin: 0,
-              fontFamily: FONT_MONO,
-              fontSize: 33,
-              lineHeight: 1.5,
-              color: COLORS.linen,
-              whiteSpace: "pre-wrap",
+              marginTop: 46,
+              backgroundColor: "#FFFFFF",
+              border: `3px solid ${COLORS.ink}`,
+              borderTop: `10px solid ${COLORS.accent}`,
+              padding: "34px 36px",
+              transform: `translateY(${interpolate(cardIn, [0, 1], [32, 0])}px) scale(${interpolate(
+                cardIn,
+                [0, 1],
+                [0.97, 1]
+              )})`,
+              opacity: cardIn,
             }}
           >
-            &ldquo;{visiblePrompt}&rdquo;
-          </p>
-        </div>
-      </div>
+            <div
+              style={{
+                fontFamily: FONT_MONO,
+                fontSize: 21,
+                fontWeight: 700,
+                letterSpacing: "0.16em",
+                textTransform: "uppercase",
+                color: COLORS.accent,
+                marginBottom: 22,
+              }}
+            >
+              AKSİYON / İŞ AKIŞI KARTI
+            </div>
 
-      {/* Alt Kinetik Altyazı Şeridi */}
-      <div
-        style={{
-          backgroundColor: COLORS.linenSubtle,
-          border: `2px solid ${COLORS.hairlineLight}`,
-          padding: "24px 32px",
-          display: "flex",
-          alignItems: "center",
-          gap: 18,
-        }}
-      >
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 14,
+                marginBottom: step.workflowNote ? 24 : 0,
+              }}
+            >
+              {fallbackTags.map((tag, idx) => {
+                const pillIn = spring({
+                  frame: frame - (16 + idx * 6),
+                  fps,
+                  config: { damping: 15, stiffness: 140 },
+                });
+                return (
+                  <div
+                    key={tag}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 10,
+                      backgroundColor: COLORS.linenSubtle,
+                      border: `2px solid ${COLORS.ink}`,
+                      padding: "12px 20px",
+                      fontFamily: FONT_MONO,
+                      fontSize: 24,
+                      fontWeight: 700,
+                      color: COLORS.ink,
+                      transform: `translateY(${interpolate(pillIn, [0, 1], [16, 0])}px)`,
+                      opacity: pillIn,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        backgroundColor: COLORS.accent,
+                      }}
+                    />
+                    <span>{tag}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {step.workflowNote && (
+              <p
+                style={{
+                  margin: 0,
+                  fontFamily: FONT_SANS,
+                  fontSize: 32,
+                  fontWeight: 600,
+                  lineHeight: 1.42,
+                  color: "#2F2D28",
+                }}
+              >
+                {step.workflowNote}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Alt Kinetik Özet Çizgisi */}
         <div
           style={{
-            width: 14,
-            height: 14,
-            backgroundColor: COLORS.accent,
-            flexShrink: 0,
-          }}
-        />
-        <span
-          style={{
-            fontFamily: FONT_SANS,
-            fontSize: 30,
-            fontWeight: 600,
-            color: COLORS.ink,
+            marginTop: 36,
+            backgroundColor: COLORS.linenSubtle,
+            borderLeft: `8px solid ${COLORS.ink}`,
+            padding: "20px 26px",
+            display: "flex",
+            alignItems: "center",
+            gap: 16,
+            opacity: cardIn,
           }}
         >
-          {step.captionLine || `Adım ${step.stepNumber} • ${step.title}`}
-        </span>
+          <span
+            style={{
+              fontFamily: FONT_SANS,
+              fontSize: 30,
+              fontWeight: 600,
+              color: COLORS.ink,
+            }}
+          >
+            {step.captionLine || `Adım ${step.stepNumber}: ${step.title}`}
+          </span>
+        </div>
       </div>
     </AbsoluteFill>
   );
 };
 
 /* ============================================================================
- * SAHNE 5 (Son 6 sn / 180 kare): SüperZeka.club/atolye CTA Kapanışı
+ * SAHNE 5 (Son 4 sn / 120 kare): SüperZeka.club/atolye CTA Kapanışı
  * ========================================================================== */
 const OutroCtaScene: React.FC<{
   ctaUrl: string;
@@ -453,15 +644,15 @@ const OutroCtaScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const mainIn = spring({ frame, fps, config: { damping: 15, stiffness: 120 } });
-  const pillIn = spring({ frame: frame - 14, fps, config: { damping: 16, stiffness: 110 } });
+  const mainIn = spring({ frame, fps, config: { damping: 14, stiffness: 140 } });
+  const pillIn = spring({ frame: frame - 10, fps, config: { damping: 15, stiffness: 130 } });
 
   return (
     <AbsoluteFill
       style={{
         backgroundColor: COLORS.obsidian,
         color: COLORS.linen,
-        padding: "200px 68px 140px 68px",
+        padding: `${SAFE_PADDING.top}px ${SAFE_PADDING.right}px ${SAFE_PADDING.bottom}px ${SAFE_PADDING.left}px`,
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
@@ -471,7 +662,10 @@ const OutroCtaScene: React.FC<{
       <div
         style={{
           position: "absolute",
-          inset: "150px 44px 72px 44px",
+          top: 135,
+          left: 38,
+          right: 112,
+          bottom: 245,
           border: `1px solid ${COLORS.hairlineDark}`,
           pointerEvents: "none",
         }}
@@ -481,23 +675,23 @@ const OutroCtaScene: React.FC<{
         style={{
           zIndex: 2,
           width: "100%",
-          transform: `translateY(${interpolate(mainIn, [0, 1], [40, 0])}px)`,
+          transform: `translateY(${interpolate(mainIn, [0, 1], [34, 0])}px)`,
           opacity: mainIn,
         }}
       >
         <div
           style={{
-            width: 84,
-            height: 84,
+            width: 82,
+            height: 82,
             backgroundColor: COLORS.obsidianCard,
             border: `2px solid ${COLORS.hairlineDark}`,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            marginBottom: 44,
+            marginBottom: 40,
           }}
         >
-          <div style={{ width: 36, height: 36, backgroundColor: COLORS.accent }} />
+          <div style={{ width: 34, height: 34, backgroundColor: COLORS.accent }} />
         </div>
 
         <p
@@ -516,12 +710,12 @@ const OutroCtaScene: React.FC<{
 
         <h2
           style={{
-            marginTop: 26,
+            marginTop: 24,
             marginBottom: 0,
             fontFamily: FONT_DISPLAY,
-            fontSize: 78,
+            fontSize: 80,
             fontWeight: 800,
-            lineHeight: 1.08,
+            lineHeight: 1.07,
             letterSpacing: "-0.04em",
             color: COLORS.linen,
           }}
@@ -531,13 +725,13 @@ const OutroCtaScene: React.FC<{
 
         <div
           style={{
-            marginTop: 54,
+            marginTop: 48,
             display: "inline-block",
             backgroundColor: COLORS.accent,
             color: "#FFFFFF",
-            padding: "28px 44px",
+            padding: "26px 40px",
             fontFamily: FONT_MONO,
-            fontSize: 42,
+            fontSize: 40,
             fontWeight: 700,
             letterSpacing: "-0.01em",
             transform: `scale(${interpolate(pillIn, [0, 1], [0.92, 1])})`,
@@ -549,10 +743,11 @@ const OutroCtaScene: React.FC<{
 
         <p
           style={{
-            marginTop: 46,
+            marginTop: 42,
+            marginBottom: 0,
             fontFamily: FONT_SANS,
             fontSize: 34,
-            lineHeight: 1.45,
+            lineHeight: 1.44,
             color: COLORS.mutedLight,
           }}
         >
@@ -566,16 +761,20 @@ const OutroCtaScene: React.FC<{
 export const AtolyeReel: React.FC<AtolyeReelProps> = (props) => {
   const frame = useCurrentFrame();
 
-  // Sahne 1 (0-180) ve Sahne 5 (1320-1500) koyu obsidian, Sahne 2-4 (180-1320) keten krem
-  const isDarkSurface = frame < 180 || frame >= 1320;
+  const step1Start = HOOK_DURATION_FRAMES; // 120
+  const step2Start = step1Start + STEP_DURATION_FRAMES; // 345
+  const step3Start = step2Start + STEP_DURATION_FRAMES; // 570
+  const outroStart = step3Start + STEP_DURATION_FRAMES; // 795
+
+  const isDarkSurface = frame < step1Start || frame >= outroStart;
   const sceneLabel =
-    frame < 180
+    frame < step1Start
       ? "GİRİŞ"
-      : frame < 540
+      : frame < step2Start
         ? "ADIM 01"
-        : frame < 900
+        : frame < step3Start
           ? "ADIM 02"
-          : frame < 1320
+          : frame < outroStart
             ? "ADIM 03"
             : "TAM REHBER";
 
@@ -595,7 +794,7 @@ export const AtolyeReel: React.FC<AtolyeReelProps> = (props) => {
         />
       ) : null}
 
-      <Sequence from={0} durationInFrames={180} name="Scene-01-Hook">
+      <Sequence from={0} durationInFrames={HOOK_DURATION_FRAMES} name="Scene-01-Hook">
         <HookScene
           badge={props.hookBadge}
           headline={props.hookHeadline}
@@ -604,19 +803,19 @@ export const AtolyeReel: React.FC<AtolyeReelProps> = (props) => {
         />
       </Sequence>
 
-      <Sequence from={180} durationInFrames={360} name="Scene-02-Step-01">
-        <StepScene step={props.steps[0]} durationFrames={360} />
+      <Sequence from={step1Start} durationInFrames={STEP_DURATION_FRAMES} name="Scene-02-Step-01">
+        <StepScene step={props.steps[0]} activeStep={1} />
       </Sequence>
 
-      <Sequence from={540} durationInFrames={360} name="Scene-03-Step-02">
-        <StepScene step={props.steps[1]} durationFrames={360} />
+      <Sequence from={step2Start} durationInFrames={STEP_DURATION_FRAMES} name="Scene-03-Step-02">
+        <StepScene step={props.steps[1]} activeStep={2} />
       </Sequence>
 
-      <Sequence from={900} durationInFrames={420} name="Scene-04-Step-03">
-        <StepScene step={props.steps[2]} durationFrames={420} />
+      <Sequence from={step3Start} durationInFrames={STEP_DURATION_FRAMES} name="Scene-04-Step-03">
+        <StepScene step={props.steps[2]} activeStep={3} />
       </Sequence>
 
-      <Sequence from={1320} durationInFrames={180} name="Scene-05-CTA">
+      <Sequence from={outroStart} durationInFrames={OUTRO_DURATION_FRAMES} name="Scene-05-CTA">
         <OutroCtaScene
           ctaUrl={props.ctaUrl}
           ctaHeadline={props.ctaHeadline}
