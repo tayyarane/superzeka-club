@@ -1,14 +1,79 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { slugifyTr } from "../src/lib/slugify";
 
 const LINK_CHECK_TIMEOUT_MS = 8_000;
-const HF_SYNC_TIMEOUT_MS = 12_000;
+const HF_API_TIMEOUT_MS = 12_000;
+const HF_README_TIMEOUT_MS = 7_000;
+const GEMINI_CARD_TIMEOUT_MS = 25_000;
 const MAX_CONSECUTIVE_TOOL_FAILURES = 3;
-const MAX_NEW_HF_MODELS_PER_RUN = 5;
+const MAX_NEW_HF_MODELS_PER_RUN = 18; // Koşu başına 15–20 yeni model hedefi
+const PER_CATEGORY_FETCH_LIMIT = 18;
+const MAX_PER_CATEGORY_QUOTA = 4;
+
+type HfPipelineCategory =
+  | "text-generation"
+  | "image-text-to-text"
+  | "text-to-image"
+  | "text-to-video"
+  | "text-to-speech";
+
+interface CategoryConfig {
+  pipelineTag: HfPipelineCategory;
+  primaryCategory: "Sohbet" | "Kod" | "Görsel" | "Ses & Video" | "Üretkenlik";
+  defaultCategories: Array<"Sohbet" | "Kod" | "Görsel" | "Ses & Video" | "Üretkenlik">;
+  minLikes: number;
+  minDownloads: number;
+  turkishLabel: string;
+}
+
+const HF_CATEGORY_CONFIGS: CategoryConfig[] = [
+  {
+    pipelineTag: "text-generation",
+    primaryCategory: "Sohbet",
+    defaultCategories: ["Sohbet", "Kod"],
+    minLikes: 70,
+    minDownloads: 2_500,
+    turkishLabel: "Metin & Kod Üretimi",
+  },
+  {
+    pipelineTag: "image-text-to-text",
+    primaryCategory: "Sohbet",
+    defaultCategories: ["Sohbet", "Görsel"],
+    minLikes: 50,
+    minDownloads: 1_500,
+    turkishLabel: "Görsel + Metin (VLM)",
+  },
+  {
+    pipelineTag: "text-to-image",
+    primaryCategory: "Görsel",
+    defaultCategories: ["Görsel"],
+    minLikes: 60,
+    minDownloads: 2_000,
+    turkishLabel: "Metinden Görsel Üretimi",
+  },
+  {
+    pipelineTag: "text-to-video",
+    primaryCategory: "Ses & Video",
+    defaultCategories: ["Ses & Video", "Görsel"],
+    minLikes: 50,
+    minDownloads: 1_000,
+    turkishLabel: "Metinden Video Üretimi",
+  },
+  {
+    pipelineTag: "text-to-speech",
+    primaryCategory: "Ses & Video",
+    defaultCategories: ["Ses & Video"],
+    minLikes: 45,
+    minDownloads: 1_000,
+    turkishLabel: "Metinden Ses Üretimi (TTS)",
+  },
+];
 
 const TRUSTED_OPEN_WEIGHT_ORGS = new Set([
+  // LLM & VLM liderleri
   "qwen",
   "google",
   "meta-llama",
@@ -21,7 +86,51 @@ const TRUSTED_OPEN_WEIGHT_ORGS = new Set([
   "coherelabs",
   "liquidai",
   "zai-org",
+  "thudm",
+  "openai",
+  "apple",
+  "moonshotai",
+  "minimaxai",
+  "xai-org",
+  "internlm",
+  "openbmb",
+  "01-ai",
+  "baai",
+  // Görsel & Video liderleri
+  "black-forest-labs",
+  "stabilityai",
+  "wan-ai",
+  "tencent",
+  "bytedance",
+  "lightricks",
+  "genmo",
+  "rhymes-ai",
+  "kwaivgi",
+  "hidream-ai",
+  "briaai",
+  "playgroundai",
+  "stepfun-ai",
+  "fal",
+  "huggingface",
+  // Ses & TTS liderleri
+  "hexgrad",
+  "nari-labs",
+  "sesame",
+  "fishaudio",
+  "coqui",
+  "kyutai",
+  "resembleai",
+  "suno",
+  "canopylabs",
+  "zyphra",
+  "myshell-ai",
+  "sparkaudio",
+  "f5-tts",
+  "swivid",
 ]);
+
+const SPAM_OR_FORK_REPO_REGEX =
+  /(fp8|fp4|int8|int4|awq|gptq|bnb|mlx|exl2|imatrix|gguf-quant|abliterated|uncensored|lora|dora|finetune|fine-tune|merged|frankenmerge|test-model|mirror|reupload|backup|-base$)/i;
 
 interface DbToolRow {
   id: string;
@@ -31,6 +140,9 @@ interface DbToolRow {
   hf_download_url?: string | null;
   status?: string | null;
   consecutive_failures?: number | null;
+  min_vram_gb?: number | null;
+  min_ram_gb?: number | null;
+  parameters_label?: string | null;
 }
 
 interface HfApiModel {
@@ -41,7 +153,31 @@ interface HfApiModel {
   pipeline_tag?: string;
   tags?: string[];
   gated?: boolean | string;
+  lastModified?: string;
+  cardData?: {
+    license?: string;
+    license_name?: string;
+    language?: string | string[];
+  };
+  safetensors?: {
+    total?: number;
+  };
 }
+
+const TurkishModelCardSchema = z.object({
+  tagline: z.string().min(10).max(160),
+  description: z.string().min(30).max(520),
+  best_for: z.string().min(8).max(200),
+  turkish_note: z.string().min(12).max(240),
+  turkish_score: z.number().min(5.5).max(9.6),
+  pricing_detail: z.string().min(8).max(160).optional(),
+  parameters_label: z.string().min(1).max(24).nullable().optional(),
+  min_vram_gb: z.number().int().min(2).max(96),
+  min_ram_gb: z.number().int().min(4).max(128),
+  ollama_cmd: z.string().min(6).max(80).nullable().optional(),
+});
+
+type TurkishModelCard = z.infer<typeof TurkishModelCardSchema>;
 
 function loadLocalEnvIfPresent(): void {
   const envPath = path.resolve(process.cwd(), ".env.local");
@@ -71,6 +207,8 @@ function parseCliArgs(argv: string[]): {
   dryRun: boolean;
   skipReaper: boolean;
   skipHfSync: boolean;
+  skipStatsRefresh: boolean;
+  maxNew: number;
   help: boolean;
 } {
   let dryRun =
@@ -78,16 +216,26 @@ function parseCliArgs(argv: string[]): {
     String(process.env.DRY_RUN ?? "") === "1";
   let skipReaper = false;
   let skipHfSync = false;
+  let skipStatsRefresh = false;
+  let maxNew = MAX_NEW_HF_MODELS_PER_RUN;
   let help = false;
 
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
     if (arg === "--help" || arg === "-h") help = true;
     else if (arg === "--dry-run" || arg === "--dry_run") dryRun = true;
     else if (arg === "--skip-reaper") skipReaper = true;
     else if (arg === "--skip-hf") skipHfSync = true;
+    else if (arg === "--skip-stats") skipStatsRefresh = true;
+    else if (arg === "--max-new" && argv[i + 1]) {
+      const parsed = Number(argv[++i]);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 25) {
+        maxNew = Math.round(parsed);
+      }
+    }
   }
 
-  return { dryRun, skipReaper, skipHfSync, help };
+  return { dryRun, skipReaper, skipHfSync, skipStatsRefresh, maxNew, help };
 }
 
 function normalizeUrlForCheck(raw: string | null | undefined): string | null {
@@ -99,6 +247,14 @@ function normalizeUrlForCheck(raw: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+function extractHfRepoId(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const match = rawUrl
+    .trim()
+    .match(/^https?:\/\/(?:www\.)?huggingface\.co\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)/i);
+  return match?.[1] ?? null;
 }
 
 /**
@@ -113,7 +269,7 @@ async function probeToolUrl(url: string): Promise<{
 }> {
   const headers = {
     "User-Agent":
-      "Mozilla/5.0 (compatible; SuperZekaClubDizinReaper/2.0; +https://superzeka.club)",
+      "Mozilla/5.0 (compatible; SuperZekaClubDizinReaper/2.1; +https://superzeka.club)",
     Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
   };
 
@@ -127,7 +283,6 @@ async function probeToolUrl(url: string): Promise<{
         signal: controller.signal,
         headers,
       });
-      // GET gövdesini indirip belleği şişirmeden hemen iptal et
       if (method === "GET") {
         await res.body?.cancel().catch(() => undefined);
       }
@@ -148,7 +303,6 @@ async function probeToolUrl(url: string): Promise<{
       return { alive: true, status: head.status, reason: `HEAD ${head.status}` };
     }
     if (head.status === 404 || head.status === 410) {
-      // Bazı sunucular HEAD için 404 dönüp GET'te 200 dönebildiğinden GET ile son kez doğrula
       const getVerify = await runProbe("GET");
       if (getVerify.ok && getVerify.status < 400) {
         return { alive: true, status: getVerify.status, reason: `GET ${getVerify.status}` };
@@ -159,7 +313,6 @@ async function probeToolUrl(url: string): Promise<{
         reason: getVerify.ok ? `GET ${getVerify.status}` : `HEAD ${head.status}`,
       };
     }
-    // 403 / 405 / 501 gibi HEAD kısıtlarında GET ile kontrol et
     const getFallback = await runProbe("GET");
     if (getFallback.ok) {
       if (getFallback.status === 404 || getFallback.status === 410) {
@@ -177,7 +330,6 @@ async function probeToolUrl(url: string): Promise<{
     return { alive: false, status: null, reason: getFallback.error };
   }
 
-  // HEAD ağ/timeout hatası verdiyse GET ile tek yedek dene
   const getRetry = await runProbe("GET");
   if (getRetry.ok) {
     if (getRetry.status < 400 || getRetry.status === 403 || getRetry.status === 429) {
@@ -189,96 +341,104 @@ async function probeToolUrl(url: string): Promise<{
   return { alive: false, status: null, reason: getRetry.error };
 }
 
-async function runDeadLinkReaper(
-  supabase: SupabaseClient,
-  dryRun: boolean
-): Promise<{
-  checked: number;
-  healthy: number;
-  failed: number;
-  archived: string[];
-}> {
-  const { data, error } = await supabase
-    .from("tools")
-    .select("id, slug, name, url, status, consecutive_failures")
-    .eq("status", "published")
-    .limit(200);
+async function fetchHfModelDetails(repoId: string): Promise<HfApiModel | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HF_API_TIMEOUT_MS);
+  try {
+    const res = await fetch(`https://huggingface.co/api/models/${repoId}`, {
+      method: "GET",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "SuperZekaClubDizinSync/2.1 (+https://superzeka.club)",
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as HfApiModel;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-  if (error) {
-    throw new Error(`tools okunamadı: ${error.message}`);
+async function fetchHfReadmeExcerpt(repoId: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HF_README_TIMEOUT_MS);
+  try {
+    const res = await fetch(`https://huggingface.co/${repoId}/raw/main/README.md`, {
+      method: "GET",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "SuperZekaClubDizinSync/2.1 (+https://superzeka.club)",
+        Accept: "text/plain,text/markdown,*/*;q=0.8",
+      },
+    });
+    if (!res.ok) return "";
+    const text = await res.text();
+    // YAML frontmatter'ı temizleyip ilk ~3200 karakter özeti döndür
+    const withoutFrontmatter = text.replace(/^---[\s\S]*?---\s*/, "").trim();
+    return withoutFrontmatter.replace(/\s+/g, " ").slice(0, 3200);
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseParameterInfo(
+  repoName: string,
+  safetensorsTotal?: number
+): { label: string; billions: number } | null {
+  if (typeof safetensorsTotal === "number" && safetensorsTotal > 10_000_000) {
+    if (safetensorsTotal >= 1_000_000_000) {
+      const b = Math.round((safetensorsTotal / 1_000_000_000) * 10) / 10;
+      const label = Number.isInteger(b) ? `${b}B` : `${b}B`;
+      return { label, billions: b };
+    }
+    const m = Math.round(safetensorsTotal / 1_000_000);
+    return { label: `${m}M`, billions: Math.max(0.1, m / 1000) };
   }
 
-  const rows = (data ?? []) as DbToolRow[];
-  let healthy = 0;
-  let failed = 0;
-  const archived: string[] = [];
-  const checkedAtIso = new Date().toISOString();
-
-  for (const row of rows) {
-    const cleanUrl = normalizeUrlForCheck(row.url);
-    if (!cleanUrl) continue;
-
-    const probe = await probeToolUrl(cleanUrl);
-    const prevFailures =
-      typeof row.consecutive_failures === "number" && Number.isFinite(row.consecutive_failures)
-        ? row.consecutive_failures
-        : 0;
-
-    if (probe.alive) {
-      healthy += 1;
-      if (!dryRun) {
-        await supabase
-          .from("tools")
-          .update({
-            consecutive_failures: 0,
-            last_checked_at: checkedAtIso,
-          })
-          .eq("id", row.id);
-      }
-      continue;
-    }
-
-    failed += 1;
-    const nextFailures = prevFailures + 1;
-    const shouldArchive = nextFailures >= MAX_CONSECUTIVE_TOOL_FAILURES;
-
-    console.warn(
-      `[sync-dizin/reaper] ${row.name} (${cleanUrl}) -> HATA (${probe.reason}) | ardışık hata: ${nextFailures}/${MAX_CONSECUTIVE_TOOL_FAILURES}${
-        shouldArchive ? " -> ARCHIVED" : ""
-      }`
-    );
-
-    if (shouldArchive) {
-      archived.push(`${row.name} (${row.slug})`);
-    }
-
-    if (!dryRun) {
-      await supabase
-        .from("tools")
-        .update({
-          consecutive_failures: nextFailures,
-          last_checked_at: checkedAtIso,
-          ...(shouldArchive ? { status: "archived", updated_at: checkedAtIso } : {}),
-        })
-        .eq("id", row.id);
+  const bMatch = repoName.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)\s*[bB](?:$|[-_.\s])/);
+  if (bMatch?.[1]) {
+    const billions = Number(bMatch[1]);
+    if (Number.isFinite(billions) && billions >= 0.3 && billions <= 700) {
+      return { label: `${billions}B`, billions };
     }
   }
 
-  return { checked: rows.length, healthy, failed, archived };
+  const mMatch = repoName.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)\s*[mM](?:$|[-_.\s])/);
+  if (mMatch?.[1]) {
+    const millions = Number(mMatch[1]);
+    if (Number.isFinite(millions) && millions >= 20 && millions <= 999) {
+      return { label: `${Math.round(millions)}M`, billions: millions / 1000 };
+    }
+  }
+
+  return null;
 }
 
-function parseParameterCountB(repoName: string): { label: string; billions: number } | null {
-  const match = repoName.match(/(?:^|[-_.\s])(\d+(?:\.\d+)?)\s*[bB](?:$|[-_.\s])/);
-  if (!match?.[1]) return null;
-  const billions = Number(match[1]);
-  if (!Number.isFinite(billions) || billions < 0.5 || billions > 405) return null;
-  const formatted = Number.isInteger(billions) ? `${billions}B` : `${billions}B`;
-  return { label: formatted, billions };
-}
-
-function estimateVramAndRamGb(billions: number): { minVramGb: number; minRamGb: number } {
-  // Q4_K_M + KV cache güvenlik payı
-  const minVramGb = Math.max(3, Math.ceil(billions * 0.65) + 1);
+function estimateVramAndRamGb(
+  billions: number | null,
+  pipelineTag: HfPipelineCategory
+): { minVramGb: number; minRamGb: number } {
+  if (pipelineTag === "text-to-speech") {
+    const vram = billions && billions > 2 ? Math.max(4, Math.ceil(billions * 1.4)) : 4;
+    return { minVramGb: Math.min(16, vram), minRamGb: vram <= 4 ? 8 : 16 };
+  }
+  if (pipelineTag === "text-to-image") {
+    const vram = billions ? Math.max(6, Math.ceil(billions * 1.15)) : 8;
+    return { minVramGb: Math.min(24, vram), minRamGb: vram <= 8 ? 16 : 24 };
+  }
+  if (pipelineTag === "text-to-video") {
+    const vram = billions ? Math.max(8, Math.ceil(billions * 1.35)) : 12;
+    return { minVramGb: Math.min(48, vram), minRamGb: vram <= 12 ? 16 : 32 };
+  }
+  // text-generation & image-text-to-text (Q4_K_M + KV cache)
+  const b = billions ?? 8;
+  const extraVision = pipelineTag === "image-text-to-text" ? 1 : 0;
+  const minVramGb = Math.max(3, Math.ceil(b * 0.65) + 1 + extraVision);
   const minRamGb =
     minVramGb <= 4
       ? 8
@@ -294,16 +454,26 @@ function estimateVramAndRamGb(billions: number): { minVramGb: number; minRamGb: 
   return { minVramGb, minRamGb };
 }
 
-function inferOllamaCmd(repoId: string, paramLabel: string): string | null {
+function inferOllamaCmd(
+  repoId: string,
+  paramLabel: string | null,
+  pipelineTag: HfPipelineCategory
+): string | null {
+  if (pipelineTag !== "text-generation" && pipelineTag !== "image-text-to-text") {
+    return null;
+  }
   const lower = repoId.toLowerCase();
-  const size = paramLabel.toLowerCase();
-  if (lower.includes("qwen3")) return `ollama run qwen3:${size}`;
-  if (lower.includes("qwen2.5-coder")) return `ollama run qwen2.5-coder:${size}`;
-  if (lower.includes("qwen2.5")) return `ollama run qwen2.5:${size}`;
-  if (lower.includes("gemma-3") || lower.includes("gemma3")) return `ollama run gemma3:${size}`;
-  if (lower.includes("deepseek-r1")) return `ollama run deepseek-r1:${size}`;
-  if (lower.includes("llama-3.3")) return `ollama run llama3.3:${size}`;
-  if (lower.includes("llama-3.2")) return `ollama run llama3.2:${size}`;
+  const size = paramLabel ? paramLabel.toLowerCase() : "";
+  if (lower.includes("qwen3") && size) return `ollama run qwen3:${size}`;
+  if (lower.includes("qwen2.5-vl") && size) return `ollama run qwen2.5vl:${size}`;
+  if (lower.includes("qwen2.5-coder") && size) return `ollama run qwen2.5-coder:${size}`;
+  if (lower.includes("qwen2.5") && size) return `ollama run qwen2.5:${size}`;
+  if ((lower.includes("gemma-3") || lower.includes("gemma3")) && size) {
+    return `ollama run gemma3:${size}`;
+  }
+  if (lower.includes("deepseek-r1") && size) return `ollama run deepseek-r1:${size}`;
+  if (lower.includes("llama-3.3") && size) return `ollama run llama3.3:${size}`;
+  if (lower.includes("llama-3.2") && size) return `ollama run llama3.2:${size}`;
   if (lower.includes("mistral-small-3.1")) return "ollama run mistral-small3.1";
   if (lower.includes("phi-4-mini")) return "ollama run phi4-mini";
   if (lower.includes("phi-4")) return "ollama run phi4";
@@ -324,52 +494,392 @@ function formatMakerName(org: string): string {
     coherelabs: "Cohere Labs",
     liquidai: "Liquid AI",
     "zai-org": "Z.ai",
+    thudm: "Zhipu AI (THUDM)",
+    "black-forest-labs": "Black Forest Labs",
+    stabilityai: "Stability AI",
+    "wan-ai": "Alibaba Wan",
+    tencent: "Tencent",
+    bytedance: "ByteDance",
+    lightricks: "Lightricks",
+    "stepfun-ai": "StepFun",
+    hexgrad: "Hexgrad (Kokoro)",
+    "nari-labs": "Nari Labs",
+    sesame: "Sesame AI",
+    fishaudio: "Fish Audio",
+    kyutai: "Kyutai",
+    resembleai: "Resemble AI",
+    canopylabs: "Canopy Labs",
+    huggingface: "Hugging Face",
+    openai: "OpenAI",
+    apple: "Apple",
   };
   return map[org.toLowerCase()] ?? org;
 }
 
-async function runHuggingFaceTrendingSync(
-  supabase: SupabaseClient,
-  dryRun: boolean
-): Promise<{ fetched: number; added: string[] }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), HF_SYNC_TIMEOUT_MS);
+function extractLicenseLabel(model: HfApiModel): string {
+  const fromCard = model.cardData?.license_name || model.cardData?.license;
+  if (typeof fromCard === "string" && fromCard.trim()) {
+    return fromCard.trim().toUpperCase();
+  }
+  const licenseTag = (model.tags ?? []).find((t) => t.startsWith("license:"));
+  if (licenseTag) {
+    return licenseTag.slice("license:".length).trim().toUpperCase();
+  }
+  return "Açık Ağırlık";
+}
 
-  let models: HfApiModel[] = [];
+function stripJsonFences(raw: string): string {
+  return raw
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+}
+
+/**
+ * Yeni keşfedilen açık ağırlıklı model için `gemini-2.5-flash` ile
+ * sıfır çeviri kokusu, temiz Türkçe Dizin kartı üretir.
+ * GEMINI_API_KEY yoksa veya hata olursa temiz kurallı Türkçe yedek döner.
+ */
+async function generateTurkishModelCardWithGemini(params: {
+  repoId: string;
+  displayName: string;
+  maker: string;
+  category: CategoryConfig;
+  license: string;
+  tags: string[];
+  likes: number;
+  downloads: number;
+  readmeExcerpt: string;
+  fallbackParamLabel: string | null;
+  fallbackVramGb: number;
+  fallbackRamGb: number;
+  fallbackOllamaCmd: string | null;
+}): Promise<TurkishModelCard> {
+  const fallbackCard: TurkishModelCard = {
+    tagline: `${params.displayName} — ${params.category.turkishLabel} için ücretsiz açık ağırlıklı model`,
+    description: `${params.maker} tarafından ${params.license} lisansıyla yayımlanan${
+      params.fallbackParamLabel ? ` ${params.fallbackParamLabel} parametreli` : ""
+    } açık ağırlıklı ${params.category.turkishLabel.toLocaleLowerCase("tr-TR")} modeli. Yaklaşık ${
+      params.fallbackVramGb
+    } GB VRAM ile kendi bilgisayarında aboneliksiz çalıştırılabilir.`,
+    best_for: `${params.category.turkishLabel}, çevrimdışı yerel üretim (${params.fallbackVramGb} GB+ VRAM)`,
+    turkish_note:
+      params.category.pipelineTag === "text-generation" ||
+      params.category.pipelineTag === "image-text-to-text"
+        ? "Çok dilli açık ağırlıklı model; teknik Türkçe ve günlük talimatlarda yerel kullanım için uygundur."
+        : "Türkçe veya İngilizce istemlerle yerel üretim destekler; en tutarlı sonuç için kısa ve net tarifler önerilir.",
+    turkish_score: 8.4,
+    pricing_detail: `${params.license} • Kendi bilgisayarında %100 ücretsiz`,
+    parameters_label: params.fallbackParamLabel,
+    min_vram_gb: params.fallbackVramGb,
+    min_ram_gb: params.fallbackRamGb,
+    ollama_cmd: params.fallbackOllamaCmd,
+  };
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) {
+    return fallbackCard;
+  }
+
+  const prompt = [
+    "Sen Tarık, SüperZeka.club Dizin Masası Analistisin.",
+    "Aşağıdaki Hugging Face açık ağırlıklı modeli incele ve Türkiye'deki kullanıcılar için temiz, doğal, sıfır çeviri kokulu Türkçe Dizin kartı üret.",
+    "KLIŞE YASAĞI: 'devrim niteliğinde', 'oyun değiştirici', 'çığır açan', 'hızla değişen dünyada' gibi laflar YASAK.",
+    "",
+    `MODEL REPO: ${params.repoId}`,
+    `GÖRÜNEN AD: ${params.displayName}`,
+    `ÜRETİCİ: ${params.maker}`,
+    `KATEGORİ: ${params.category.pipelineTag} (${params.category.turkishLabel})`,
+    `LİSANS: ${params.license}`,
+    `BEĞENİ / İNDİRME: ${params.likes} beğeni / ${params.downloads} indirme`,
+    `TAHMİNİ PARAMETRE: ${params.fallbackParamLabel ?? "Bilinmiyor"}`,
+    `TAHMİNİ VRAM / RAM: ${params.fallbackVramGb} GB VRAM / ${params.fallbackRamGb} GB RAM`,
+    `TAHMİNİ OLLAMA KOMUTU: ${params.fallbackOllamaCmd ?? "yok (null bırak)"}`,
+    `ETİKETLER: ${params.tags.slice(0, 14).join(", ") || "yok"}`,
+    `README ÖZETİ: ${params.readmeExcerpt || "(README alınamadı, repo bilgilerine dayan)"}`,
+    "",
+    "YALNIZCA aşağıdaki JSON şemasını döndür:",
+    JSON.stringify(
+      {
+        tagline: "En fazla 100 karakterlik net, vurucu tek satır Türkçe özet",
+        description: "2-3 cümlelik akıcı, somut Türkçe açıklama (ne yapar, hangi farkı yaratır)",
+        best_for: "Virgülle ayrılmış 2-3 somut kullanım senaryosu (Türkçe)",
+        turkish_note:
+          "Modelin Türkçe desteği / Türkiye'deki kullanıcı için pratik notu (dürüst, abartısız, 1 cümle)",
+        turkish_score: 8.5,
+        pricing_detail: "Lisans ve ücretsiz yerel kullanım özeti (örn. 'Apache 2.0 • Yerel donanımda ücretsiz')",
+        parameters_label: "Varsa '8B', '14B', '82M' gibi kısa etiket, yoksa null",
+        min_vram_gb: params.fallbackVramGb,
+        min_ram_gb: params.fallbackRamGb,
+        ollama_cmd:
+          "Yalnızca resmi Ollama kütüphanesinde bulunan bir LLM/VLM ise 'ollama run ...', değilse null",
+      },
+      null,
+      2
+    ),
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_CARD_TIMEOUT_MS);
+
   try {
     const res = await fetch(
-      "https://huggingface.co/api/models?pipeline_tag=text-generation&sort=trendingScore&direction=-1&limit=30",
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+        geminiKey
+      )}`,
       {
-        method: "GET",
+        method: "POST",
         signal: controller.signal,
-        headers: {
-          "User-Agent": "SuperZekaClubDizinSync/2.0 (+https://superzeka.club)",
-          Accept: "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens: 900,
+            responseMimeType: "application/json",
+          },
+        }),
       }
     );
 
     if (!res.ok) {
-      console.warn(`[sync-dizin/hf] Hugging Face API HTTP ${res.status} — senkronizasyon atlandı.`);
-      return { fetched: 0, added: [] };
+      console.warn(`[sync-dizin/gemini] HTTP ${res.status} (${params.repoId}) — yedek kart kullanıldı.`);
+      return fallbackCard;
     }
 
-    const parsed = (await res.json()) as unknown;
-    models = Array.isArray(parsed) ? (parsed as HfApiModel[]) : [];
+    const body = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = body.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? "")
+      .join("")
+      .trim();
+
+    if (!rawText) return fallbackCard;
+
+    const parsedJson = JSON.parse(stripJsonFences(rawText)) as unknown;
+    const validated = TurkishModelCardSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      return fallbackCard;
+    }
+
+    const d = validated.data;
+    const sanitizedOllama =
+      d.ollama_cmd && /^ollama\s+run\s+[a-z0-9._:/-]+$/i.test(d.ollama_cmd.trim())
+        ? d.ollama_cmd.trim()
+        : params.fallbackOllamaCmd;
+
+    return {
+      tagline: d.tagline.trim(),
+      description: d.description.trim(),
+      best_for: d.best_for.trim(),
+      turkish_note: d.turkish_note.trim(),
+      turkish_score: Math.round(d.turkish_score * 10) / 10,
+      pricing_detail: d.pricing_detail?.trim() || fallbackCard.pricing_detail,
+      parameters_label: d.parameters_label?.trim() || params.fallbackParamLabel,
+      min_vram_gb: d.min_vram_gb,
+      min_ram_gb: d.min_ram_gb,
+      ollama_cmd: sanitizedOllama,
+    };
   } catch (err) {
     console.warn(
-      "[sync-dizin/hf] Hugging Face API erişim hatası:",
+      `[sync-dizin/gemini] Kart üretim hatası (${params.repoId}):`,
       err instanceof Error ? err.message : err
     );
-    return { fetched: 0, added: [] };
+    return fallbackCard;
   } finally {
     clearTimeout(timer);
   }
+}
 
+/**
+ * 1) Ölü Araç Temizleyici (Dead-Link Reaper) + Mevcut HF Modelleri Canlı İstatistik Tazeleyici:
+ * - Tüm `status = 'published'` araçların URL'sini doğrular.
+ * - HF reposuna bağlı mevcut modellerin canlı beğeni/indirme ve erişim durumunu tazeler.
+ * - 404/410/ulaşılamaz olanlarda `consecutive_failures` artırır; >= 3 olunca `status = 'archived'` yapar.
+ */
+async function runDeadLinkReaperAndStatsRefresh(
+  supabase: SupabaseClient,
+  options: { dryRun: boolean; skipReaper: boolean; skipStatsRefresh: boolean }
+): Promise<{
+  checked: number;
+  healthy: number;
+  failed: number;
+  hfRefreshed: number;
+  archived: string[];
+}> {
+  const { data, error } = await supabase
+    .from("tools")
+    .select(
+      "id, slug, name, url, hf_download_url, status, consecutive_failures, min_vram_gb, min_ram_gb, parameters_label"
+    )
+    .eq("status", "published")
+    .limit(250);
+
+  if (error) {
+    throw new Error(`tools okunamadı: ${error.message}`);
+  }
+
+  const rows = (data ?? []) as DbToolRow[];
+  let healthy = 0;
+  let failed = 0;
+  let hfRefreshed = 0;
+  const archived: string[] = [];
+  const checkedAtIso = new Date().toISOString();
+
+  for (const row of rows) {
+    const cleanUrl = normalizeUrlForCheck(row.url);
+    const hfRepoId = extractHfRepoId(row.hf_download_url) ?? extractHfRepoId(row.url);
+    const prevFailures =
+      typeof row.consecutive_failures === "number" && Number.isFinite(row.consecutive_failures)
+        ? row.consecutive_failures
+        : 0;
+
+    let alive = true;
+    let failureReason = "";
+    const extraUpdates: Record<string, unknown> = {};
+
+    // HF reposu olan araçlarda canlı istatistik + canlılık kontrolü
+    if (hfRepoId && !options.skipStatsRefresh) {
+      const hfDetails = await fetchHfModelDetails(hfRepoId);
+      if (hfDetails) {
+        hfRefreshed += 1;
+        const paramInfo = parseParameterInfo(
+          hfRepoId.split("/")[1] ?? row.name,
+          hfDetails.safetensors?.total
+        );
+        if (!row.parameters_label && paramInfo?.label) {
+          extraUpdates.parameters_label = paramInfo.label;
+        }
+        if ((!row.min_vram_gb || !row.min_ram_gb) && paramInfo) {
+          const est = estimateVramAndRamGb(
+            paramInfo.billions,
+            (hfDetails.pipeline_tag as HfPipelineCategory) || "text-generation"
+          );
+          if (!row.min_vram_gb) extraUpdates.min_vram_gb = est.minVramGb;
+          if (!row.min_ram_gb) extraUpdates.min_ram_gb = est.minRamGb;
+        }
+      }
+    }
+
+    if (!options.skipReaper && cleanUrl) {
+      const probe = await probeToolUrl(cleanUrl);
+      alive = probe.alive;
+      failureReason = probe.reason;
+    }
+
+    if (alive) {
+      healthy += 1;
+      if (!options.dryRun) {
+        await supabase
+          .from("tools")
+          .update({
+            consecutive_failures: 0,
+            last_checked_at: checkedAtIso,
+            ...extraUpdates,
+          })
+          .eq("id", row.id);
+      }
+      continue;
+    }
+
+    failed += 1;
+    const nextFailures = prevFailures + 1;
+    const shouldArchive = nextFailures >= MAX_CONSECUTIVE_TOOL_FAILURES;
+
+    console.warn(
+      `[sync-dizin/reaper] ${row.name} (${cleanUrl}) -> HATA (${failureReason}) | ardışık hata: ${nextFailures}/${MAX_CONSECUTIVE_TOOL_FAILURES}${
+        shouldArchive ? " -> ARCHIVED" : ""
+      }`
+    );
+
+    if (shouldArchive) {
+      archived.push(`${row.name} (${row.slug})`);
+    }
+
+    if (!options.dryRun) {
+      await supabase
+        .from("tools")
+        .update({
+          consecutive_failures: nextFailures,
+          last_checked_at: checkedAtIso,
+          ...(shouldArchive ? { status: "archived", updated_at: checkedAtIso } : {}),
+        })
+        .eq("id", row.id);
+    }
+  }
+
+  return { checked: rows.length, healthy, failed, hfRefreshed, archived };
+}
+
+async function fetchCategoryTrendingModels(cfg: CategoryConfig): Promise<HfApiModel[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HF_API_TIMEOUT_MS);
+  try {
+    const endpoint = `https://huggingface.co/api/models?pipeline_tag=${encodeURIComponent(
+      cfg.pipelineTag
+    )}&sort=trendingScore&direction=-1&limit=${PER_CATEGORY_FETCH_LIMIT}&full=true`;
+    const res = await fetch(endpoint, {
+      method: "GET",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "SuperZekaClubDizinSync/2.1 (+https://superzeka.club)",
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) {
+      console.warn(`[sync-dizin/hf] ${cfg.pipelineTag} HTTP ${res.status} — kategori atlandı.`);
+      return [];
+    }
+    const parsed = (await res.json()) as unknown;
+    return Array.isArray(parsed) ? (parsed as HfApiModel[]) : [];
+  } catch (err) {
+    console.warn(
+      `[sync-dizin/hf] ${cfg.pipelineTag} erişim hatası:`,
+      err instanceof Error ? err.message : err
+    );
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isQualifiedCandidateModel(model: HfApiModel, cfg: CategoryConfig): boolean {
+  const repoId = (model.id ?? model.modelId ?? "").trim();
+  if (!repoId || !repoId.includes("/")) return false;
+  if (model.gated === "manual") return false;
+
+  const [org, rawRepoName] = repoId.split("/", 2);
+  if (!org || !rawRepoName) return false;
+  if (SPAM_OR_FORK_REPO_REGEX.test(rawRepoName)) return false;
+
+  const likes = model.likes ?? 0;
+  const downloads = model.downloads ?? 0;
+  const isTrustedOrg = TRUSTED_OPEN_WEIGHT_ORGS.has(org.toLowerCase());
+
+  if (isTrustedOrg) {
+    return likes >= cfg.minLikes || (likes >= Math.floor(cfg.minLikes * 0.6) && downloads >= cfg.minDownloads * 2);
+  }
+
+  // Bilinen kurumlar dışından yalnızca çok yüksek organik beğeni + indirme almış orijinal modelleri kabul et
+  return likes >= Math.max(250, cfg.minLikes * 4) && downloads >= Math.max(15_000, cfg.minDownloads * 6);
+}
+
+/**
+ * 2) 5 Kategoriden Geniş Hugging Face Taraması + Gemini 2.5 Flash Türkçe Kart + Direkt Yayın (`status: 'published'`)
+ */
+async function runFiveCategoryHuggingFaceSync(
+  supabase: SupabaseClient,
+  options: { dryRun: boolean; maxNew: number }
+): Promise<{
+  scannedTotal: number;
+  byCategory: Record<string, number>;
+  added: string[];
+}> {
   const { data: existingRows } = await supabase
     .from("tools")
     .select("slug, name, url, hf_download_url")
-    .limit(500);
+    .limit(600);
 
   const existingSlugs = new Set<string>();
   const existingUrls = new Set<string>();
@@ -381,25 +891,45 @@ async function runHuggingFaceTrendingSync(
     }
   }
 
+  // 5 kategoriyi paralel tara
+  const categoryResults = await Promise.all(
+    HF_CATEGORY_CONFIGS.map(async (cfg) => ({
+      cfg,
+      models: await fetchCategoryTrendingModels(cfg),
+    }))
+  );
+
+  let scannedTotal = 0;
+  const candidatePool: Array<{ cfg: CategoryConfig; model: HfApiModel }> = [];
+  const seenRepos = new Set<string>();
+
+  // Önce her kategoriden dengeli kota (MAX_PER_CATEGORY_QUOTA), ardından kalan popüler adayları havuza ekle
+  for (const { cfg, models } of categoryResults) {
+    scannedTotal += models.length;
+    let catAccepted = 0;
+    for (const model of models) {
+      if (catAccepted >= MAX_PER_CATEGORY_QUOTA + 2) break;
+      const repoId = (model.id ?? model.modelId ?? "").trim();
+      const repoKey = repoId.toLowerCase();
+      if (!repoId || seenRepos.has(repoKey)) continue;
+      if (!isQualifiedCandidateModel(model, cfg)) continue;
+      seenRepos.add(repoKey);
+      candidatePool.push({ cfg, model });
+      catAccepted += 1;
+    }
+  }
+
+  const byCategory: Record<string, number> = {};
   const added: string[] = [];
 
-  for (const model of models) {
-    if (added.length >= MAX_NEW_HF_MODELS_PER_RUN) break;
+  for (const { cfg, model } of candidatePool) {
+    if (added.length >= options.maxNew) break;
+    if ((byCategory[cfg.pipelineTag] ?? 0) >= MAX_PER_CATEGORY_QUOTA + 1) continue;
 
     const repoId = (model.id ?? model.modelId ?? "").trim();
-    if (!repoId || !repoId.includes("/")) continue;
-
     const [org, rawRepoName] = repoId.split("/", 2);
-    if (!TRUSTED_OPEN_WEIGHT_ORGS.has(org.toLowerCase())) continue;
-    if ((model.likes ?? 0) < 80) continue;
-    // Yalnızca temel/instruct/GGUF açık modelleri al; fp8/awq/quant klonlarını atla
-    if (/(fp8|fp4|awq|gptq|bnb|mlx|exl2|base$)/i.test(rawRepoName)) continue;
-
-    const paramInfo = parseParameterCountB(rawRepoName);
-    if (!paramInfo) continue;
-
     const cleanDisplayName = rawRepoName
-      .replace(/[-_](Instruct|IT|GGUF|Chat|Preview|25\d{2})$/gi, "")
+      .replace(/[-_](Instruct|IT|GGUF|Chat|Preview|HF|Diffusers|25\d{2})$/gi, "")
       .replace(/[-_]+/g, " ")
       .trim();
     const slug = slugifyTr(cleanDisplayName);
@@ -414,42 +944,76 @@ async function runHuggingFaceTrendingSync(
       continue;
     }
 
-    const { minVramGb, minRamGb } = estimateVramAndRamGb(paramInfo.billions);
-    const ollamaCmd = inferOllamaCmd(repoId, paramInfo.label);
-    const maker = formatMakerName(org);
-    const isCodeFocused = /coder|code|r1|reasoning/i.test(rawRepoName);
-    const categories = isCodeFocused ? ["Sohbet", "Kod"] : ["Sohbet"];
+    const [detail, readmeExcerpt] = await Promise.all([
+      fetchHfModelDetails(repoId),
+      fetchHfReadmeExcerpt(repoId),
+    ]);
 
+    const mergedModel: HfApiModel = { ...model, ...(detail ?? {}) };
+    const paramInfo = parseParameterInfo(rawRepoName, mergedModel.safetensors?.total);
+    const { minVramGb, minRamGb } = estimateVramAndRamGb(
+      paramInfo?.billions ?? null,
+      cfg.pipelineTag
+    );
+    const ollamaCmd = inferOllamaCmd(repoId, paramInfo?.label ?? null, cfg.pipelineTag);
+    const maker = formatMakerName(org);
+    const license = extractLicenseLabel(mergedModel);
+    const tags = Array.isArray(mergedModel.tags) ? mergedModel.tags : [];
+
+    const card = await generateTurkishModelCardWithGemini({
+      repoId,
+      displayName: cleanDisplayName,
+      maker,
+      category: cfg,
+      license,
+      tags,
+      likes: mergedModel.likes ?? 0,
+      downloads: mergedModel.downloads ?? 0,
+      readmeExcerpt,
+      fallbackParamLabel: paramInfo?.label ?? null,
+      fallbackVramGb: minVramGb,
+      fallbackRamGb: minRamGb,
+      fallbackOllamaCmd: ollamaCmd,
+    });
+
+    const isCodeFocused = /coder|code|r1|reasoning|math/i.test(rawRepoName);
+    const categories =
+      cfg.pipelineTag === "text-generation"
+        ? isCodeFocused
+          ? ["Sohbet", "Kod"]
+          : ["Sohbet"]
+        : [...cfg.defaultCategories];
+
+    const nowIso = new Date().toISOString();
     const payload = {
       slug,
       name: cleanDisplayName,
       maker,
-      tagline: `${paramInfo.label} açık ağırlıklı yerel model — Hugging Face trendlerinden otomatik indekslendi`,
-      description: `${maker} tarafından yayımlanan ${paramInfo.label} parametreli açık ağırlıklı model. Yerel bilgisayarında yaklaşık ${minVramGb} GB VRAM (${minRamGb} GB RAM) ile aboneliksiz çalıştırılabilir.`,
-      category: "Sohbet",
+      tagline: card.tagline,
+      description: card.description,
+      category: cfg.primaryCategory,
       categories,
       pricing: "Ücretsiz",
-      pricing_detail: "Açık ağırlıklı • Kendi bilgisayarında %100 ücretsiz",
-      turkish_score: 8.5,
-      turkish_note: "Çok dilli açık ağırlıklı model (otomatik indeksleme — editoryal puan güncellenebilir).",
-      best_for: isCodeFocused
-        ? `Yerel kodlama, muhakeme ve ${minVramGb} GB+ VRAM sistemler`
-        : `Çevrimdışı yerel sohbet, özetleme ve ${minVramGb} GB+ VRAM sistemler`,
+      pricing_detail:
+        card.pricing_detail || `${license} • Kendi bilgisayarında %100 ücretsiz`,
+      turkish_score: card.turkish_score,
+      turkish_note: card.turkish_note,
+      best_for: card.best_for,
       url: hfUrl,
       featured_on_home: false,
       is_open_weights: true,
-      status: "published",
-      min_vram_gb: minVramGb,
-      min_ram_gb: minRamGb,
-      parameters_label: paramInfo.label,
-      ollama_cmd: ollamaCmd,
+      status: "published", // Tarık otonom yayın: doğrudan canlı Dizin'e düşer
+      min_vram_gb: card.min_vram_gb,
+      min_ram_gb: card.min_ram_gb,
+      parameters_label: card.parameters_label ?? paramInfo?.label ?? null,
+      ollama_cmd: card.ollama_cmd ?? ollamaCmd,
       hf_download_url: hfUrl,
       consecutive_failures: 0,
-      last_checked_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      last_checked_at: nowIso,
+      updated_at: nowIso,
     };
 
-    if (!dryRun) {
+    if (!options.dryRun) {
       const { error: insertErr } = await supabase
         .from("tools")
         .upsert(payload, { onConflict: "slug", ignoreDuplicates: true });
@@ -462,19 +1026,26 @@ async function runHuggingFaceTrendingSync(
 
     existingSlugs.add(slug);
     existingUrls.add(hfUrl.toLowerCase());
-    added.push(`${cleanDisplayName} (${paramInfo.label}, ${minVramGb} GB VRAM)`);
+    byCategory[cfg.pipelineTag] = (byCategory[cfg.pipelineTag] ?? 0) + 1;
+    added.push(
+      `[${cfg.pipelineTag}] ${cleanDisplayName} (${payload.parameters_label ?? "N/A"}, ${
+        payload.min_vram_gb
+      } GB VRAM, TR:${payload.turkish_score})`
+    );
   }
 
-  return { fetched: models.length, added };
+  return { scannedTotal, byCategory, added };
 }
 
 async function main() {
   loadLocalEnvIfPresent();
-  const { dryRun, skipReaper, skipHfSync, help } = parseCliArgs(process.argv.slice(2));
+  const { dryRun, skipReaper, skipHfSync, skipStatsRefresh, maxNew, help } = parseCliArgs(
+    process.argv.slice(2)
+  );
 
   if (help) {
     console.log(
-      "Kullanım: npm run newsroom:sync-dizin -- [--dry-run] [--skip-reaper] [--skip-hf]"
+      "Kullanım: npm run newsroom:sync-dizin -- [--dry-run] [--skip-reaper] [--skip-hf] [--skip-stats] [--max-new 18]"
     );
     return;
   }
@@ -494,13 +1065,19 @@ async function main() {
   });
 
   console.log(
-    `[sync-dizin] Başlatılıyor (mode=${dryRun ? "DRY_RUN" : "LIVE"}, reaper=${!skipReaper}, hfSync=${!skipHfSync})`
+    `[Tarık / sync-dizin] Başlatılıyor (mode=${
+      dryRun ? "DRY_RUN" : "LIVE"
+    }, reaper=${!skipReaper}, stats=${!skipStatsRefresh}, hf5Cat=${!skipHfSync}, maxNew=${maxNew})`
   );
 
-  if (!skipReaper) {
-    const reaperStats = await runDeadLinkReaper(supabase, dryRun);
+  if (!skipReaper || !skipStatsRefresh) {
+    const reaperStats = await runDeadLinkReaperAndStatsRefresh(supabase, {
+      dryRun,
+      skipReaper,
+      skipStatsRefresh,
+    });
     console.log(
-      `[sync-dizin/reaper] Kontrol: ${reaperStats.checked} | Sağlıklı: ${reaperStats.healthy} | Hatalı: ${reaperStats.failed} | Arşivlenen: ${reaperStats.archived.length}`
+      `[sync-dizin/reaper] Kontrol: ${reaperStats.checked} | Sağlıklı: ${reaperStats.healthy} | HF Tazeleme: ${reaperStats.hfRefreshed} | Hatalı: ${reaperStats.failed} | Arşivlenen: ${reaperStats.archived.length}`
     );
     if (reaperStats.archived.length > 0) {
       console.log(`[sync-dizin/reaper] Arşivlenenler: ${reaperStats.archived.join(", ")}`);
@@ -508,19 +1085,22 @@ async function main() {
   }
 
   if (!skipHfSync) {
-    const hfStats = await runHuggingFaceTrendingSync(supabase, dryRun);
+    const hfStats = await runFiveCategoryHuggingFaceSync(supabase, { dryRun, maxNew });
     console.log(
-      `[sync-dizin/hf] Taranan trend model: ${hfStats.fetched} | Yeni eklenen: ${hfStats.added.length}`
+      `[sync-dizin/hf] 5 kategoride taranan: ${hfStats.scannedTotal} | Doğrudan yayınlanan (published): ${hfStats.added.length}`
     );
-    if (hfStats.added.length > 0) {
-      console.log(`[sync-dizin/hf] Eklenenler: ${hfStats.added.join(", ")}`);
+    if (Object.keys(hfStats.byCategory).length > 0) {
+      console.log(`[sync-dizin/hf] Kategori dağılımı:`, hfStats.byCategory);
+    }
+    for (const item of hfStats.added) {
+      console.log(`  + ${item}`);
     }
   }
 
-  console.log("[sync-dizin] Tamamlandı.");
+  console.log("[Tarık / sync-dizin] Tamamlandı.");
 }
 
 main().catch((err) => {
-  console.error("[sync-dizin] Kritik hata:", err instanceof Error ? err.message : err);
+  console.error("[Tarık / sync-dizin] Kritik hata:", err instanceof Error ? err.message : err);
   process.exit(1);
 });
