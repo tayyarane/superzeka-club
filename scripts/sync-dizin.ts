@@ -568,7 +568,7 @@ async function generateTurkishModelCardWithGemini(params: {
       params.category.pipelineTag === "image-text-to-text"
         ? "Çok dilli açık ağırlıklı model; teknik Türkçe ve günlük talimatlarda yerel kullanım için uygundur."
         : "Türkçe veya İngilizce istemlerle yerel üretim destekler; en tutarlı sonuç için kısa ve net tarifler önerilir.",
-    turkish_score: 8.4,
+    turkish_score: 8,
     pricing_detail: `${params.license} • Kendi bilgisayarında %100 ücretsiz`,
     parameters_label: params.fallbackParamLabel,
     min_vram_gb: params.fallbackVramGb,
@@ -577,12 +577,15 @@ async function generateTurkishModelCardWithGemini(params: {
   };
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!geminiKey) {
+  const openrouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!geminiKey && !openrouterKey) {
     return fallbackCard;
   }
 
+  const systemPrompt =
+    "Sen Tarık, SüperZeka.club Dizin Masası Analistisin. Türkiye'deki kullanıcılar için sıfır çeviri kokulu, klişesiz ve doğal Türkçe açık ağırlıklı model kartları üretirsin. Sadece geçerli JSON döndür.";
+
   const prompt = [
-    "Sen Tarık, SüperZeka.club Dizin Masası Analistisin.",
     "Aşağıdaki Hugging Face açık ağırlıklı modeli incele ve Türkiye'deki kullanıcılar için temiz, doğal, sıfır çeviri kokulu Türkçe Dizin kartı üret.",
     "KLIŞE YASAĞI: 'devrim niteliğinde', 'oyun değiştirici', 'çığır açan', 'hızla değişen dünyada' gibi laflar YASAK.",
     "",
@@ -606,7 +609,7 @@ async function generateTurkishModelCardWithGemini(params: {
         best_for: "Virgülle ayrılmış 2-3 somut kullanım senaryosu (Türkçe)",
         turkish_note:
           "Modelin Türkçe desteği / Türkiye'deki kullanıcı için pratik notu (dürüst, abartısız, 1 cümle)",
-        turkish_score: 8.5,
+        turkish_score: 8,
         pricing_detail: "Lisans ve ücretsiz yerel kullanım özeti (örn. 'Apache 2.0 • Yerel donanımda ücretsiz')",
         parameters_label: "Varsa '8B', '14B', '82M' gibi kısa etiket, yoksa null",
         min_vram_gb: params.fallbackVramGb,
@@ -619,77 +622,154 @@ async function generateTurkishModelCardWithGemini(params: {
     ),
   ].join("\n");
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_CARD_TIMEOUT_MS);
+  const parseValidatedCard = (rawText: string): TurkishModelCard | null => {
+    try {
+      const parsedJson = JSON.parse(stripJsonFences(rawText)) as unknown;
+      const validated = TurkishModelCardSchema.safeParse(parsedJson);
+      if (!validated.success) return null;
+      const d = validated.data;
+      const sanitizedOllama =
+        d.ollama_cmd && /^ollama\s+run\s+[a-z0-9._:/-]+$/i.test(d.ollama_cmd.trim())
+          ? d.ollama_cmd.trim()
+          : params.fallbackOllamaCmd;
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        geminiKey
-      )}`,
-      {
+      return {
+        tagline: d.tagline.trim(),
+        description: d.description.trim(),
+        best_for: d.best_for.trim(),
+        turkish_note: d.turkish_note.trim(),
+        turkish_score: Math.min(10, Math.max(1, Math.round(d.turkish_score))),
+        pricing_detail: d.pricing_detail?.trim() || fallbackCard.pricing_detail,
+        parameters_label: d.parameters_label?.trim() || params.fallbackParamLabel,
+        min_vram_gb: Math.round(d.min_vram_gb),
+        min_ram_gb: Math.round(d.min_ram_gb),
+        ollama_cmd: sanitizedOllama,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  // 1) Birincil: Gemini Direct (`ai-router.ts` ile birebir aynı x-goog-api-key formatı: gemini-2.5-flash -> gemini-2.0-flash)
+  if (geminiKey) {
+    const geminiModels = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    for (const modelName of geminiModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), GEMINI_CARD_TIMEOUT_MS);
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          modelName
+        )}:generateContent`;
+        const res = await fetch(endpoint, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": geminiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
+            },
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: 1024,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          console.warn(
+            `[sync-dizin/gemini] ${modelName} HTTP ${res.status} (${params.repoId}) — yedek deneniyor.`
+          );
+          continue;
+        }
+
+        const body = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+          }>;
+        };
+        const parts = body.candidates?.[0]?.content?.parts ?? [];
+        const rawText =
+          parts
+            .filter((p) => !p.thought && typeof p.text === "string")
+            .map((p) => p.text)
+            .join("")
+            .trim() ||
+          parts
+            .map((p) => p.text ?? "")
+            .join("")
+            .trim();
+
+        if (rawText) {
+          const card = parseValidatedCard(rawText);
+          if (card) return card;
+        }
+      } catch (err) {
+        console.warn(
+          `[sync-dizin/gemini] ${modelName} hatası (${params.repoId}):`,
+          err instanceof Error ? err.message : err
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  // 2) Yedek: OpenRouter (`openai/gpt-4o-mini`)
+  if (openrouterKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_CARD_TIMEOUT_MS);
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
         signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${openrouterKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://superzeka.club",
+          "X-Title": "SuperZeka.club Living Dizin",
+        },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.3,
-            maxOutputTokens: 900,
-            responseMimeType: "application/json",
-          },
+          model: "openai/gpt-4o-mini",
+          temperature: 0.3,
+          max_tokens: 1024,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
         }),
+      });
+
+      if (res.ok) {
+        const body = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const rawText = (body.choices?.[0]?.message?.content ?? "").trim();
+        if (rawText) {
+          const card = parseValidatedCard(rawText);
+          if (card) return card;
+        }
+      } else {
+        console.warn(
+          `[sync-dizin/openrouter] openai/gpt-4o-mini HTTP ${res.status} (${params.repoId}) — kurallı yedek kart kullanıldı.`
+        );
       }
-    );
-
-    if (!res.ok) {
-      console.warn(`[sync-dizin/gemini] HTTP ${res.status} (${params.repoId}) — yedek kart kullanıldı.`);
-      return fallbackCard;
+    } catch (err) {
+      console.warn(
+        `[sync-dizin/openrouter] Kart üretim hatası (${params.repoId}):`,
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      clearTimeout(timer);
     }
-
-    const body = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = body.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text ?? "")
-      .join("")
-      .trim();
-
-    if (!rawText) return fallbackCard;
-
-    const parsedJson = JSON.parse(stripJsonFences(rawText)) as unknown;
-    const validated = TurkishModelCardSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      return fallbackCard;
-    }
-
-    const d = validated.data;
-    const sanitizedOllama =
-      d.ollama_cmd && /^ollama\s+run\s+[a-z0-9._:/-]+$/i.test(d.ollama_cmd.trim())
-        ? d.ollama_cmd.trim()
-        : params.fallbackOllamaCmd;
-
-    return {
-      tagline: d.tagline.trim(),
-      description: d.description.trim(),
-      best_for: d.best_for.trim(),
-      turkish_note: d.turkish_note.trim(),
-      turkish_score: Math.round(d.turkish_score * 10) / 10,
-      pricing_detail: d.pricing_detail?.trim() || fallbackCard.pricing_detail,
-      parameters_label: d.parameters_label?.trim() || params.fallbackParamLabel,
-      min_vram_gb: d.min_vram_gb,
-      min_ram_gb: d.min_ram_gb,
-      ollama_cmd: sanitizedOllama,
-    };
-  } catch (err) {
-    console.warn(
-      `[sync-dizin/gemini] Kart üretim hatası (${params.repoId}):`,
-      err instanceof Error ? err.message : err
-    );
-    return fallbackCard;
-  } finally {
-    clearTimeout(timer);
   }
+
+  return fallbackCard;
 }
 
 /**
@@ -996,7 +1076,7 @@ async function runFiveCategoryHuggingFaceSync(
       pricing: "Ücretsiz",
       pricing_detail:
         card.pricing_detail || `${license} • Kendi bilgisayarında %100 ücretsiz`,
-      turkish_score: card.turkish_score,
+      turkish_score: Math.min(10, Math.max(1, Math.round(card.turkish_score))),
       turkish_note: card.turkish_note,
       best_for: card.best_for,
       url: hfUrl,
