@@ -23,18 +23,20 @@ type QuickFilter =
   | "Tümü"
   | "Ücretsiz"
   | "Türkçe Desteği"
-  | "Görsel"
-  | "Kod"
   | "Sohbet"
+  | "Kod"
+  | "Görsel"
+  | "Ses & Video"
   | "Favorilerim";
 
 const filterOptions: QuickFilter[] = [
   "Tümü",
   "Ücretsiz",
   "Türkçe Desteği",
-  "Görsel",
-  "Kod",
   "Sohbet",
+  "Kod",
+  "Görsel",
+  "Ses & Video",
 ];
 
 interface DizinExplorerProps {
@@ -80,7 +82,8 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
       if (
         (activeFilter === "Görsel" ||
           activeFilter === "Kod" ||
-          activeFilter === "Sohbet") &&
+          activeFilter === "Sohbet" ||
+          activeFilter === "Ses & Video") &&
         !tool.categories.includes(activeFilter)
       ) {
         return false;
@@ -124,73 +127,73 @@ export function DizinExplorer({ tools = fallbackTools }: DizinExplorerProps) {
             </span>
           </div>
         </div>
-
-        {/* Arama + Filtre Şeridi */}
-        <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-          <div className="relative flex items-center lg:col-span-4">
-            <Search className="pointer-events-none absolute left-5 h-4 w-4 text-[var(--accent)]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Model, üretici veya kullanım alanı ara..."
-              className="w-full bg-transparent py-3.5 pl-12 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                className="absolute right-4 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                aria-label="Aramayı temizle"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-stretch divide-x divide-[var(--grid-line)] lg:col-span-8">
-            {filterOptions.map((filter) => {
-              const active = activeFilter === filter;
-              return (
-                <button
-                  key={filter}
-                  type="button"
-                  onClick={() => setActiveFilter(filter)}
-                  className={`px-4 py-3 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                    active
-                      ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {filter}
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() =>
-                setActiveFilter(activeFilter === "Favorilerim" ? "Tümü" : "Favorilerim")
-              }
-              className={`ml-auto inline-flex items-center gap-1.5 px-4 py-3 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                activeFilter === "Favorilerim"
-                  ? "bg-[var(--accent)] text-white"
-                  : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-              }`}
-            >
-              <Heart
-                className={`h-3.5 w-3.5 ${
-                  activeFilter === "Favorilerim" ? "fill-current" : "text-[var(--accent)]"
-                }`}
-              />
-              <span>Favorilerim ({favorites.length})</span>
-            </button>
-          </div>
-        </div>
       </header>
 
-      {/* Dizin 2.0: Bilgisayarını Test Et, Ücretsiz Modelini Bul */}
+      {/* Dizin 2.0: Kompakt Açılır-Kapanır Donanım Eşleştirici */}
       <HardwareModelMatcher tools={tools} />
+
+      {/* Arama + Kategori Filtre Şeridi (Doğrudan Ana Araç Kartlarının Üstünde — Sıfır Scroll) */}
+      <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] bg-[var(--bg-canvas)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        <div className="relative flex items-center lg:col-span-4">
+          <Search className="pointer-events-none absolute left-5 h-4 w-4 text-[var(--accent)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Model, üretici veya kullanım alanı ara..."
+            className="w-full bg-transparent py-3.5 pl-12 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="absolute right-4 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label="Aramayı temizle"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-stretch divide-x divide-[var(--grid-line)] lg:col-span-8">
+          {filterOptions.map((filter) => {
+            const active = activeFilter === filter;
+            return (
+              <button
+                key={filter}
+                type="button"
+                onClick={() => setActiveFilter(filter)}
+                className={`px-3.5 py-3 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {filter}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() =>
+              setActiveFilter(activeFilter === "Favorilerim" ? "Tümü" : "Favorilerim")
+            }
+            className={`ml-auto inline-flex items-center gap-1.5 px-3.5 py-3 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              activeFilter === "Favorilerim"
+                ? "bg-[var(--accent)] text-white"
+                : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            }`}
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${
+                activeFilter === "Favorilerim" ? "fill-current" : "text-[var(--accent)]"
+              }`}
+            />
+            <span>Favorilerim ({favorites.length})</span>
+          </button>
+        </div>
+      </div>
 
       {/* Araç Mimari Grid'i */}
       {filteredTools.length === 0 ? (
