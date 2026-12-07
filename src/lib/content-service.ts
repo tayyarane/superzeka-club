@@ -255,60 +255,7 @@ function cleanArticleTags(raw: unknown, fallback: string[] = []): string[] {
   return unique.length > 0 ? unique : fallback;
 }
 
-const PUBLIC_CACHE_TTL_MS = 30_000;
-const ROSTER_CACHE_TTL_MS = 60_000;
-
-interface CacheEntry<T> {
-  value: T;
-  expiresAt: number;
-}
-
-const publicReadCache = new Map<string, CacheEntry<unknown>>();
-const publicInFlight = new Map<string, Promise<unknown>>();
-
-async function withPublicTtlCache<T>(
-  key: string,
-  fetcher: () => Promise<T>,
-  shouldCache: (value: T) => boolean = () => true,
-  ttlMs = PUBLIC_CACHE_TTL_MS
-): Promise<T> {
-  const now = Date.now();
-  const cached = publicReadCache.get(key) as CacheEntry<T> | undefined;
-  if (cached && cached.expiresAt > now) {
-    return cached.value;
-  }
-
-  const existing = publicInFlight.get(key) as Promise<T> | undefined;
-  if (existing) {
-    return existing;
-  }
-
-  const promise = (async () => {
-    try {
-      const value = await fetcher();
-      if (shouldCache(value)) {
-        publicReadCache.set(key, { value, expiresAt: Date.now() + ttlMs });
-      }
-      return value;
-    } finally {
-      publicInFlight.delete(key);
-    }
-  })();
-
-  publicInFlight.set(key, promise);
-  return promise;
-}
-
-/**
- * Kamuya açık içerik okuma bellek önbelleğini temizler.
- * Admin API rotaları ve `incrementArticleViews` zaten önbelleksiz/canlı çalışır.
- */
-export function clearPublicContentCache(): void {
-  publicReadCache.clear();
-  publicInFlight.clear();
-}
-
-async function fetchAgentLookupUncached(): Promise<AgentLookup> {
+async function fetchAgentLookup(): Promise<AgentLookup> {
   const byId = new Map<string, ArticleAuthor>();
   const bySlug = new Map<string, ArticleAuthor>();
 
@@ -325,37 +272,33 @@ async function fetchAgentLookupUncached(): Promise<AgentLookup> {
     }
 
     for (const raw of data as DbRow[]) {
-      const id = asString(raw.id);
-      const slug = asString(raw.slug).toLowerCase();
-      const name = asString(raw.name);
-      if (!name) continue;
+      try {
+        if (!raw || typeof raw !== "object") continue;
+        const id = asString(raw.id);
+        const slug = asString(raw.slug).toLowerCase();
+        const name = asString(raw.name);
+        if (!name) continue;
 
-      const author: ArticleAuthor = {
-        id: id || undefined,
-        slug: slug || undefined,
-        name,
-        role: asString(raw.role ?? raw.title) || undefined,
-        desk: asString(raw.desk ?? raw.department) || undefined,
-        avatarUrl: asString(raw.avatar_url) || null,
-      };
+        const author: ArticleAuthor = {
+          id: id || undefined,
+          slug: slug || undefined,
+          name,
+          role: asString(raw.role ?? raw.title) || undefined,
+          desk: asString(raw.desk ?? raw.department) || undefined,
+          avatarUrl: asString(raw.avatar_url) || null,
+        };
 
-      if (id) byId.set(id, author);
-      if (slug) bySlug.set(slug, author);
+        if (id) byId.set(id, author);
+        if (slug) bySlug.set(slug, author);
+      } catch (rowErr) {
+        console.warn("[content-service] agent satırı atlandı:", rowErr);
+      }
     }
   } catch (err) {
     console.warn("[content-service] agents yükleme uyarısı:", err);
   }
 
   return { byId, bySlug };
-}
-
-async function fetchAgentLookup(): Promise<AgentLookup> {
-  return withPublicTtlCache(
-    "agent_lookup",
-    fetchAgentLookupUncached,
-    (val) => val.bySlug.size > 0,
-    ROSTER_CACHE_TTL_MS
-  );
 }
 
 function resolveArticleAuthor(
@@ -904,7 +847,7 @@ async function getReadClients(): Promise<Array<{ label: string; client: Supabase
   return list;
 }
 
-async function fetchPublishedArticleRowsUncached(): Promise<DbRow[] | null> {
+async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
   const clients = await getReadClients();
   if (clients.length === 0) {
     console.warn(
@@ -948,54 +891,60 @@ async function fetchPublishedArticleRowsUncached(): Promise<DbRow[] | null> {
   return null;
 }
 
-async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
-  return withPublicTtlCache(
-    "published_article_rows",
-    fetchPublishedArticleRowsUncached,
-    (rows) => Array.isArray(rows) && rows.length > 0,
-    PUBLIC_CACHE_TTL_MS
-  );
-}
-
 export async function getPublishedNews(options?: {
   allowMockFallback?: boolean;
 }): Promise<NewsArticle[]> {
   const allowMock = options?.allowMockFallback !== false;
-  return withPublicTtlCache(
-    `published_news:${allowMock ? "mock" : "live"}`,
-    async () => {
-      const [rows, agentLookup] = await Promise.all([
-        fetchPublishedArticleRows(),
-        fetchAgentLookup(),
-      ]);
-      if (!rows) return allowMock ? mockNewsArticles : [];
+  try {
+    const [rows, agentLookup] = await Promise.all([
+      fetchPublishedArticleRows(),
+      fetchAgentLookup(),
+    ]);
+    if (!rows) return allowMock ? mockNewsArticles : [];
 
-      const newsRows = rows.filter((row) => !isWorkshopRow(row));
-      if (newsRows.length === 0) return allowMock ? mockNewsArticles : [];
+    const newsRows = rows.filter((row) => {
+      try {
+        return Boolean(row && typeof row === "object") && !isWorkshopRow(row);
+      } catch {
+        return false;
+      }
+    });
+    if (newsRows.length === 0) return allowMock ? mockNewsArticles : [];
 
-      return newsRows.map((row, idx) => mapRowToNewsArticle(row, idx, agentLookup));
-    },
-    (articles) => articles.length > 0 && articles !== mockNewsArticles,
-    PUBLIC_CACHE_TTL_MS
-  );
+    const mapped: NewsArticle[] = [];
+    for (let idx = 0; idx < newsRows.length; idx += 1) {
+      try {
+        mapped.push(mapRowToNewsArticle(newsRows[idx], idx, agentLookup));
+      } catch (rowErr) {
+        console.error(
+          `[content-service] Haber satırı map hatası (slug=${asString(newsRows[idx]?.slug, String(idx))}):`,
+          rowErr
+        );
+      }
+    }
+
+    return mapped.length > 0 ? mapped : allowMock ? mockNewsArticles : [];
+  } catch (err) {
+    console.error("[content-service] getPublishedNews beklenmeyen hata:", err);
+    return allowMock ? mockNewsArticles : [];
+  }
 }
 
 /**
  * 12 uzman editoryal ajanın kamuya açık kimlik ve `avatar_url` bilgilerini kanonik sırada döndürür.
  */
 export async function getPublicEditorialRoster(): Promise<ArticleAuthor[]> {
-  return withPublicTtlCache(
-    "public_editorial_roster",
-    async () => {
-      const lookup = await fetchAgentLookup();
-      if (lookup.bySlug.size === 0) {
-        return DEFAULT_ROSTER_FALLBACK;
-      }
+  try {
+    const lookup = await fetchAgentLookup();
+    if (lookup.bySlug.size === 0) {
+      return DEFAULT_ROSTER_FALLBACK;
+    }
 
-      const ordered: ArticleAuthor[] = [];
-      const usedSlugs = new Set<string>();
+    const ordered: ArticleAuthor[] = [];
+    const usedSlugs = new Set<string>();
 
-      for (const slug of CANONICAL_ROSTER_ORDER) {
+    for (const slug of CANONICAL_ROSTER_ORDER) {
+      try {
         const found =
           lookup.bySlug.get(slug) ??
           (slug === "tarik" ? lookup.bySlug.get("tarık") : undefined);
@@ -1011,20 +960,25 @@ export async function getPublicEditorialRoster(): Promise<ArticleAuthor[]> {
         } else if (fallback) {
           ordered.push(fallback);
         }
+      } catch (rowErr) {
+        console.warn(`[content-service] roster ajanı (${slug}) hatası:`, rowErr);
       }
+    }
 
-      // Kadroda ek aktif ajan varsa onları da ekle
-      for (const [slug, member] of lookup.bySlug.entries()) {
-        if (!usedSlugs.has(slug) && !usedSlugs.has(member.slug ?? "")) {
-          ordered.push(member);
-        }
+    // Kadroda ek aktif ajan varsa onları da ekle
+    for (const [slug, member] of lookup.bySlug.entries()) {
+      if (!usedSlugs.has(slug) && !usedSlugs.has(member.slug ?? "")) {
+        ordered.push(member);
       }
+    }
 
-      return ordered.slice(0, CANONICAL_ROSTER_ORDER.length);
-    },
-    (roster) => roster.length > 0 && roster !== DEFAULT_ROSTER_FALLBACK,
-    ROSTER_CACHE_TTL_MS
-  );
+    return ordered.length > 0
+      ? ordered.slice(0, CANONICAL_ROSTER_ORDER.length)
+      : DEFAULT_ROSTER_FALLBACK;
+  } catch (err) {
+    console.error("[content-service] getPublicEditorialRoster beklenmeyen hata:", err);
+    return DEFAULT_ROSTER_FALLBACK;
+  }
 }
 
 /**
@@ -1152,23 +1106,39 @@ export async function getPublishedNewsBySlug(slug: string): Promise<NewsArticle 
 }
 
 export async function getPublishedWorkshops(): Promise<WorkshopGuide[]> {
-  return withPublicTtlCache(
-    "published_workshops",
-    async () => {
-      const [rows, agentLookup] = await Promise.all([
-        fetchPublishedArticleRows(),
-        fetchAgentLookup(),
-      ]);
-      if (!rows) return mockWorkshopGuides;
+  try {
+    const [rows, agentLookup] = await Promise.all([
+      fetchPublishedArticleRows(),
+      fetchAgentLookup(),
+    ]);
+    if (!rows) return mockWorkshopGuides;
 
-      const wsRows = rows.filter((row) => isWorkshopRow(row));
-      if (wsRows.length === 0) return mockWorkshopGuides;
+    const wsRows = rows.filter((row) => {
+      try {
+        return Boolean(row && typeof row === "object") && isWorkshopRow(row);
+      } catch {
+        return false;
+      }
+    });
+    if (wsRows.length === 0) return mockWorkshopGuides;
 
-      return wsRows.map((row, idx) => mapRowToWorkshopGuide(row, idx, agentLookup));
-    },
-    (guides) => guides.length > 0 && guides !== mockWorkshopGuides,
-    PUBLIC_CACHE_TTL_MS
-  );
+    const mapped: WorkshopGuide[] = [];
+    for (let idx = 0; idx < wsRows.length; idx += 1) {
+      try {
+        mapped.push(mapRowToWorkshopGuide(wsRows[idx], idx, agentLookup));
+      } catch (rowErr) {
+        console.error(
+          `[content-service] Atölye satırı map hatası (slug=${asString(wsRows[idx]?.slug, String(idx))}):`,
+          rowErr
+        );
+      }
+    }
+
+    return mapped.length > 0 ? mapped : mockWorkshopGuides;
+  } catch (err) {
+    console.error("[content-service] getPublishedWorkshops beklenmeyen hata:", err);
+    return mockWorkshopGuides;
+  }
 }
 
 export async function getPublishedWorkshopBySlug(
@@ -1210,7 +1180,7 @@ export async function getPublishedWorkshopBySlug(
   return mockWorkshopGuides.find((g) => g.slug === slug) ?? null;
 }
 
-async function getPublishedToolsUncached(): Promise<AiTool[]> {
+export async function getPublishedTools(): Promise<AiTool[]> {
   const clients = await getReadClients();
   if (clients.length === 0) return mockAiTools;
 
@@ -1232,8 +1202,17 @@ async function getPublishedToolsUncached(): Promise<AiTool[]> {
       }
 
       if (data && data.length > 0) {
-        const mapped = (data as DbRow[]).map((row, idx) => mapRowToAiTool(row, idx));
-        return mapped.sort((a, b) => b.turkishScore - a.turkishScore);
+        const mapped: AiTool[] = [];
+        for (let idx = 0; idx < data.length; idx += 1) {
+          try {
+            mapped.push(mapRowToAiTool(data[idx] as DbRow, idx));
+          } catch (rowErr) {
+            console.warn(`[content-service] tool satırı map hatası (idx=${idx}):`, rowErr);
+          }
+        }
+        if (mapped.length > 0) {
+          return mapped.sort((a, b) => b.turkishScore - a.turkishScore);
+        }
       }
 
       if (clients.length > 1 && label === "anon") {
@@ -1246,15 +1225,6 @@ async function getPublishedToolsUncached(): Promise<AiTool[]> {
   }
 
   return mockAiTools;
-}
-
-export async function getPublishedTools(): Promise<AiTool[]> {
-  return withPublicTtlCache(
-    "published_tools",
-    getPublishedToolsUncached,
-    (tools) => tools.length > 0 && tools !== mockAiTools,
-    ROSTER_CACHE_TTL_MS
-  );
 }
 
 export interface SearchableArticleRecord {
@@ -1280,41 +1250,48 @@ export async function getSearchablePublishedArticles(): Promise<SearchableArticl
   ]);
 
   if (rows && rows.length > 0) {
-    return rows.map((row, idx) => {
-      const workshop = isWorkshopRow(row);
-      const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
-      const mapped = workshop
-        ? mapRowToWorkshopGuide(row, idx, agentLookup)
-        : mapRowToNewsArticle(row, idx, agentLookup);
-      const rawContent = asString(
-        row.content ?? row.simple_content ?? row.technical_content
-      );
-      const combinedContent = [
-        rawContent,
-        ...mapped.simple.paragraphs,
-        mapped.technical.executiveSummary,
-      ]
-        .filter(Boolean)
-        .join(" ");
+    const records: SearchableArticleRecord[] = [];
+    for (let idx = 0; idx < rows.length; idx += 1) {
+      try {
+        const row = rows[idx];
+        const workshop = isWorkshopRow(row);
+        const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
+        const mapped = workshop
+          ? mapRowToWorkshopGuide(row, idx, agentLookup)
+          : mapRowToNewsArticle(row, idx, agentLookup);
+        const rawContent = asString(
+          row.content ?? row.simple_content ?? row.technical_content
+        );
+        const combinedContent = [
+          rawContent,
+          ...mapped.simple.paragraphs,
+          mapped.technical.executiveSummary,
+        ]
+          .filter(Boolean)
+          .join(" ");
 
-      return {
-        id: mapped.id,
-        section,
-        title: mapped.title,
-        slug: mapped.slug,
-        summary: asString(row.summary_simple ?? row.summary ?? row.subtitle, mapped.subtitle),
-        content: combinedContent,
-        category:
-          mapped.deskLabel ??
-          (workshop
-            ? (mapped as WorkshopGuide).track
-            : (mapped as NewsArticle).category),
-        meta: workshop
-          ? `${mapped.deskLabel ?? (mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
-          : `${mapped.deskLabel ?? (mapped as NewsArticle).category} • ${mapped.editionCode}`,
-        href: `/${section}/${mapped.slug}`,
-      };
-    });
+        records.push({
+          id: mapped.id,
+          section,
+          title: mapped.title,
+          slug: mapped.slug,
+          summary: asString(row.summary_simple ?? row.summary ?? row.subtitle, mapped.subtitle),
+          content: combinedContent,
+          category:
+            mapped.deskLabel ??
+            (workshop
+              ? (mapped as WorkshopGuide).track
+              : (mapped as NewsArticle).category),
+          meta: workshop
+            ? `${mapped.deskLabel ?? (mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
+            : `${mapped.deskLabel ?? (mapped as NewsArticle).category} • ${mapped.editionCode}`,
+          href: `/${section}/${mapped.slug}`,
+        });
+      } catch (rowErr) {
+        console.warn(`[content-service] search satırı map hatası (idx=${idx}):`, rowErr);
+      }
+    }
+    if (records.length > 0) return records;
   }
 
   return [
@@ -1350,7 +1327,10 @@ export interface SitemapArticleEntry {
   isPinned: boolean;
 }
 
-async function getPublishedSitemapEntriesUncached(): Promise<SitemapArticleEntry[]> {
+/**
+ * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri doğrudan döndürür.
+ */
+export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
   const clients = await getReadClients();
   if (clients.length === 0) return [];
 
@@ -1370,18 +1350,22 @@ async function getPublishedSitemapEntriesUncached(): Promise<SitemapArticleEntry
       if (data && data.length > 0) {
         return sortRowsByDateDesc(data as DbRow[])
           .map((row) => {
-            const slug = asString(row.slug);
-            if (!slug) return null;
-            const section: "nabiz" | "atolye" = isWorkshopRow(row) ? "atolye" : "nabiz";
-            const rawDate = asString(row.published_at ?? row.created_at);
-            const parsed = rawDate ? new Date(rawDate) : new Date();
-            const lastModified = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
-            return {
-              slug,
-              section,
-              lastModified,
-              isPinned: Boolean(row.is_pinned ?? row.isPinned),
-            };
+            try {
+              const slug = asString(row.slug);
+              if (!slug) return null;
+              const section: "nabiz" | "atolye" = isWorkshopRow(row) ? "atolye" : "nabiz";
+              const rawDate = asString(row.published_at ?? row.created_at);
+              const parsed = rawDate ? new Date(rawDate) : new Date();
+              const lastModified = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+              return {
+                slug,
+                section,
+                lastModified,
+                isPinned: Boolean(row.is_pinned ?? row.isPinned),
+              };
+            } catch {
+              return null;
+            }
           })
           .filter((entry): entry is SitemapArticleEntry => entry !== null);
       }
@@ -1394,18 +1378,6 @@ async function getPublishedSitemapEntriesUncached(): Promise<SitemapArticleEntry
   }
 
   return [];
-}
-
-/**
- * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri 60 sn bellek önbelleğiyle döndürür.
- */
-export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
-  return withPublicTtlCache(
-    "published_sitemap_entries",
-    getPublishedSitemapEntriesUncached,
-    (entries) => entries.length > 0,
-    ROSTER_CACHE_TTL_MS
-  );
 }
 
 export interface SitemapToolEntry {
@@ -1446,55 +1418,52 @@ export async function getPublishedToolBySlug(slug: string): Promise<AiTool | nul
 }
 
 /**
- * `/sitemap.xml` için canlı `status = 'published'` `/dizin/[slug]` kayıtlarını 60 sn önbellekle döndürür.
+ * `/sitemap.xml` için canlı `status = 'published'` `/dizin/[slug]` kayıtlarını döndürür.
  */
 export async function getPublishedToolSitemapEntries(): Promise<SitemapToolEntry[]> {
-  return withPublicTtlCache(
-    "published_tool_sitemap_entries",
-    async () => {
-      const clients = await getReadClients();
-      for (const { label, client } of clients) {
-        try {
-          const { data, error } = await client
-            .from("tools")
-            .select("*")
-            .eq("status", "published")
-            .limit(500);
+  const clients = await getReadClients();
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("tools")
+        .select("*")
+        .eq("status", "published")
+        .limit(500);
 
-          if (error) {
-            console.error(`[content-service] tool sitemap (${label}) hatası:`, error.message);
-            continue;
-          }
-
-          if (data && data.length > 0) {
-            return (data as DbRow[])
-              .map((row) => {
-                const slug = asString(row.slug);
-                if (!slug) return null;
-                const rawDate = asString(row.updated_at ?? row.created_at);
-                const parsed = rawDate ? new Date(rawDate) : new Date();
-                return {
-                  slug,
-                  lastModified: Number.isNaN(parsed.getTime()) ? new Date() : parsed,
-                };
-              })
-              .filter((entry): entry is SitemapToolEntry => entry !== null);
-          }
-
-          if (clients.length > 1 && label === "anon") continue;
-        } catch (err) {
-          console.error(`[content-service] tool sitemap (${label}) beklenmeyen hata:`, err);
-        }
+      if (error) {
+        console.error(`[content-service] tool sitemap (${label}) hatası:`, error.message);
+        continue;
       }
 
-      return mockAiTools.map((t) => ({
-        slug: t.slug,
-        lastModified: new Date(),
-      }));
-    },
-    (entries) => entries.length > 0,
-    ROSTER_CACHE_TTL_MS
-  );
+      if (data && data.length > 0) {
+        return (data as DbRow[])
+          .map((row) => {
+            try {
+              const slug = asString(row.slug);
+              if (!slug) return null;
+              const rawDate = asString(row.updated_at ?? row.created_at);
+              const parsed = rawDate ? new Date(rawDate) : new Date();
+              return {
+                slug,
+                lastModified: Number.isNaN(parsed.getTime()) ? new Date() : parsed,
+              };
+            } catch {
+              return null;
+            }
+          })
+          .filter((entry): entry is SitemapToolEntry => entry !== null);
+      }
+
+      if (clients.length > 1 && label === "anon") continue;
+    } catch (err) {
+      console.error(`[content-service] tool sitemap (${label}) beklenmeyen hata:`, err);
+    }
+  }
+
+  return mockAiTools.map((t) => ({
+    slug: t.slug,
+    lastModified: new Date(),
+  }));
 }
 
 /**
@@ -1564,90 +1533,86 @@ export async function getPublishedClubEntries(): Promise<{
   prompts: ClubPrompt[];
   showcase: ShowcaseItem[];
 }> {
-  return withPublicTtlCache(
-    "published_club_entries",
-    async () => {
-      const clients = await getReadClients();
-      for (const { label, client } of clients) {
-        try {
-          const { data, error } = await client
-            .from("club_entries")
-            .select(
-              "id, entry_type, title, summary, prompt_text, tool_used, category, author_name, author_role, likes_count, created_at"
-            )
-            .eq("status", "published")
-            .order("created_at", { ascending: false })
-            .limit(120);
+  const clients = await getReadClients();
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("club_entries")
+        .select(
+          "id, entry_type, title, summary, prompt_text, tool_used, category, author_name, author_role, likes_count, created_at"
+        )
+        .eq("status", "published")
+        .order("created_at", { ascending: false })
+        .limit(120);
 
-          if (error) {
-            console.warn(`[content-service] club_entries (${label}) uyarısı:`, error.message);
-            continue;
-          }
-
-          if (data && data.length > 0) {
-            const rows = data as DbRow[];
-            const prompts: ClubPrompt[] = rows
-              .filter((r) => r.entry_type === "prompt")
-              .map((row, idx) => {
-                const rawCat = asString(row.category, "Günlük Hayat") as ClubPrompt["category"];
-                const category = VALID_CLUB_PROMPT_CATEGORIES.includes(rawCat)
-                  ? rawCat
-                  : "Günlük Hayat";
-                const likes = asNumber(row.likes_count, 0);
-                return {
-                  id: asString(row.id, `club-p-${idx}`),
-                  title: asString(row.title, "Türkçe Prompt"),
-                  category,
-                  author: asString(row.author_name, "Kulüp Üyesi"),
-                  authorRole: asString(row.author_role, "Topluluk Katkısı"),
-                  description: asString(row.summary, ""),
-                  promptText: asString(row.prompt_text, ""),
-                  recommendedModel: asString(row.tool_used, "Claude / Gemini / ChatGPT"),
-                  saves: likes,
-                  isPromptOfTheDay: idx === 0 && likes >= 300,
-                  createdAt: formatRelativeTurkishTime(row.created_at),
-                };
-              });
-
-            const showcase: ShowcaseItem[] = rows
-              .filter((r) => r.entry_type === "showcase")
-              .map((row, idx) => {
-                const stack = asString(row.tool_used, "Next.js, AI API")
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean);
-                return {
-                  id: asString(row.id, `club-s-${idx}`),
-                  title: asString(row.title, "Topluluk Projesi"),
-                  makerName: asString(row.author_name, "Kulüp Üreticisi"),
-                  makerTag: asString(row.author_role, "Topluluk Üyesi"),
-                  summary: asString(row.summary, ""),
-                  stack: stack.length > 0 ? stack : ["AI Aracı"],
-                  buildTime: "Canlı Katkı",
-                  upvotes: asNumber(row.likes_count, 0),
-                  demoLabel: asString(row.category, "Topluluk Vitrini"),
-                  createdAt: formatRelativeTurkishTime(row.created_at),
-                };
-              });
-
-            return {
-              prompts: prompts.length > 0 ? prompts : mockClubPrompts,
-              showcase: showcase.length > 0 ? showcase : mockShowcaseItems,
-            };
-          }
-
-          if (clients.length > 1 && label === "anon") continue;
-        } catch (err) {
-          console.warn(`[content-service] club_entries (${label}) beklenmeyen hata:`, err);
-        }
+      if (error) {
+        console.warn(`[content-service] club_entries (${label}) uyarısı:`, error.message);
+        continue;
       }
 
-      return {
-        prompts: mockClubPrompts,
-        showcase: mockShowcaseItems,
-      };
-    },
-    (res) => res.prompts !== mockClubPrompts || res.showcase !== mockShowcaseItems,
-    PUBLIC_CACHE_TTL_MS
-  );
+      if (data && data.length > 0) {
+        const rows = data as DbRow[];
+        const prompts: ClubPrompt[] = [];
+        const showcase: ShowcaseItem[] = [];
+
+        rows.forEach((row, idx) => {
+          try {
+            if (row.entry_type === "prompt") {
+              const rawCat = asString(row.category, "Günlük Hayat") as ClubPrompt["category"];
+              const category = VALID_CLUB_PROMPT_CATEGORIES.includes(rawCat)
+                ? rawCat
+                : "Günlük Hayat";
+              const likes = asNumber(row.likes_count, 0);
+              prompts.push({
+                id: asString(row.id, `club-p-${idx}`),
+                title: asString(row.title, "Türkçe Prompt"),
+                category,
+                author: asString(row.author_name, "Kulüp Üyesi"),
+                authorRole: asString(row.author_role, "Topluluk Katkısı"),
+                description: asString(row.summary, ""),
+                promptText: asString(row.prompt_text, ""),
+                recommendedModel: asString(row.tool_used, "Claude / Gemini / ChatGPT"),
+                saves: likes,
+                isPromptOfTheDay: prompts.length === 0 && likes >= 300,
+                createdAt: formatRelativeTurkishTime(row.created_at),
+              });
+            } else if (row.entry_type === "showcase") {
+              const stack = asString(row.tool_used, "Next.js, AI API")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean);
+              showcase.push({
+                id: asString(row.id, `club-s-${idx}`),
+                title: asString(row.title, "Topluluk Projesi"),
+                makerName: asString(row.author_name, "Kulüp Üreticisi"),
+                makerTag: asString(row.author_role, "Topluluk Üyesi"),
+                summary: asString(row.summary, ""),
+                stack: stack.length > 0 ? stack : ["AI Aracı"],
+                buildTime: "Canlı Katkı",
+                upvotes: asNumber(row.likes_count, 0),
+                demoLabel: asString(row.category, "Topluluk Vitrini"),
+                createdAt: formatRelativeTurkishTime(row.created_at),
+              });
+            }
+          } catch (rowErr) {
+            console.warn(`[content-service] club_entries satırı atlandı (idx=${idx}):`, rowErr);
+          }
+        });
+
+        return {
+          prompts: prompts.length > 0 ? prompts : mockClubPrompts,
+          showcase: showcase.length > 0 ? showcase : mockShowcaseItems,
+        };
+      }
+
+      if (clients.length > 1 && label === "anon") continue;
+    } catch (err) {
+      console.warn(`[content-service] club_entries (${label}) beklenmeyen hata:`, err);
+    }
+  }
+
+  return {
+    prompts: mockClubPrompts,
+    showcase: mockShowcaseItems,
+  };
 }

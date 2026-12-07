@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getSupabaseClient } from "@/lib/supabase";
-import { clearPublicContentCache } from "@/lib/content-service";
 import {
   detectCommunitySpam,
   formatRelativeTurkishTime,
@@ -237,7 +236,6 @@ export async function POST(request: Request) {
         );
 
         if (!rpcError && typeof rpcCount === "number") {
-          clearPublicContentCache();
           return NextResponse.json(
             { status: "success", id: entryId, likesCount: rpcCount },
             { status: 200 }
@@ -280,7 +278,6 @@ export async function POST(request: Request) {
           .eq("id", entryId);
 
         if (!updateErr) {
-          clearPublicContentCache();
           return NextResponse.json(
             { status: "success", id: entryId, likesCount: nextLikes },
             { status: 200 }
@@ -447,7 +444,6 @@ export async function POST(request: Request) {
         .insert(insertRow);
 
       if (!error) {
-        clearPublicContentCache();
         const responseRow: DbRow = {
           ...insertRow,
           created_at: createdAt,

@@ -3,7 +3,7 @@ import { DizinExplorer } from "@/components/DizinExplorer";
 import { getPublishedTools } from "@/lib/content-service";
 import { getSiteUrl } from "@/lib/site-url";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 const siteUrl = getSiteUrl();
 

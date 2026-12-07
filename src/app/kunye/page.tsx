@@ -10,7 +10,7 @@ import {
 } from "@/lib/brand-constants";
 import { getSiteUrl } from "@/lib/site-url";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 const siteUrl = getSiteUrl();
 

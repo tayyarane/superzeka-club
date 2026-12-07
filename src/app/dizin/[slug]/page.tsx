@@ -18,7 +18,7 @@ import {
 } from "@/lib/content-service";
 import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 interface PageProps {
   params: Promise<{ slug: string }>;

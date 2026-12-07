@@ -4,7 +4,7 @@ import { getPublishedWorkshopBySlug } from "@/lib/content-service";
 import { ModeReader } from "@/components/ModeReader";
 import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 function parseDurationToIso(rawDuration: string | undefined): string | undefined {
   if (!rawDuration) return undefined;
