@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getSupabaseClient } from "@/lib/supabase";
 import {
@@ -10,6 +11,17 @@ import {
 import type { DiscussionComment } from "@/types/content";
 
 type DbRow = Record<string, unknown>;
+
+async function getOrderedClients(): Promise<Array<{ label: string; client: SupabaseClient }>> {
+  const [admin, anon] = await Promise.all([
+    getSupabaseAdminClient(),
+    getSupabaseClient(),
+  ]);
+  const list: Array<{ label: string; client: SupabaseClient }> = [];
+  if (admin) list.push({ label: "service_role", client: admin });
+  if (anon) list.push({ label: "anon", client: anon });
+  return list;
+}
 
 function mapCommentRow(row: DbRow): DiscussionComment {
   const likes =
@@ -43,46 +55,49 @@ export async function GET(request: Request) {
     );
   }
 
-  const supabase = (await getSupabaseAdminClient()) ?? (await getSupabaseClient());
-  if (!supabase) {
+  const clients = await getOrderedClients();
+  if (clients.length === 0) {
     return NextResponse.json(
       { status: "fallback", comments: [] },
       { status: 200 }
     );
   }
 
-  try {
-    const { data, error } = await supabase
-      .from("article_comments")
-      .select("id, article_slug, author_name, author_role, body, likes_count, created_at")
-      .eq("article_slug", slug)
-      .eq("status", "published")
-      .order("created_at", { ascending: false })
-      .limit(100);
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await client
+        .from("article_comments")
+        .select("id, article_slug, author_name, author_role, body, likes_count, created_at")
+        .eq("article_slug", slug)
+        .eq("status", "published")
+        .order("created_at", { ascending: false })
+        .limit(100);
 
-    if (error) {
-      console.error("[/api/comments] GET hatası:", error.message);
-      return NextResponse.json(
-        { status: "fallback", comments: [] },
-        { status: 200 }
-      );
-    }
-
-    const comments = ((data ?? []) as DbRow[]).map(mapCommentRow);
-    return NextResponse.json(
-      { status: "success", comments },
-      {
-        status: 200,
-        headers: { "Cache-Control": "no-store" },
+      if (error) {
+        console.error(`[/api/comments] GET (${label}) hatası:`, {
+          code: error.code,
+          message: error.message,
+        });
+        continue;
       }
-    );
-  } catch (err) {
-    console.error("[/api/comments] GET beklenmeyen hata:", err);
-    return NextResponse.json(
-      { status: "fallback", comments: [] },
-      { status: 200 }
-    );
+
+      const comments = ((data ?? []) as DbRow[]).map(mapCommentRow);
+      return NextResponse.json(
+        { status: "success", comments },
+        {
+          status: 200,
+          headers: { "Cache-Control": "no-store" },
+        }
+      );
+    } catch (err) {
+      console.error(`[/api/comments] GET (${label}) beklenmeyen hata:`, err);
+    }
   }
+
+  return NextResponse.json(
+    { status: "fallback", comments: [] },
+    { status: 200 }
+  );
 }
 
 interface CreateCommentPayload {
@@ -166,8 +181,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = await getSupabaseAdminClient();
-  if (!supabase) {
+  const clients = await getOrderedClients();
+  if (clients.length === 0) {
     return NextResponse.json(
       {
         status: "fallback",
@@ -185,44 +200,58 @@ export async function POST(request: Request) {
     );
   }
 
-  try {
-    const { data, error } = await supabase
-      .from("article_comments")
-      .insert({
-        article_slug: articleSlug,
-        author_name: authorName,
-        author_role: authorRole,
-        body,
-        likes_count: 0,
-        status: "published",
-      })
-      .select("id, article_slug, author_name, author_role, body, likes_count, created_at")
-      .single();
+  const commentId = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const insertRow = {
+    id: commentId,
+    article_slug: articleSlug,
+    author_name: authorName,
+    author_role: authorRole,
+    body,
+    likes_count: 0,
+    status: "published",
+  };
 
-    if (error || !data) {
-      console.error("[/api/comments] POST insert hatası:", error?.message);
-      return NextResponse.json(
-        {
-          status: "error",
-          message: "Yorum kaydedilemedi. Lütfen biraz sonra tekrar deneyin.",
-        },
-        { status: 500 }
-      );
+  let lastErrorCode = "DB_INSERT_FAILED";
+
+  for (const { label, client } of clients) {
+    try {
+      const { error } = await client
+        .from("article_comments")
+        .insert(insertRow);
+
+      if (!error) {
+        return NextResponse.json(
+          {
+            status: "success",
+            message: "Yorumun yayınlandı.",
+            comment: mapCommentRow({
+              ...insertRow,
+              created_at: createdAt,
+            }),
+          },
+          { status: 201 }
+        );
+      }
+
+      lastErrorCode = error.code || "DB_INSERT_ERROR";
+      console.error(`[/api/comments] POST (${label}) Supabase insert hatası:`, {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+      });
+    } catch (err) {
+      lastErrorCode = "UNEXPECTED_EXCEPTION";
+      console.error(`[/api/comments] POST (${label}) beklenmeyen hata:`, err);
     }
-
-    return NextResponse.json(
-      {
-        status: "success",
-        message: "Yorumun yayınlandı.",
-        comment: mapCommentRow(data as DbRow),
-      },
-      { status: 201 }
-    );
-  } catch (err) {
-    console.error("[/api/comments] POST beklenmeyen hata:", err);
-    return NextResponse.json(
-      { status: "error", message: "Bağlantı hatası oluştu. Lütfen tekrar deneyin." },
-      { status: 500 }
-    );
   }
+
+  return NextResponse.json(
+    {
+      status: "error",
+      errorCode: lastErrorCode,
+      message: "Yorum kaydedilemedi. Lütfen biraz sonra tekrar deneyin.",
+    },
+    { status: 500 }
+  );
 }
