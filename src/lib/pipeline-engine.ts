@@ -323,6 +323,10 @@ const EceDistributionZodSchema = z.object({
   x_thread: z.array(z.string()).min(1),
   linkedin_post: z.string().min(20),
   newsletter_spot: z.string().min(20),
+  x_priority_score: z.coerce.number().min(1).max(10).default(7),
+  ig_candidate: z.boolean().default(false),
+  tiktok_candidate: z.boolean().default(false),
+  platform_rationale: z.string().optional(),
 });
 
 const WRITE_ARTICLE_GEMINI_SCHEMA: Record<string, unknown> = {
@@ -386,8 +390,20 @@ const ECE_DISTRIBUTION_GEMINI_SCHEMA: Record<string, unknown> = {
     x_thread: { type: "ARRAY", items: { type: "STRING" } },
     linkedin_post: { type: "STRING" },
     newsletter_spot: { type: "STRING" },
+    x_priority_score: { type: "INTEGER" },
+    ig_candidate: { type: "BOOLEAN" },
+    tiktok_candidate: { type: "BOOLEAN" },
+    platform_rationale: { type: "STRING" },
   },
-  required: ["x_hook", "x_thread", "linkedin_post", "newsletter_spot"],
+  required: [
+    "x_hook",
+    "x_thread",
+    "linkedin_post",
+    "newsletter_spot",
+    "x_priority_score",
+    "ig_candidate",
+    "tiktok_candidate",
+  ],
 };
 
 // ----------------------------------------------------------------------------
@@ -2997,7 +3013,9 @@ export async function executeGenerateCoverImage(
 
   const { data: articleRow, error: artErr } = await supabase
     .from("articles")
-    .select("id, slug, title, summary, summary_simple, subtitle, beat, cover_image, agent_meta")
+    .select(
+      "id, slug, title, summary, summary_simple, subtitle, beat, cover_image, status, published_at, agent_meta"
+    )
     .eq("id", articleId)
     .maybeSingle();
 
@@ -3037,6 +3055,28 @@ export async function executeGenerateCoverImage(
     rec.agent_meta && typeof rec.agent_meta === "object" && !Array.isArray(rec.agent_meta)
       ? (rec.agent_meta as Record<string, unknown>)
       : {};
+  const editorialGate =
+    existingMeta.editorial_gate &&
+    typeof existingMeta.editorial_gate === "object" &&
+    !Array.isArray(existingMeta.editorial_gate)
+      ? (existingMeta.editorial_gate as Record<string, unknown>)
+      : null;
+  const gateDecision =
+    typeof editorialGate?.decision === "string" ? editorialGate.decision : "";
+  // test-single-story laboratuvar modu (`skipEnqueue: true`) hariç: Kaan+İpek sonrası beklemeden otomatik yayınla!
+  const isLabMode = Boolean(
+    options?.skipEnqueue || payload.lab_mode === true || payload.skip_auto_publish === true
+  );
+  const shouldAutoPublishNow = !isLabMode && gateDecision !== "rejected";
+  const autoPublishFields: Record<string, unknown> = shouldAutoPublishNow
+    ? {
+        status: "published",
+        published_at:
+          typeof rec.published_at === "string" && rec.published_at.trim()
+            ? rec.published_at
+            : new Date().toISOString(),
+      }
+    : {};
   const metaResearch =
     existingMeta.researchSummary &&
     typeof existingMeta.researchSummary === "object" &&
@@ -3070,6 +3110,7 @@ export async function executeGenerateCoverImage(
         const { error: updateErr } = await safeAdminUpdate(supabase, "articles", articleId, {
           cover_image: mirrored.publicUrl,
           cover_caption: coverCaption,
+          ...autoPublishFields,
         });
 
         if (updateErr) {
@@ -3099,14 +3140,15 @@ export async function executeGenerateCoverImage(
           modelUsed: "official-primary/mirrored",
           result: {
             message: `İpek (Hibrit Medya) "${title}" için birincil kaynaktan (${candidate.sourceName}) resmi görseli doğrulayıp Storage'a aynaladı${
-              distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."
-            }`,
+              shouldAutoPublishNow ? ", anında yayına aldı" : ""
+            }${distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."}`,
             agent: "İpek (Hibrit Medya)",
             usedProvider: "official-primary",
             usedModel: "mirrored-primary-asset",
             sourceAttribution: coverCaption,
             originalAssetUrl: candidate.imageUrl,
             articleId,
+            publishedImmediately: shouldAutoPublishNow,
             coverImage: mirrored.publicUrl,
             replacedFallback: isFallbackOrEmptyCover,
             bucket: mirrored.bucket,
@@ -3141,9 +3183,11 @@ export async function executeGenerateCoverImage(
     });
 
     // Gerçek kolon adı `cover_image` — null veya varsayılan `/images/...` kapağın üzerine yazar
+    // Onaylı makaleyi beklemeden anında `status: "published"` + `published_at` yapar (test-single-story hariç)
     const { error: updateErr } = await safeAdminUpdate(supabase, "articles", articleId, {
       cover_image: uploaded.publicUrl,
       cover_caption: "SüperZeka.club Görsel Masası (İpek) editoryal illüstrasyonu",
+      ...autoPublishFields,
     });
 
     if (updateErr) {
@@ -3176,11 +3220,14 @@ export async function executeGenerateCoverImage(
       result: {
         message: `${generated.agentName} [${imageModelTag}] "${title}" için 16:9 sıcak editoryal kapak görselini üretti (${
           isFallbackOrEmptyCover ? "varsayılan kapak yenilendi" : "kapak güncellendi"
-        })${distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."}`,
+        })${shouldAutoPublishNow ? ", anında yayına aldı" : ""}${
+          distributionJobId ? " ve Ece'ye (generate_distribution) pasladı." : "."
+        }`,
         agent: generated.agentName,
         usedProvider: generated.usedProvider,
         usedModel: generated.usedModel,
         articleId,
+        publishedImmediately: shouldAutoPublishNow,
         coverImage: uploaded.publicUrl,
         replacedFallback: isFallbackOrEmptyCover,
         bucket: uploaded.bucket,
@@ -3190,16 +3237,25 @@ export async function executeGenerateCoverImage(
       nextJobsCreated: distributionJobId ? 1 : 0,
     };
   } catch (err) {
-    // Son denemede dahi başarısız olduysa makale taslağı bozulmasın ve Ece dağıtımı yine kuyruğa alınsın
+    // Son denemede dahi başarısız olduysa onaylı makale taslakta asılı kalmasın ve Ece dağıtımı kuyruğa alınsın
     if (jobMeta.attempts >= jobMeta.maxAttempts) {
-      try {
-        await enqueueJob(supabase, "generate_distribution", {
-          article_id: articleId,
-          slug,
-          title,
-        });
-      } catch {
-        // ignore secondary queue error
+      if (shouldAutoPublishNow) {
+        try {
+          await safeAdminUpdate(supabase, "articles", articleId, autoPublishFields);
+        } catch {
+          // ignore secondary publish fallback error
+        }
+      }
+      if (!options?.skipEnqueue) {
+        try {
+          await enqueueJob(supabase, "generate_distribution", {
+            article_id: articleId,
+            slug,
+            title,
+          });
+        } catch {
+          // ignore secondary queue error
+        }
       }
     }
     throw err;
@@ -3270,7 +3326,7 @@ MAKALE BİLGİLERİ:
 - Derin Analiz Özeti: ${deepSummary.slice(0, 900) || "—"}
 - SüperZeka Kararı: ${verdict || "—"}
 
-ÜRETİLECEK 4 ÇIKTI (TAMAMI DOĞAL TÜRKÇE):
+ÜRETİLECEK ÇIKTILAR (TAMAMI DOĞAL TÜRKÇE + AKILLI PLATFORM SEÇİMİ):
 1. "x_hook": X ana tweeti. KESİN KURALLAR:
    - Maksimum **220 karakter**.
    - **SIFIR emoji**, **SIFIR hashtag**, **LİNK YOK**.
@@ -3278,13 +3334,24 @@ MAKALE BİLGİLERİ:
 2. "x_thread": 3 veya 4 tweet'lik X akışı (string dizisi). 1. tweet "x_hook" ile aynı olsun; 2-3. tweetlerde somut veri ve etki; son tweet'te keskin kapanış + "${articleUrl}".
 3. "linkedin_post": Profesyonel, akıcı, dolgusuz ve içgörü odaklı 1 LinkedIn paylaşım metni (sonunda "${articleUrl}").
 4. "newsletter_spot": Haftalık Z Raporu bülteni için TAM 2 cümlelik keskin, okuma isteği uyandıran bülten spotu.
+5. "x_priority_score": 1–10 arası tam sayı. SERT SEÇİCİ OL:
+   - 8–10: Yalnızca yüksek etkileşimli, kırılma yaratan frontier model lansmanı, açık ağırlıklı dev sürüm, çarpıcı fiyat/benchmark şoku, büyük donanım/robotik kırılması veya herkesi etkileyen sıcak gelişmeler.
+   - 5–7: Site ve bülten için kaliteli ama X akışında acil son dakika/viral etkisi düşük niş veya kademeli güncellemeler.
+   - 1–4: X'e atılmaya değmeyecek düşük öncelikli veya rutin duyurular.
+6. "ig_candidate": boolean — 4:5 kaydırmalı görsel bilgi serisine (Instagram Carousel) yüksek değerle dönüştürülebilir mi?
+7. "tiktok_candidate": boolean — 30 saniyelik dikey pratik video / Reels / TikTok için yüksek kanca gücüne sahip mi?
+8. "platform_rationale": 1 cümlelik kısa kanal seçim gerekçesi.
 
 YALNIZCA geçerli JSON döndür:
 {
   "x_hook": "Maks 220 karakter, sıfır emoji/hashtag/link soğukkanlı kanca",
   "x_thread": ["...", "...", "..."],
   "linkedin_post": "...",
-  "newsletter_spot": "Cümle 1. Cümle 2."
+  "newsletter_spot": "Cümle 1. Cümle 2.",
+  "x_priority_score": 8,
+  "ig_candidate": true,
+  "tiktok_candidate": false,
+  "platform_rationale": "Kısa kanal seçim gerekçesi."
 }`;
 
   const llm = await runTaskLLM({
@@ -3312,14 +3379,36 @@ YALNIZCA geçerli JSON döndür:
 
   const linkedinPost = stripSurroundingQuotes(parsed.linkedin_post);
   const newsletterSpot = stripSurroundingQuotes(parsed.newsletter_spot);
+  const xPriorityScore = Math.min(10, Math.max(1, Math.round(parsed.x_priority_score)));
+  const igCandidate = Boolean(parsed.ig_candidate);
+  const tiktokCandidate = Boolean(parsed.tiktok_candidate);
+  const platformRationale =
+    typeof parsed.platform_rationale === "string" && parsed.platform_rationale.trim()
+      ? parsed.platform_rationale.trim().slice(0, 240)
+      : null;
+
+  const generatedAtIso = new Date().toISOString();
+  const distributionPlan = {
+    x_priority_score: xPriorityScore,
+    x_eligible: xPriorityScore >= 8,
+    ig_candidate: igCandidate,
+    tiktok_candidate: tiktokCandidate,
+    rationale: platformRationale,
+    evaluated_by: llm.agentName || "Ece",
+    evaluated_at: generatedAtIso,
+  };
 
   const distributionPayload = {
     x_hook: xHook,
     x_thread: xThread,
     linkedin_post: linkedinPost,
     newsletter_spot: newsletterSpot,
+    x_priority_score: xPriorityScore,
+    ig_candidate: igCandidate,
+    tiktok_candidate: tiktokCandidate,
+    platform_rationale: platformRationale,
     generated_by: llm.agentName || "Ece",
-    generated_at: new Date().toISOString(),
+    generated_at: generatedAtIso,
     used_model: `${llm.usedProvider}/${llm.usedModel}`,
   };
 
@@ -3335,6 +3424,7 @@ YALNIZCA geçerli JSON döndür:
       ...existingMeta,
       ...(xHook ? { xSummary: xHook } : {}),
       distribution: distributionPayload,
+      distribution_plan: distributionPlan,
     },
   });
 
@@ -3342,38 +3432,59 @@ YALNIZCA geçerli JSON döndür:
     throw new Error(`Ece dağıtım paketi kaydedilemedi: ${updateErr.message}`);
   }
 
-  // Non-blocking: Makale yayındaysa Ece otomatik X paylaşımını dene (günde max 3, hata olursa boru hattını bozma)
+  // Ece Akıllı X Kuralı: Yalnızca `x_priority_score >= 8` olan sıcak/yüksek etkileşimli haberler otomatik X'e gider.
+  // 8 altındakiler sitede yayında kalır, X akışını kirletmeden atlanır ve loglanır.
   let xPostSummary: Record<string, unknown> | null = null;
   if (rec.status === "published") {
-    try {
-      const xRes = await publishArticleToX(supabase, articleId, { mode: "auto" });
-      xPostSummary = xRes.ok
-        ? {
-            posted: true,
-            tweetId: xRes.tweetId,
-            replyTweetId: xRes.replyTweetId ?? null,
-            mediaUploaded: Boolean(xRes.mediaUploaded),
-            tweetUrl: xRes.tweetUrl ?? null,
-          }
-        : {
-            posted: false,
-            skipped: Boolean(xRes.skipped),
-            reason: xRes.reason || xRes.error || "Atlandı",
-          };
-    } catch (xErr) {
-      console.warn(`[pipeline-engine] Ece X paylaşımı istisnası (${articleId}):`, xErr);
+    if (xPriorityScore < 8) {
+      const skipMsg = `Ece X filtresi: x_priority_score=${xPriorityScore} (<8) — makale sitede yayında, X paylaşımı atlandı.`;
+      console.log(`[pipeline-engine] ${skipMsg} (${articleId} / ${slug})`);
       xPostSummary = {
         posted: false,
-        reason: xErr instanceof Error ? xErr.message : "Beklenmeyen X hatası",
+        skipped: true,
+        xPriorityScore,
+        reason: skipMsg,
       };
+    } else {
+      try {
+        const xRes = await publishArticleToX(supabase, articleId, { mode: "auto" });
+        xPostSummary = xRes.ok
+          ? {
+              posted: true,
+              xPriorityScore,
+              tweetId: xRes.tweetId,
+              replyTweetId: xRes.replyTweetId ?? null,
+              mediaUploaded: Boolean(xRes.mediaUploaded),
+              tweetUrl: xRes.tweetUrl ?? null,
+            }
+          : {
+              posted: false,
+              skipped: Boolean(xRes.skipped),
+              xPriorityScore,
+              reason: xRes.reason || xRes.error || "Atlandı",
+            };
+      } catch (xErr) {
+        console.warn(`[pipeline-engine] Ece X paylaşımı istisnası (${articleId}):`, xErr);
+        xPostSummary = {
+          posted: false,
+          xPriorityScore,
+          reason: xErr instanceof Error ? xErr.message : "Beklenmeyen X hatası",
+        };
+      }
     }
   }
 
   return {
     modelUsed: `${llm.usedProvider}/${llm.usedModel}`,
     result: {
-      message: `${llm.agentName || "Ece"} "${title}" için X kancası (${xHook.length} krk), LinkedIn metni ve bülten spotu hazırladı${
-        xPostSummary?.posted ? " ve X'te paylaştı." : "."
+      message: `${llm.agentName || "Ece"} "${title}" için dağıtım planı çıkardı (X=${xPriorityScore}/10, IG=${
+        igCandidate ? "evet" : "hayır"
+      }, TikTok=${tiktokCandidate ? "evet" : "hayır"})${
+        xPostSummary?.posted
+          ? " ve X'te paylaştı."
+          : xPriorityScore < 8
+            ? "; X akışı filtresi (<8) gereği sitede bırakıldı."
+            : "."
       }`,
       agent: llm.agentName || "Ece",
       usedProvider: llm.usedProvider,
@@ -3381,6 +3492,7 @@ YALNIZCA geçerli JSON döndür:
       appliedRulesCount: llm.appliedRulesCount,
       articleId,
       tweetCount: xThread.length,
+      distributionPlan,
       ...(xPostSummary ? { xPost: xPostSummary } : {}),
     },
     nextJobsCreated: 0,

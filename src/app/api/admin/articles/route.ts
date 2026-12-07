@@ -366,7 +366,98 @@ export async function PATCH(request: Request) {
     if (!body.title || !body.title.trim()) {
       return NextResponse.json({ error: "Başlık boş bırakılamaz." }, { status: 400 });
     }
-    updatePayload = buildArticleDbPayload(body, false);
+    const basePayload = buildArticleDbPayload(body, false);
+
+    // Mevcut makalenin rich JSONB ve meta alanlarını koru (çift katman düzenlemede veri kaybını önle)
+    const { data: existingRow } = await supabase
+      .from("articles")
+      .select(
+        "agent_meta, simple, technical, published_at, one_liner, daily_impact, technical_summary, technical_content, technical_bullets, code_snippet, verdict, x_summary, discussion_prompt, tags"
+      )
+      .eq("id", id)
+      .maybeSingle();
+
+    const prev =
+      existingRow && typeof existingRow === "object"
+        ? (existingRow as Record<string, unknown>)
+        : null;
+
+    if (prev) {
+      const prevMeta =
+        prev.agent_meta && typeof prev.agent_meta === "object" && !Array.isArray(prev.agent_meta)
+          ? (prev.agent_meta as Record<string, unknown>)
+          : {};
+      const prevSimple =
+        prev.simple && typeof prev.simple === "object" && !Array.isArray(prev.simple)
+          ? (prev.simple as Record<string, unknown>)
+          : {};
+      const prevTech =
+        prev.technical && typeof prev.technical === "object" && !Array.isArray(prev.technical)
+          ? (prev.technical as Record<string, unknown>)
+          : {};
+
+      const nextTechSummary =
+        body.technical_summary !== undefined
+          ? (basePayload.technical_summary as string | null)
+          : (prev.technical_summary as string | null) ?? null;
+      const nextTechContent =
+        body.technical_content !== undefined
+          ? (basePayload.technical_content as string | null)
+          : (prev.technical_content as string | null) ?? null;
+
+      updatePayload = {
+        ...basePayload,
+        one_liner:
+          body.one_liner !== undefined ? basePayload.one_liner : prev.one_liner ?? null,
+        daily_impact:
+          body.daily_impact !== undefined ? basePayload.daily_impact : prev.daily_impact ?? null,
+        technical_summary: nextTechSummary,
+        technical_content: nextTechContent,
+        technical_bullets:
+          body.technical_bullets !== undefined
+            ? basePayload.technical_bullets
+            : prev.technical_bullets ?? [],
+        code_snippet:
+          body.code_snippet !== undefined ? basePayload.code_snippet : prev.code_snippet ?? null,
+        verdict: body.verdict !== undefined ? basePayload.verdict : prev.verdict ?? null,
+        x_summary: body.x_summary !== undefined ? basePayload.x_summary : prev.x_summary ?? null,
+        discussion_prompt:
+          body.discussion_prompt !== undefined
+            ? basePayload.discussion_prompt
+            : prev.discussion_prompt ?? null,
+        ...(body.tags === undefined && prev.tags ? { tags: prev.tags } : {}),
+        ...(basePayload.status === "published" && typeof prev.published_at === "string" && prev.published_at
+          ? { published_at: prev.published_at }
+          : {}),
+        agent_meta: {
+          ...prevMeta,
+          ...(body.x_summary !== undefined && basePayload.x_summary
+            ? { xSummary: basePayload.x_summary }
+            : {}),
+        },
+        simple: {
+          ...prevSimple,
+          ...(body.one_liner !== undefined ? { tldr: basePayload.one_liner ?? "" } : {}),
+          ...(body.daily_impact !== undefined
+            ? { dailyImpact: basePayload.daily_impact ?? "" }
+            : {}),
+          paragraphs: ((basePayload.simple as Record<string, unknown>)?.paragraphs ??
+            prevSimple.paragraphs ??
+            []) as string[],
+        },
+        technical: {
+          ...prevTech,
+          executiveSummary: nextTechSummary || (prevTech.executiveSummary as string) || "",
+          deepAnalysis: nextTechContent ?? (prevTech.deepAnalysis as string) ?? "",
+          ...(body.technical_bullets !== undefined
+            ? { architectureNotes: basePayload.technical_bullets }
+            : {}),
+          ...(body.verdict !== undefined ? { builderVerdict: basePayload.verdict ?? "" } : {}),
+        },
+      };
+    } else {
+      updatePayload = basePayload;
+    }
   }
 
   try {

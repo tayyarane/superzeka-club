@@ -66,10 +66,14 @@ interface RawArticle {
   category?: string;
   track?: string | null;
   summary?: string;
+  summary_simple?: string;
   subtitle?: string;
   content?: string;
   simple_content?: string;
   simple?: { tldr?: string; paragraphs?: string[] } | null;
+  technical_summary?: string | null;
+  technical_content?: string | null;
+  technical?: { executiveSummary?: string; deepAnalysis?: string } | null;
   source_name?: string | null;
   source_url?: string | null;
   agent_meta?: {
@@ -220,6 +224,9 @@ export function AdminDashboard({
   const [artCategory, setArtCategory] = useState("Modeller");
   const [artSummary, setArtSummary] = useState("");
   const [artContent, setArtContent] = useState("");
+  const [artTechSummary, setArtTechSummary] = useState("");
+  const [artTechContent, setArtTechContent] = useState("");
+  const [artEditorLayer, setArtEditorLayer] = useState<"simple" | "technical">("simple");
   const [artSourceName, setArtSourceName] = useState("");
   const [artSourceUrl, setArtSourceUrl] = useState("");
   const [artCoverImage, setArtCoverImage] = useState("/images/editorial-edge.jpg");
@@ -433,6 +440,9 @@ export function AdminDashboard({
     setArtCategory("Modeller");
     setArtSummary("");
     setArtContent("");
+    setArtTechSummary("");
+    setArtTechContent("");
+    setArtEditorLayer("simple");
     setArtSourceName("");
     setArtSourceUrl("");
     setArtCoverImage("/images/editorial-edge.jpg");
@@ -456,8 +466,11 @@ export function AdminDashboard({
     setArtCategory(
       a.category ?? (sec === "atolye" ? "Günlük Hayat" : "Modeller")
     );
-    setArtSummary(a.summary ?? a.subtitle ?? a.simple?.tldr ?? "");
+    setArtSummary(a.summary_simple ?? a.summary ?? a.subtitle ?? a.simple?.tldr ?? "");
     setArtContent(extractArticleContent(a));
+    setArtTechSummary(a.technical_summary ?? a.technical?.executiveSummary ?? "");
+    setArtTechContent(a.technical_content ?? a.technical?.deepAnalysis ?? "");
+    setArtEditorLayer("simple");
     setArtSourceName(a.source_name ?? a.agent_meta?.compiledBy ?? "");
     setArtSourceUrl(a.source_url ?? "");
     setArtCoverImage(
@@ -506,8 +519,16 @@ export function AdminDashboard({
 
       const updated = json.article;
       setArtTitle(updated.title ?? artTitle);
-      setArtSummary(updated.summary ?? updated.subtitle ?? updated.simple?.tldr ?? artSummary);
+      setArtSummary(
+        updated.summary_simple ?? updated.summary ?? updated.subtitle ?? updated.simple?.tldr ?? artSummary
+      );
       setArtContent(extractArticleContent(updated));
+      setArtTechSummary(
+        updated.technical_summary ?? updated.technical?.executiveSummary ?? artTechSummary
+      );
+      setArtTechContent(
+        updated.technical_content ?? updated.technical?.deepAnalysis ?? artTechContent
+      );
       setReviseDirective("");
       setReviseSaveAsRule(false);
       await loadAllData();
@@ -550,6 +571,8 @@ export function AdminDashboard({
           category: artCategory,
           summary: artSummary,
           content: artContent,
+          technical_summary: artTechSummary,
+          technical_content: artTechContent,
           source_name: artSourceName,
           source_url: artSourceUrl,
           cover_image: artCoverImage,
@@ -1336,17 +1359,88 @@ export function AdminDashboard({
                 />
               </div>
 
-              <div>
-                <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">
-                  İçerik (Paragrafları boş satırla ayırın)
-                </label>
-                <textarea
-                  rows={6}
-                  value={artContent}
-                  onChange={(e) => setArtContent(e.target.value)}
-                  placeholder="Yazının tam içeriğini buraya girin..."
-                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3.5 py-2 text-sm leading-relaxed focus:border-[var(--accent)] focus:outline-none"
-                />
+              <div className="border border-[var(--grid-line)] bg-[var(--bg-canvas)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2">
+                  <div
+                    role="tablist"
+                    aria-label="İçerik katmanı seçici"
+                    className="inline-flex border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={artEditorLayer === "simple"}
+                      onClick={() => setArtEditorLayer("simple")}
+                      className={`px-3 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                        artEditorLayer === "simple"
+                          ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      01 Sade Anlatım (
+                      {artContent.trim() ? artContent.trim().split(/\s+/).length : 0}w)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={artEditorLayer === "technical"}
+                      onClick={() => setArtEditorLayer("technical")}
+                      className={`px-3 py-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                        artEditorLayer === "technical"
+                          ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      02 Derin Analiz (
+                      {artTechContent.trim() ? artTechContent.trim().split(/\s+/).length : 0}w)
+                    </button>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Her iki katman birlikte kaydedilir
+                  </span>
+                </div>
+
+                {artEditorLayer === "simple" ? (
+                  <div className="p-3.5">
+                    <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                      01 Sade Anlatım İçeriği (Paragrafları boş satırla ayırın • Markdown destekli)
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={artContent}
+                      onChange={(e) => setArtContent(e.target.value)}
+                      placeholder="Sade Anlatım katmanının tam içeriğini buraya girin..."
+                      className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-3 p-3.5">
+                    <div>
+                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                        02 Derin Analiz Yönetici Özeti (technical_summary)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={artTechSummary}
+                        onChange={(e) => setArtTechSummary(e.target.value)}
+                        placeholder="Derin Analiz sekmesinin üstünde görünen 2-3 cümlelik yönetici özeti..."
+                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2 text-sm leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                        02 Derin Analiz Gövdesi (technical_content • Markdown, tablo ve grafik destekli)
+                      </label>
+                      <textarea
+                        rows={10}
+                        value={artTechContent}
+                        onChange={(e) => setArtTechContent(e.target.value)}
+                        placeholder="Derin Analiz katmanının tam Markdown metnini buraya girin..."
+                        className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 font-mono text-xs leading-relaxed focus:border-[var(--accent)] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
