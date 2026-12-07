@@ -581,6 +581,52 @@ export async function setXAutoPostEnabled(
   return { ok: true };
 }
 
+export async function updateXAutomationSettings(
+  supabase: SupabaseClient,
+  patch: {
+    xPostFormat?: XPostFormat;
+    dailyLimit?: number;
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  const { data: existingRow } = await supabase
+    .from("site_settings")
+    .select("value")
+    .eq("key", "x_automation")
+    .maybeSingle();
+
+  const currentVal =
+    existingRow &&
+    typeof existingRow === "object" &&
+    "value" in existingRow &&
+    existingRow.value &&
+    typeof existingRow.value === "object" &&
+    !Array.isArray(existingRow.value)
+      ? ({ ...(existingRow.value as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+
+  if (patch.xPostFormat) {
+    currentVal.x_post_format = patch.xPostFormat;
+  }
+  if (typeof patch.dailyLimit === "number" && Number.isFinite(patch.dailyLimit)) {
+    const clamped = Math.max(1, Math.min(20, Math.floor(patch.dailyLimit)));
+    currentVal.daily_limit = clamped;
+  }
+
+  const { error } = await supabase.from("site_settings").upsert(
+    {
+      key: "x_automation",
+      value: currentVal,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "key" }
+  );
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
 function stripUrlsAndNoise(text: string): string {
   return text
     .replace(/https?:\/\/\S+/gi, "")

@@ -10,9 +10,13 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Save,
+  SlidersHorizontal,
   Square,
   StepForward,
 } from "lucide-react";
+
+type XPostFormat = "single_image_clean_reply" | "single_card";
 
 interface PipelineJobItem {
   id: string;
@@ -86,7 +90,99 @@ export function AdminPipelinePanel({
   const [cronLastRunAt, setCronLastRunAt] = useState<string | null>(null);
   const [togglingCron, setTogglingCron] = useState<boolean>(false);
 
+  // X Dağıtım Format & Günlük Kota Kontrolü (`site_settings.x_automation`)
+  const [xPostFormat, setXPostFormat] = useState<XPostFormat>("single_image_clean_reply");
+  const [xDailyLimit, setXDailyLimit] = useState<number>(8);
+  const [xPostedToday, setXPostedToday] = useState<number>(0);
+  const [savedXFormat, setSavedXFormat] = useState<XPostFormat>("single_image_clean_reply");
+  const [savedXLimit, setSavedXLimit] = useState<number>(8);
+  const [savingXSettings, setSavingXSettings] = useState<boolean>(false);
+
   const stopAutoRef = useRef(false);
+
+  const loadXSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/x", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        postFormat?: XPostFormat;
+        dailyLimit?: number;
+        postedToday?: number;
+      };
+      if (
+        json.postFormat === "single_image_clean_reply" ||
+        json.postFormat === "single_card"
+      ) {
+        setXPostFormat(json.postFormat);
+        setSavedXFormat(json.postFormat);
+      }
+      if (typeof json.dailyLimit === "number" && Number.isFinite(json.dailyLimit)) {
+        const clamped = Math.max(1, Math.min(20, Math.floor(json.dailyLimit)));
+        setXDailyLimit(clamped);
+        setSavedXLimit(clamped);
+      }
+      if (typeof json.postedToday === "number" && Number.isFinite(json.postedToday)) {
+        setXPostedToday(json.postedToday);
+      }
+    } catch {
+      // Sessizce varsayılanları koru
+    }
+  }, []);
+
+  const handleSaveXSettings = async (
+    nextFormat: XPostFormat = xPostFormat,
+    nextLimit: number = xDailyLimit
+  ) => {
+    if (savingXSettings) return;
+    const clampedLimit = Math.max(1, Math.min(20, Math.floor(Number(nextLimit) || 8)));
+    setSavingXSettings(true);
+    try {
+      const res = await fetch("/api/admin/x", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          x_post_format: nextFormat,
+          daily_limit: clampedLimit,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        postFormat?: XPostFormat;
+        dailyLimit?: number;
+        postedToday?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast("err", json.error ?? "X format ve kota ayarları kaydedilemedi.");
+        return;
+      }
+      const confirmedFormat =
+        json.postFormat === "single_card" ||
+        json.postFormat === "single_image_clean_reply"
+          ? json.postFormat
+          : nextFormat;
+      const confirmedLimit =
+        typeof json.dailyLimit === "number" ? json.dailyLimit : clampedLimit;
+      setXPostFormat(confirmedFormat);
+      setSavedXFormat(confirmedFormat);
+      setXDailyLimit(confirmedLimit);
+      setSavedXLimit(confirmedLimit);
+      if (typeof json.postedToday === "number") {
+        setXPostedToday(json.postedToday);
+      }
+      onToast(
+        "ok",
+        `X ayarları kaydedildi: ${
+          confirmedFormat === "single_image_clean_reply"
+            ? "Tek Görsel + Temiz Yanıt"
+            : "Tek Kart"
+        } • Günlük kota: ${confirmedLimit}`
+      );
+    } catch {
+      onToast("err", "X ayarları kaydedilirken ağ hatası oluştu.");
+    } finally {
+      setSavingXSettings(false);
+    }
+  };
 
   const loadCronStatus = useCallback(async () => {
     try {
@@ -165,7 +261,8 @@ export function AdminPipelinePanel({
   useEffect(() => {
     void loadJobs();
     void loadCronStatus();
-  }, [loadJobs, loadCronStatus]);
+    void loadXSettings();
+  }, [loadJobs, loadCronStatus, loadXSettings]);
 
   useEffect(() => {
     return () => {
@@ -466,6 +563,95 @@ export function AdminPipelinePanel({
             <span className="truncate max-w-md">{liveStatusLine}</span>
           </span>
         )}
+      </div>
+
+      {/* X Format & Günlük Kota Kontrol Şeridi (`site_settings.x_automation`) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--text-primary)]">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <span>X FORMAT &amp; KOTA</span>
+          </span>
+
+          <div
+            role="group"
+            aria-label="X paylaşım formatı"
+            className="inline-flex border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] p-0.5"
+          >
+            <button
+              type="button"
+              disabled={savingXSettings}
+              onClick={() => {
+                setXPostFormat("single_image_clean_reply");
+                void handleSaveXSettings("single_image_clean_reply", xDailyLimit);
+              }}
+              className={`px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+                xPostFormat === "single_image_clean_reply"
+                  ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Tek Görsel + Yanıt
+            </button>
+            <button
+              type="button"
+              disabled={savingXSettings}
+              onClick={() => {
+                setXPostFormat("single_card");
+                void handleSaveXSettings("single_card", xDailyLimit);
+              }}
+              className={`px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+                xPostFormat === "single_card"
+                  ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Tek Kart
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+            BUGÜN: <strong className="text-[var(--text-primary)]">{xPostedToday}</strong> /{" "}
+            {savedXLimit}
+          </span>
+
+          <label className="inline-flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-secondary)]">
+            <span>GÜNLÜK KOTA:</span>
+            <input
+              type="number"
+              min={1}
+              max={20}
+              disabled={savingXSettings}
+              value={xDailyLimit}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v)) {
+                  setXDailyLimit(Math.max(1, Math.min(20, Math.floor(v))));
+                }
+              }}
+              className="w-16 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-center font-mono text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </label>
+
+          <button
+            type="button"
+            disabled={
+              savingXSettings ||
+              (xPostFormat === savedXFormat && xDailyLimit === savedXLimit)
+            }
+            onClick={() => void handleSaveXSettings(xPostFormat, xDailyLimit)}
+            className="inline-flex items-center gap-1.5 rounded-[2px] bg-[var(--text-primary)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default"
+          >
+            {savingXSettings ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Save className="h-3 w-3" />
+            )}
+            <span>Kaydet</span>
+          </button>
+        </div>
       </div>
 
       {error && (

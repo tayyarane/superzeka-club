@@ -303,6 +303,13 @@ const BAD_IMAGE_URL_PATTERNS = [
   /spacer/i,
   /blank\./i,
   /logo[-_.]?(small|icon|mini|mark)/i,
+  /static\.arxiv\.org/i,
+  /info\.arxiv\.org/i,
+  /arxiv-logo/i,
+  /arxiv_logo/i,
+  /default-og/i,
+  /social-logo/i,
+  /brand-logo/i,
 ];
 
 function extractHostname(rawUrl: string): string {

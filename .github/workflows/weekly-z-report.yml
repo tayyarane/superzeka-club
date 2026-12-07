@@ -1,0 +1,47 @@
+name: Weekly Z-Report Newsletter
+
+on:
+  schedule:
+    # Her Pazar UTC 06:00 (Türkiye saati 09:00)
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Sadece önizleme üret (e-posta gönderme, site_settings içine kaydet)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  send-weekly-z-report:
+    name: Build & Send Haftalık Z Raporu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Weekly Z-Report Newsletter Engine
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NEXT_PUBLIC_SITE_URL: ${{ secrets.SITE_URL || 'https://superzeka.club' }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          NEWSLETTER_FROM_EMAIL: ${{ secrets.NEWSLETTER_FROM_EMAIL }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npm run newsroom:newsletter -- --dry-run
+          else
+            npm run newsroom:newsletter
+          fi
