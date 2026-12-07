@@ -1,0 +1,24 @@
+{
+  "name": "superzeka-video-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Remotion 9:16 vertical video factory for SüperZeka.club 02 Atölye reels",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render:atolye": "tsx scripts/render-atolye-reel.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.240",
+    "@supabase/supabase-js": "^2.49.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.240"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

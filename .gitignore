@@ -27,3 +27,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# isolated remotion video studio
+/video-studio/node_modules/
+/video-studio/out/
+/video-studio/public/audio/
