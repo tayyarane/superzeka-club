@@ -13,6 +13,8 @@ import {
 
 interface GenerateAvatarBody {
   agentId?: unknown;
+  force?: unknown;
+  seasonTheme?: unknown;
 }
 
 /**
@@ -33,10 +35,16 @@ export async function POST(request: Request) {
   }
 
   let requestedAgentId = "";
+  let forceRegenerate = false;
+  let seasonTheme = "";
   try {
     const body = (await request.json().catch(() => ({}))) as GenerateAvatarBody;
     if (typeof body.agentId === "string") {
       requestedAgentId = body.agentId.trim();
+    }
+    forceRegenerate = body.force === true;
+    if (typeof body.seasonTheme === "string") {
+      seasonTheme = body.seasonTheme.replace(/\s+/g, " ").trim().slice(0, 260);
     }
   } catch {
     // Boş body kabul edilir; sıradaki eksik avatarlı ajan seçilir
@@ -63,7 +71,9 @@ export async function POST(request: Request) {
 
   const target = requestedAgentId
     ? allAgents.find((row) => String(row.id ?? "") === requestedAgentId)
-    : missingAgents[0];
+    : forceRegenerate
+      ? allAgents[0]
+      : missingAgents[0];
 
   if (!target) {
     return NextResponse.json({
@@ -87,6 +97,7 @@ export async function POST(request: Request) {
       name: agentName,
       role: agentRole,
       desk: agentDesk,
+      seasonTheme: seasonTheme || undefined,
     });
 
     const generated = await generateImageWithIpek({
@@ -155,6 +166,8 @@ export async function POST(request: Request) {
       usedModel: generated.usedModel,
       bucket: uploaded.bucket,
       storagePath: uploaded.path,
+      force: forceRegenerate,
+      seasonTheme: seasonTheme || null,
       remainingMissing,
     });
   } catch (err) {

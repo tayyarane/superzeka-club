@@ -160,9 +160,11 @@ export function AdminAgentsRoster({
   const [geminiModels, setGeminiModels] = useState<LiveGeminiModel[]>([]);
   const [loadingGemini, setLoadingGemini] = useState(false);
 
-  // İpek ile toplu eksik avatar üretimi state'leri (tek seferde 1 ajan)
+  // İpek ile toplu eksik / tüm stüdyo avatar üretimi state'leri (tek seferde 1 ajan)
   const [generatingAvatars, setGeneratingAvatars] = useState(false);
   const [avatarProgress, setAvatarProgress] = useState<string | null>(null);
+  const [studioPanelOpen, setStudioPanelOpen] = useState(false);
+  const [seasonTheme, setSeasonTheme] = useState("");
   const stopAvatarLoopRef = useRef(false);
 
   // Kart bazlı düzenleme & genişletme state'leri
@@ -280,21 +282,27 @@ export function AdminAgentsRoster({
     (a) => !(typeof a.avatar_url === "string" && a.avatar_url.trim().length > 0)
   );
 
-  const handleGenerateMissingAvatars = async () => {
+  const runAvatarGenerationBatch = async (options: {
+    force: boolean;
+    theme?: string;
+  }) => {
     if (generatingAvatars) {
       stopAvatarLoopRef.current = true;
       setAvatarProgress("Mevcut ajan tamamlandıktan sonra durduruluyor...");
       return;
     }
 
-    const targets = agents.filter(
-      (a) => !(typeof a.avatar_url === "string" && a.avatar_url.trim().length > 0)
-    );
+    const targets = options.force
+      ? agents
+      : agents.filter(
+          (a) => !(typeof a.avatar_url === "string" && a.avatar_url.trim().length > 0)
+        );
     if (targets.length === 0) {
       onToast("ok", "Tüm ajanların avatarı zaten üretilmiş.");
       return;
     }
 
+    const cleanTheme = (options.theme ?? "").trim();
     stopAvatarLoopRef.current = false;
     setGeneratingAvatars(true);
     setError(null);
@@ -307,14 +315,20 @@ export function AdminAgentsRoster({
         if (stopAvatarLoopRef.current) break;
         const target = targets[i];
         setAvatarProgress(
-          `İpek çiziyor: ${target.name} (${i + 1}/${targets.length})...`
+          `İpek stüdyoda çekiyor: ${target.name} (${i + 1}/${targets.length})${
+            cleanTheme ? ` • Tema: "${cleanTheme.slice(0, 42)}"` : ""
+          }...`
         );
 
         try {
           const res = await fetch("/api/admin/agents/generate-avatars", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ agentId: target.id }),
+            body: JSON.stringify({
+              agentId: target.id,
+              force: options.force,
+              seasonTheme: cleanTheme || undefined,
+            }),
           });
           const json = (await res.json().catch(() => ({}))) as {
             status?: string;
@@ -353,9 +367,9 @@ export function AdminAgentsRoster({
       } else if (generatedCount > 0) {
         onToast(
           "ok",
-          `İpek ${generatedCount} ekip avatarını üretti${
-            failedCount > 0 ? ` (${failedCount} hatalı)` : ""
-          }.`
+          `İpek ${generatedCount} ekip avatarını ${
+            options.force ? "tek stüdyoda yeniledi" : "üretti"
+          }${failedCount > 0 ? ` (${failedCount} hatalı)` : ""}.`
         );
       }
     } finally {
@@ -363,6 +377,14 @@ export function AdminAgentsRoster({
       setAvatarProgress(null);
       stopAvatarLoopRef.current = false;
     }
+  };
+
+  const handleGenerateMissingAvatars = async () => {
+    await runAvatarGenerationBatch({ force: false });
+  };
+
+  const handleRegenerateAllStudioAvatars = async () => {
+    await runAvatarGenerationBatch({ force: true, theme: seasonTheme });
   };
 
   const updateDraft = (
@@ -620,6 +642,26 @@ export function AdminAgentsRoster({
 
           <button
             type="button"
+            disabled={agents.length === 0}
+            onClick={() => {
+              if (generatingAvatars) {
+                void handleRegenerateAllStudioAvatars();
+              } else {
+                setStudioPanelOpen((prev) => !prev);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-[2px] border px-3.5 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 ${
+              studioPanelOpen
+                ? "border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                : "border-[var(--grid-line-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+            }`}
+          >
+            <RefreshCw className={`h-3 w-3 ${generatingAvatars ? "animate-spin" : ""}`} />
+            <span>Tüm Avatarları Yenile (Stüdyo)</span>
+          </button>
+
+          <button
+            type="button"
             disabled={loadingGemini || !geminiConfigured}
             onClick={() => void refreshGeminiModels()}
             className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer disabled:opacity-50"
@@ -639,6 +681,68 @@ export function AdminAgentsRoster({
           </button>
         </div>
       </div>
+
+      {studioPanelOpen && (
+        <div className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="flex-1">
+              <label
+                htmlFor="studio-season-theme"
+                className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]"
+              >
+                TEK STÜDYO 12 AVATAR YENİLEME • SEZON / TEMA (OPSİYONEL)
+              </label>
+              <input
+                id="studio-season-theme"
+                type="text"
+                disabled={generatingAvatars}
+                value={seasonTheme}
+                onChange={(e) => setSeasonTheme(e.target.value)}
+                placeholder='Boş bırakırsanız kilitli standart traverten stüdyo kullanılır (örn. "Yılbaşı özel sıcak kış ışığı ve koyu kaşmir kazak")'
+                className="mt-1.5 w-full border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+              />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={agents.length === 0}
+                onClick={() => void handleRegenerateAllStudioAvatars()}
+                className={`inline-flex items-center gap-1.5 rounded-[2px] px-4 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 ${
+                  generatingAvatars
+                    ? "bg-red-600 text-white hover:bg-red-700"
+                    : "bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white"
+                }`}
+              >
+                {generatingAvatars ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Durdur</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{agents.length} Avatarı Stüdyoda Yenile</span>
+                  </>
+                )}
+              </button>
+              {!generatingAvatars && (
+                <button
+                  type="button"
+                  onClick={() => setStudioPanelOpen(false)}
+                  className="rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Kapat
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-[10px] text-[var(--text-muted)]">
+            Her ajan sırayla tek tek üretilir (Cloudflare timeout dostu). Mevcut avatarların üzerine
+            yazılır (`force: true`) ve tüm kadro tek sahne/ışık standardında güncellenir.
+          </p>
+        </div>
+      )}
 
       {avatarProgress && (
         <div className="flex items-center gap-2 border-b border-[var(--grid-line)] bg-[var(--accent-soft)] px-6 py-2.5 font-mono text-xs text-[var(--accent)]">

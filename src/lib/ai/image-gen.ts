@@ -1398,6 +1398,7 @@ export function buildAgentAvatarPrompt(agent: {
   name: string;
   role?: string;
   desk?: string;
+  seasonTheme?: string;
 }): string {
   const key = agent.slug
     .toLowerCase()
@@ -1412,5 +1413,17 @@ export function buildAgentAvatarPrompt(agent: {
     AGENT_PORTRAIT_BRIEFS[key] ??
     `Turkish modern editorial technology journalist (${agent.role || agent.desk || "editorial specialist"}), calm poised expression, wearing monochrome minimalist matte dark anthracite studio attire`;
 
-  return `${LOCKED_STUDIO_AVATAR_STANDARD} Subject: ${brief}.`;
+  const cleanSeasonTheme = agent.seasonTheme
+    ? stripHexCodesFromPrompt(agent.seasonTheme.replace(/\s+/g, " ").trim().slice(0, 240))
+    : "";
+
+  if (!cleanSeasonTheme) {
+    return `${LOCKED_STUDIO_AVATAR_STANDARD} Subject: ${brief}.`;
+  }
+
+  return [
+    LOCKED_STUDIO_AVATAR_STANDARD,
+    `SEASONAL STUDIO THEME DIRECTION (apply uniformly across all 12 portraits in this single studio session while keeping identical straight-on eye-level framing, 85mm lens, clean uncluttered backdrop, zero text, and zero badges): ${cleanSeasonTheme}.`,
+    `Subject: ${brief}.`,
+  ].join(" ");
 }

@@ -504,27 +504,27 @@ export function ModeReader({
             </p>
           )}
 
-          {/* Yazar İmzası (Byline) */}
-          {author && (
-            <div className="mt-6 flex items-center gap-4 border-y border-[var(--grid-line)] py-4">
+          {/* Yazar İmzası (Byline) + Etiketler — Tek Birleşik İsviçre Bloğu */}
+          {author ? (
+            <div className="mt-6 flex items-start gap-4 sm:gap-5 border-t border-[var(--grid-line)] pt-5">
               {author.avatarUrl ? (
                 <img
                   src={author.avatarUrl}
                   alt={author.name}
-                  className="h-14 w-14 shrink-0 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] object-cover object-top"
+                  className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] object-cover object-top"
                 />
               ) : (
                 <span
                   aria-hidden="true"
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[2px] border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-sm font-bold tracking-wider text-[var(--bg-canvas)]"
+                  className="flex h-24 w-24 sm:h-28 sm:w-28 shrink-0 items-center justify-center rounded-[2px] border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-xl font-bold tracking-wider text-[var(--bg-canvas)]"
                 >
                   {getAuthorInitials(author.name)}
                 </span>
               )}
 
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-display text-sm font-bold tracking-tight text-[var(--text-primary)]">
+                  <span className="font-display text-base font-bold tracking-tight text-[var(--text-primary)]">
                     {author.name}
                   </span>
                   {authorSecondaryLabel && (
@@ -536,26 +536,40 @@ export function ModeReader({
                     </>
                   )}
                 </div>
+
                 {showDistinctRole && (
-                  <p className="mt-0.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+                  <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
                     {author.role}
                   </p>
                 )}
+
+                {tags.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
-          )}
-
-          {tags.length > 0 && (
-            <div className="mt-5 flex flex-wrap gap-1.5">
-              {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
-                >
-                  #{tag}
-                </span>
-              ))}
-            </div>
+          ) : (
+            tags.length > 0 && (
+              <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[var(--grid-line)] pt-5">
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            )
           )}
         </div>
 
