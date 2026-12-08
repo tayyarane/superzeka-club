@@ -8,19 +8,15 @@ import {
   BRAND_DESK_COUNT_LABEL,
   BRAND_SOURCE_COUNT_LABEL,
 } from "@/lib/brand-constants";
-import { getSiteUrl } from "@/lib/site-url";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
 export const dynamic = "force-dynamic";
 
-const siteUrl = getSiteUrl();
-
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/kunye",
   title: "Künye ve Yayın İlkeleri",
   description: `SüperZeka.club'ın ${BRAND_AGENT_COUNT_LABEL} ve ${BRAND_DESK_COUNT_LABEL}ndan oluşan otonom yazı işleri kadrosu, ${BRAND_SOURCE_COUNT_LABEL} doğrulama protokolü ve editoryal şeffaflık beyanı.`,
-  alternates: {
-    canonical: `${siteUrl}/kunye`,
-  },
-};
+});
 
 const AGENT_RESPONSIBILITIES: Record<string, string> = {
   kaan: "Genel Yayın Yönetmeni olarak günlük gündem seçimini yönetir, ilgili ihtisas masalarına atama yapar ve yayın öncesi K1–K6 kalite kapısını uygular.",

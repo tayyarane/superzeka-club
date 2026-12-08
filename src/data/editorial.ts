@@ -152,7 +152,7 @@ export const heroLevelConfigs: Record<AudienceLevel, HeroLevelConfig> = {
     telemetry: [
       { label: "HEDEF SÜRE", value: "1 Cumartesi (4–6 Sa)" },
       { label: "ALTYAPI", value: "$0 Cloudflare Pages" },
-      { label: "TOPLULUK", value: "4.800+ Üretici" },
+      { label: "YAYIN AĞI", value: "100+ Kaynak • 12 Ajan" },
     ],
     featuredBlocks: [
       {

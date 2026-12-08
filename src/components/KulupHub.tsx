@@ -33,6 +33,11 @@ const promptCategories: ("Tümü" | ClubPrompt["category"])[] = [
 
 const LIKED_CLUB_STORAGE_KEY = "superzeka-club-liked-entries";
 
+function isSampleTemplateRole(role?: string | null): boolean {
+  if (!role) return false;
+  return role.toLocaleLowerCase("tr-TR").includes("örnek şablon");
+}
+
 interface KulupHubProps {
   initialPrompts?: ClubPrompt[];
   initialShowcase?: ShowcaseItem[];
@@ -269,6 +274,7 @@ export function KulupHub({
         <div className="grid grid-cols-1 md:grid-cols-2">
           {showcase.map((item, idx) => {
             const upvoted = upvotedIds.includes(item.id);
+            const isSampleTemplate = isSampleTemplateRole(item.makerTag);
             return (
               <article
                 key={item.id}
@@ -283,6 +289,11 @@ export function KulupHub({
                         <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
                           {item.demoLabel}
                         </span>
+                        {isSampleTemplate && (
+                          <span className="border border-amber-600/35 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
+                            ÖRNEK ŞABLON
+                          </span>
+                        )}
                         <span>•</span>
                         <span>{item.createdAt}</span>
                       </div>
@@ -323,8 +334,19 @@ export function KulupHub({
                       </span>
                     ))}
                   </div>
-                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                    {item.makerName} • {item.makerTag}
+                  <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    {isSampleTemplate ? (
+                      <>
+                        <span className="border border-amber-600/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                          ÖRNEK ŞABLON
+                        </span>
+                        <span>SüperZeka.club</span>
+                      </>
+                    ) : (
+                      <span>
+                        {item.makerName} • {item.makerTag}
+                      </span>
+                    )}
                   </span>
                 </div>
               </article>
@@ -365,6 +387,7 @@ export function KulupHub({
         <div className="grid grid-cols-1 lg:grid-cols-2">
           {filteredPrompts.map((prompt, idx) => {
             const upvoted = upvotedIds.includes(prompt.id);
+            const isSampleTemplate = isSampleTemplateRole(prompt.authorRole);
             return (
               <article
                 key={prompt.id}
@@ -379,7 +402,12 @@ export function KulupHub({
                         <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
                           {prompt.category}
                         </span>
-                        {prompt.isPromptOfTheDay && (
+                        {isSampleTemplate && (
+                          <span className="border border-amber-600/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                            ÖRNEK ŞABLON
+                          </span>
+                        )}
+                        {prompt.isPromptOfTheDay && !isSampleTemplate && (
                           <span className="inline-flex items-center gap-1 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] uppercase text-[var(--text-primary)]">
                             <Sparkles className="h-2.5 w-2.5 text-[var(--accent)]" />
                             Günün Seçimi
@@ -427,9 +455,18 @@ export function KulupHub({
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--grid-line)] pt-3.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                  <span>
-                    {prompt.author} • {prompt.authorRole}
-                  </span>
+                  {isSampleTemplate ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="border border-amber-600/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                        ÖRNEK ŞABLON
+                      </span>
+                      <span>SüperZeka.club</span>
+                    </span>
+                  ) : (
+                    <span>
+                      {prompt.author} • {prompt.authorRole}
+                    </span>
+                  )}
                   <span>{prompt.recommendedModel}</span>
                 </div>
               </article>

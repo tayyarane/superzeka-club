@@ -373,12 +373,12 @@ Soru<TAB>Kısa ve net cevap (en fazla 2 cümle)<TAB>konu-etiketi`,
       initialComments: [
         {
           id: "w-401",
-          author: "Arda Şahin",
-          role: "Lise 12. Sınıf",
+          author: "SüperZeka.club",
+          role: "Örnek Şablon • SüperZeka.club",
           content:
-            "Yanlış çözdüğüm sorulardan Sokratik ipucu istemek cevabı direkt görmekten 10 kat daha kalıcı oluyor. Özellikle fizik ve biyolojide efsane.",
-          timestamp: "1 gün önce",
-          upvotes: 10,
+            "Yanlış çözülen sorularda doğrudan cevabı istemek yerine Sokratik ipucu almak öğrenme kalıcılığını belirgin biçimde artırıyor.",
+          timestamp: "Örnek Not",
+          upvotes: 0,
         },
       ],
     },

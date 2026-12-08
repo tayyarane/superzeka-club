@@ -1,20 +1,16 @@
 import type { Metadata } from "next";
 import { DizinExplorer } from "@/components/DizinExplorer";
 import { getPublishedTools } from "@/lib/content-service";
-import { getSiteUrl } from "@/lib/site-url";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
 export const dynamic = "force-dynamic";
 
-const siteUrl = getSiteUrl();
-
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/dizin",
   title: "Dizin — Türkçe Puanlı AI Modelleri ve Araçları",
   description:
-    "Ücretsiz, Türkçe destekli, kod, görsel ve sohbet odaklı en iyi yapay zeka modellerini ara, filtrele ve favorilerine kaydet.",
-  alternates: {
-    canonical: `${siteUrl}/dizin`,
-  },
-};
+    "Ücretsiz, yerel/açık ağırlıklı ve Türkçe destekli en iyi yapay zeka modellerini donanımına göre test et, filtrele ve karşılaştır.",
+});
 
 export default async function DizinPage() {
   const tools = await getPublishedTools();

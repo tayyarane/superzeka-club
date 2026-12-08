@@ -1,18 +1,14 @@
 import type { Metadata } from "next";
 import { Mail, MessageSquare } from "lucide-react";
 import { ContactForm } from "@/components/ContactForm";
-import { getSiteUrl } from "@/lib/site-url";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
-const siteUrl = getSiteUrl();
-
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/iletisim",
   title: "İletişim, Sponsorluk ve İş Birliği",
   description:
     "SüperZeka.club sponsorluk, bülten iş birlikleri, haber ihbarı ve düzeltme talepleri için doğrudan iletişim kanalları.",
-  alternates: {
-    canonical: `${siteUrl}/iletisim`,
-  },
-};
+});
 
 export default function IletisimPage() {
   return (

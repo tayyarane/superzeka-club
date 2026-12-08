@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const audience_pref =
     typeof body.audience_pref === "string" && body.audience_pref.trim().length > 0
       ? body.audience_pref.trim()
-      : "Herkes İçin";
+      : "Her İkisi";
 
   if (!email || !EMAIL_REGEX.test(email)) {
     return NextResponse.json(

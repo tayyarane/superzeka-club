@@ -8,19 +8,15 @@ import {
   BRAND_DESK_COUNT_LABEL,
   BRAND_SOURCE_COUNT_LABEL,
 } from "@/lib/brand-constants";
-import { getSiteUrl } from "@/lib/site-url";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
 export const dynamic = "force-dynamic";
 
-const siteUrl = getSiteUrl();
-
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/hakkimizda",
   title: "Hakkımızda — Gürültüsüz Yapay Zeka Gazeteciliği",
   description: `SüperZeka.club nedir, nasıl çalışır? ${BRAND_SOURCE_COUNT_LABEL}tan çapraz doğrulama, ${BRAND_AGENT_COUNT_LABEL} ve ${BRAND_DESK_COUNT_LABEL} ile Sade Anlatım / Derin Analiz yaklaşımımız.`,
-  alternates: {
-    canonical: `${siteUrl}/hakkimizda`,
-  },
-};
+});
 
 const PILLARS = [
   {

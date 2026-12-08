@@ -16,7 +16,7 @@ interface JoinClubModalProps {
   onClose: () => void;
 }
 
-type AudiencePref = "Herkes İçin" | "Genç Üretici" | "Derin Teknik";
+type AudiencePref = "01 Sade Anlatım" | "02 Derin Analiz" | "Her İkisi";
 
 type SubmitState =
   | { kind: "idle" }
@@ -26,14 +26,14 @@ type SubmitState =
   | { kind: "error"; message: string };
 
 const AUDIENCE_OPTIONS: AudiencePref[] = [
-  "Herkes İçin",
-  "Genç Üretici",
-  "Derin Teknik",
+  "01 Sade Anlatım",
+  "02 Derin Analiz",
+  "Her İkisi",
 ];
 
 export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
   const [email, setEmail] = useState("");
-  const [audiencePref, setAudiencePref] = useState<AudiencePref>("Herkes İçin");
+  const [audiencePref, setAudiencePref] = useState<AudiencePref>("Her İkisi");
   const [status, setStatus] = useState<SubmitState>({ kind: "idle" });
 
   if (!open) return null;
@@ -182,11 +182,11 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
             </div>
 
             <h3 className="mt-2.5 font-display text-2xl font-bold tracking-tight">
-              Haftanın AI Özeti, Sıfır Gürültü.
+              Haftalık Z Raporu, Sıfır Gürültü.
             </h3>
             <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Her Pazar sabahı: 1 büyük manşet, 1 pratik hayat taktiği, 1 çalışan Türkçe prompt
-              ve kulüpten seçme mini projeler.
+              Her Pazar sabahı: En kritik 5 yapay zeka gelişmesi, 1 uygulamalı Atölye rehberi ve
+              Dizin&apos;den seçme araçlar.
             </p>
 
             {status.kind === "error" && (
@@ -208,7 +208,7 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
                       type="button"
                       disabled={status.kind === "loading"}
                       onClick={() => setAudiencePref(option)}
-                      className={`py-2 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                      className={`px-1.5 py-2 font-mono text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                         audiencePref === option
                           ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                           : "bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -262,7 +262,7 @@ export function JoinClubModal({ open, onClose }: JoinClubModalProps) {
             </form>
 
             <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-              4.800+ OKUR VE ÜRETİCİ • SPAM YOK
+              100+ BİRİNCİL KAYNAK • 12 UZMAN AJAN • SPAM YOK
             </p>
           </div>
         )}

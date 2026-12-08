@@ -5,8 +5,8 @@ export const clubPrompts: ClubPrompt[] = [
     id: "prompt-01",
     title: "Karmaşık Konuyu 3 Katmanda Açıkla (Çocuk → Yetişkin → Uzman)",
     category: "Öğrenme",
-    author: "Ece Yılmaz",
-    authorRole: "Editör • İstanbul",
+    author: "SüperZeka.club",
+    authorRole: "Örnek Şablon • SüperZeka.club",
     description:
       "Anlamakta zorlandığın herhangi bir teknik, finansal veya bilimsel kavramı 3 farklı derinlikte ve akılda kalıcı günlük benzetmelerle öğren.",
     promptText: `Bana "[KONU: örn. Enflasyon sepeti veya Kuantum şifreleme]" konusunu 3 farklı katmanda, akıcı ve doğal Türkçe ile anlat:
@@ -15,30 +15,30 @@ export const clubPrompts: ClubPrompt[] = [
 3) Sektör uzmanı için (temel mekanizma, en sık yapılan 2 hata ve 1 derinleştirme sorusu).
 Jargon kullanırsan parantez içinde sade karşılığını yaz.`,
     recommendedModel: "Claude / Gemini / ChatGPT",
-    saves: 418,
-    isPromptOfTheDay: true,
-    createdAt: "Bugün",
+    saves: 0,
+    isPromptOfTheDay: false,
+    createdAt: "Örnek Şablon",
   },
   {
     id: "prompt-02",
     title: "Haftalık Mutfak + Reyon Sıralı Market Planlayıcı",
     category: "Günlük Hayat",
-    author: "Mert Kaya",
-    authorRole: "Kulüp Üyesi • İzmir",
+    author: "SüperZeka.club",
+    authorRole: "Örnek Şablon • SüperZeka.club",
     description:
       "Evdeki mevcut malzemeleri ziyan etmeden bütçeye uygun 5 akşamlık yemek planı ve dağınık olmayan market listesi çıkarır.",
     promptText: `Evde [KİŞİ SAYISI] kişiyiz. Haftalık mutfak bütçemiz [BÜTÇE TL]. Dolapta şu an [MEVCUT MALZEMELER] var. [SEVMEDİKLERİMİZ] tüketmiyoruz.
 Bana hafta içi her gün 30-40 dakikada yapılabilecek 5 ev yemeği menüsü planla. Ardından sadece eksik olanları "Manav", "Kasap/Şarküteri" ve "Temel Gıda" başlıklarıyla tam miktar yazarak listele. İsrafı sıfırlayan 1 küçük hazırlık tüyosu ekle.`,
     recommendedModel: "Herhangi bir ücretsiz model",
-    saves: 312,
-    createdAt: "Dün",
+    saves: 0,
+    createdAt: "Örnek Şablon",
   },
   {
     id: "prompt-03",
     title: "Kıdemli Mühendis Gözüyle Kod & Mimari İnceleme",
     category: "Yazılım",
-    author: "Kaan Demir",
-    authorRole: "Full-Stack Geliştirici • Ankara",
+    author: "SüperZeka.club",
+    authorRole: "Örnek Şablon • SüperZeka.club",
     description:
       "Kodu sadece 'güzel olmuş' diye övmek yerine gerçek edge-case, güvenlik ve performans açıklarını somut çözümle raporlar.",
     promptText: `Aşağıdaki kodu acımasız ama yapıcı bir Principal Engineer gibi incele. Övgü yazma, doğrudan şu 4 başlıkta somut bulgu ver:
@@ -49,16 +49,16 @@ Bana hafta içi her gün 30-40 dakikada yapılabilecek 5 ev yemeği menüsü pla
 
 Kod:
 [KODU BURAYA YAPIŞTIR]`,
-    recommendedModel: "Claude 4.5 Sonnet / DeepSeek R2",
-    saves: 289,
-    createdAt: "2 gün önce",
+    recommendedModel: "Claude / DeepSeek",
+    saves: 0,
+    createdAt: "Örnek Şablon",
   },
   {
     id: "prompt-04",
     title: "Kibar Ama Net İş E-Postası / WhatsApp Mesajı Düzenleyici",
     category: "İş & Analiz",
-    author: "Selin Arslan",
-    authorRole: "Ürün Yöneticisi • İstanbul",
+    author: "SüperZeka.club",
+    authorRole: "Örnek Şablon • SüperZeka.club",
     description:
       "Kafandaki dağınık veya sinirli taslağı karşı tarafı kırmadan sınır koyan, profesyonel ve kısa bir mesaja dönüştürür.",
     promptText: `Aşağıdaki kaba taslağımı profesyonel, net ve doğal Türkçe ile yeniden yaz. Klişe "saygılarımla arz ederim" kalıplarına kaçma; modern, doğrudan ama kibar bir ton kullan.
@@ -66,16 +66,16 @@ Bana 2 alternatif ver: (A) Kısa WhatsApp/Slack mesajı, (B) Resmi e-posta.
 
 Ham taslağım:
 "[TASLAĞINI YAZ: örn. Geçen hafta konuştuğumuz revizeler hâlâ gelmedi, bütçe onaylanmadan ek iş yapamayız]"`,
-    recommendedModel: "Claude 4.5 Sonnet / ChatGPT",
-    saves: 264,
-    createdAt: "3 gün önce",
+    recommendedModel: "Claude / ChatGPT",
+    saves: 0,
+    createdAt: "Örnek Şablon",
   },
   {
     id: "prompt-05",
     title: "X (Twitter) & LinkedIn İçin Klişesiz İçerik Editörü",
     category: "İçerik",
-    author: "Baran Öztürk",
-    authorRole: "İçerik Üreticisi • Bursa",
+    author: "SüperZeka.club",
+    authorRole: "Örnek Şablon • SüperZeka.club",
     description:
       "AI kokan 'Dijital dünyada hızla değişen...' girişlerini yasaklar; keskin, merak uyandıran ve okunaklı paylaşımlar üretir.",
     promptText: `Aşağıdaki notlarımdan 1 adet vurucu paylaşım taslağı çıkar.
@@ -84,9 +84,9 @@ KESİN YASAKLAR: "Hızla değişen dünyada", "oyun değiştirici", "devrim nite
 
 Notlarım:
 [NOTLARINI YAPIŞTIR]`,
-    recommendedModel: "Claude 4.5 Sonnet",
-    saves: 197,
-    createdAt: "4 gün önce",
+    recommendedModel: "Claude / Gemini",
+    saves: 0,
+    createdAt: "Örnek Şablon",
   },
 ];
 
@@ -94,54 +94,54 @@ export const showcaseItems: ShowcaseItem[] = [
   {
     id: "show-01",
     title: "KampüsRing — ODTÜ & İTÜ Ring Saatleri ve Doluluk Asistanı",
-    makerName: "Deniz Aksoy",
-    makerTag: "Bilgisayar Müh. 2. Sınıf",
+    makerName: "SüperZeka.club",
+    makerTag: "Örnek Şablon • SüperZeka.club",
     summary:
-      "Sadece 1 cumartesi gününde AI kod asistanıyla yaptım. PDF ring tarifesini okuyup 'şu an en yakın duraktan kaç dk sonra geçiyor?' sorusunu tek ekranda gösteriyor.",
+      "Örnek mini uygulama fikri: PDF ring tarifesini okuyup 'şu an en yakın duraktan kaç dk sonra geçiyor?' sorusunu tek ekranda gösteren hafif web arayüzü şablonu.",
     stack: ["Next.js", "Tailwind", "Cloudflare Pages"],
     buildTime: "6 saat",
-    upvotes: 94,
+    upvotes: 0,
     demoLabel: "Canlı Mini Web",
-    createdAt: "Bugün",
+    createdAt: "Örnek Şablon",
   },
   {
     id: "show-02",
     title: "EsnafFiş — Fotoğraftan Günlük Kasa & Gider Defteri",
-    makerName: "Emre Çelik",
-    makerTag: "Bağımsız Üretici",
+    makerName: "SüperZeka.club",
+    makerTag: "Örnek Şablon • SüperZeka.club",
     summary:
-      "Babamın kırtasiyesi için yaptım. Toptancı fişlerinin fotoğrafını Telegram'dan atınca ürün ve KDV tutarını otomatik Google Tablo'ya işliyor.",
+      "Örnek otomasyon akışı: Toptancı fişlerinin fotoğrafı Telegram üzerinden gönderildiğinde ürün ve KDV tutarını otomatik Google Tablo'ya işleyen şablon.",
     stack: ["Telegram Bot", "Gemini Flash Vision", "Google Sheets"],
     buildTime: "1 hafta sonu",
-    upvotes: 142,
+    upvotes: 0,
     demoLabel: "Telegram Akışı",
-    createdAt: "Dün",
+    createdAt: "Örnek Şablon",
   },
   {
     id: "show-03",
     title: "KiraRadarı — Sözleşme Risk Kontrol Listesi",
-    makerName: "Zeynep Karaca",
-    makerTag: "Hukuk Öğrencisi",
+    makerName: "SüperZeka.club",
+    makerTag: "Örnek Şablon • SüperZeka.club",
     summary:
-      "Kod bilmiyordum, Atölye rehberiyle ilk web aracımı yayına aldım. Kullanıcı kişisel verilerini silip metni yapıştırıyor; depozito ve tahliye maddelerini tek tek işaretliyor.",
+      "Örnek belge kontrol aracı: Kullanıcı kişisel verilerini silip kira sözleşmesi metnini yapıştırdığında depozito ve tahliye maddelerini tek tek işaretleyen şablon.",
     stack: ["Next.js", "TypeScript", "Yerel Kurallar + LLM"],
     buildTime: "9 saat",
-    upvotes: 118,
+    upvotes: 0,
     demoLabel: "Açık Şablon",
-    createdAt: "2 gün önce",
+    createdAt: "Örnek Şablon",
   },
   {
     id: "show-04",
-    title: "YKS Hata Avcısı — Yanlış Sorudan Mikro Ders Notu",
-    makerName: "Arda Şahin",
-    makerTag: "Lise 12. Sınıf",
+    title: "Sınav Hata Avcısı — Yanlış Sorudan Mikro Ders Notu",
+    makerName: "SüperZeka.club",
+    makerTag: "Örnek Şablon • SüperZeka.club",
     summary:
-      "Denemede yanlış yaptığım sorunun fotoğrafını atıyorum; sadece çözümü değil 'hangi alt kazanımda takıldın?' etiketini çıkarıp hafta sonu tekrar testi oluşturuyor.",
+      "Örnek çalışma asistanı: Deneme sınavlarında yanlış yapılan soruların görselini analiz ederek hangi alt kazanımda eksiklik olduğunu etiketler ve tekrar testi çıkarır.",
     stack: ["Next.js", "LocalStorage", "Vision API"],
     buildTime: "5 saat",
-    upvotes: 87,
-    demoLabel: "Öğrenci Projesi",
-    createdAt: "3 gün önce",
+    upvotes: 0,
+    demoLabel: "Açık Şablon",
+    createdAt: "Örnek Şablon",
   },
 ];
 

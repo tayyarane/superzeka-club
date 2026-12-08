@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Lock } from "lucide-react";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/gizlilik-politikasi",
   title: "Gizlilik Politikası ve KVKK Aydınlatma Metni",
   description:
     "SüperZeka.club gizlilik politikası, 6698 sayılı KVKK aydınlatma özeti, bülten e-posta güvenliği ve çerez ilkeleri.",
-};
+});
 
 const PRIVACY_SECTIONS = [
   {

@@ -6,18 +6,14 @@ import {
   BRAND_DESK_COUNT_LABEL,
   BRAND_SOURCE_COUNT_LABEL,
 } from "@/lib/brand-constants";
-import { getSiteUrl } from "@/lib/site-url";
+import { buildSubpageMetadata } from "@/lib/seo-metadata";
 
-const siteUrl = getSiteUrl();
-
-export const metadata: Metadata = {
+export const metadata: Metadata = buildSubpageMetadata({
+  path: "/kullanim-kosullari",
   title: "Kullanım Koşulları",
   description:
     "SüperZeka.club kullanım koşulları, editoryal içerik sorumluluk sınırı, fikri mülkiyet ve alıntı ilkeleri.",
-  alternates: {
-    canonical: `${siteUrl}/kullanim-kosullari`,
-  },
-};
+});
 
 const TERMS_SECTIONS = [
   {
