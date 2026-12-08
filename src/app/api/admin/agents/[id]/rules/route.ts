@@ -102,7 +102,11 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
   }
 
-  await context.params;
+  const { id } = await context.params;
+  const agentId = id?.trim();
+  if (!agentId) {
+    return NextResponse.json({ error: "Ajan ID zorunludur." }, { status: 400 });
+  }
 
   let body: { ruleId?: unknown; id?: unknown; is_active?: unknown; rule_text?: unknown };
   try {
@@ -139,6 +143,21 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   try {
+    // Kapsam kontrolü: yalnızca bu agent_id'ye ait kural güncellenebilir
+    const { data: ownedRule } = await supabase
+      .from("agent_rules")
+      .select("id")
+      .eq("id", ruleId)
+      .eq("agent_id", agentId)
+      .maybeSingle();
+
+    if (!ownedRule) {
+      return NextResponse.json(
+        { error: "Bu ajana ait böyle bir kural bulunamadı." },
+        { status: 404 }
+      );
+    }
+
     const { data, error } = await safeAdminUpdate(
       supabase,
       "agent_rules",
@@ -178,7 +197,11 @@ export async function DELETE(request: Request, context: RouteContext) {
     );
   }
 
-  await context.params;
+  const { id } = await context.params;
+  const agentId = id?.trim();
+  if (!agentId) {
+    return NextResponse.json({ error: "Ajan ID zorunludur." }, { status: 400 });
+  }
 
   const url = new URL(request.url);
   let ruleId =
@@ -201,7 +224,11 @@ export async function DELETE(request: Request, context: RouteContext) {
   }
 
   try {
-    const { error } = await supabase.from("agent_rules").delete().eq("id", ruleId);
+    const { error } = await supabase
+      .from("agent_rules")
+      .delete()
+      .eq("id", ruleId)
+      .eq("agent_id", agentId);
 
     if (error) {
       console.error("[/api/admin/agents/[id]/rules DELETE] Supabase hatası:", error);

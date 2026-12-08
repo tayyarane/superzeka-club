@@ -73,6 +73,15 @@ export function LivingHome({
     : [];
 
   const secondaryArticles = remainingArticles.slice(0, 3);
+
+  // Üst Hero + 01–03 kartlarında gösterilen slug'ları hemen altındaki 02 / GÜNÜN MANŞETLERİ ilk görünümünden çıkar
+  const topFeaturedSlugs = new Set(
+    [heroArticle?.slug, ...secondaryArticles.map((a) => a.slug)].filter(
+      (s): s is string => Boolean(s)
+    )
+  );
+  const headlineArticles = articles.filter((a) => !topFeaturedSlugs.has(a.slug));
+
   const pulseArticles = articles
     .filter((a) => Boolean(a.agentMeta.xSummary?.trim()))
     .slice(0, 4);
@@ -382,7 +391,12 @@ export function LivingHome({
       {/* ===================================================================== */}
       {/* 02 / GÜNÜN MANŞETLERİ — CANLI SUPABASE HABERLERİ                      */}
       {/* ===================================================================== */}
-      {articles.length > 0 && <SplitHeadlines articles={articles} />}
+      {headlineArticles.length > 0 && (
+        <SplitHeadlines
+          articles={headlineArticles}
+          totalCount={articles.length}
+        />
+      )}
 
       {/* ===================================================================== */}
       {/* 03 / DİZİN ENDEKSİ & CANLI X ÖZETLERİ                                 */}

@@ -631,25 +631,41 @@ async function loadIpekConfig(): Promise<IpekConfig> {
       (typeof rec.primary_model === "string" && rec.primary_model.trim()) ||
       (typeof rec.model_id === "string" ? rec.model_id.trim() : "");
 
-    // Gemini Direct görsel çağrıları tamamen devre dışı: eski `gemini` veya `gemini-*` kayıtları
-    // otomatik olarak ücretsiz Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) hattına yönlenir.
-    const useOpenRouter =
-      rawProvider === "openrouter" &&
-      rawModelId.includes("/") &&
-      !isCloudflareModelId(rawModelId);
-
-    const provider: ImageProvider = useOpenRouter ? "openrouter" : "cloudflare";
-    const model_id = useOpenRouter
-      ? rawModelId
-      : isCloudflareModelId(rawModelId)
-        ? rawModelId
-        : DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+    // Admin API sözleşmesiyle birebir uyum: `gemini` (`google`), `openrouter` veya `cloudflare`.
+    // DB'de `provider === "gemini"` kayıtlıysa asla sessizce `"cloudflare"` olarak ezilmez!
+    let provider: ImageProvider;
+    let model_id: string;
+    if (rawProvider === "openrouter" && rawModelId.includes("/") && !isCloudflareModelId(rawModelId)) {
+      provider = "openrouter";
+      model_id = rawModelId || DEFAULT_OPENROUTER_IMAGE_MODEL;
+    } else if (rawProvider === "cloudflare" && isCloudflareModelId(rawModelId)) {
+      provider = "cloudflare";
+      model_id = rawModelId || DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+    } else if (
+      rawProvider === "gemini" ||
+      rawProvider === "google" ||
+      (!rawProvider && isLegacyGeminiModelId(rawModelId))
+    ) {
+      provider = "google";
+      model_id =
+        rawModelId && !isCloudflareModelId(rawModelId) && !rawModelId.includes("/")
+          ? rawModelId
+          : DEFAULT_GOOGLE_IMAGE_MODEL;
+    } else if (rawProvider === "openrouter") {
+      provider = "openrouter";
+      model_id = DEFAULT_OPENROUTER_IMAGE_MODEL;
+    } else if (rawProvider === "cloudflare") {
+      provider = "cloudflare";
+      model_id = DEFAULT_CLOUDFLARE_IMAGE_MODEL;
+    } else {
+      provider = "google";
+      model_id = DEFAULT_GOOGLE_IMAGE_MODEL;
+    }
 
     const rawFallback =
       (typeof rec.fallback_model === "string" && rec.fallback_model.trim()) ||
       (typeof rec.fallback_model_id === "string" ? rec.fallback_model_id.trim() : "");
-    const fallback_model_id =
-      rawFallback && !isLegacyGeminiModelId(rawFallback) ? rawFallback : null;
+    const fallback_model_id = rawFallback || DEFAULT_OPENROUTER_IMAGE_MODEL;
 
     const config: IpekConfig = {
       id,

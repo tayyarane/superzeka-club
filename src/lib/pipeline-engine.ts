@@ -1959,6 +1959,8 @@ export async function executeWriteArticle(
   const queryForMemory = `${title}\n${story.summary ?? ""}\n${
     researchDossier?.groundingSummary ?? story.editorial_angle ?? ""
   }`;
+  // Tek embedding çağrısı: hem beat hafızası hem otomatik iç linkleme aynı vektörü paylaşır
+  const sharedQueryEmbeddingPromise = createEmbedding(queryForMemory);
 
   const [
     fallbackReadable,
@@ -1982,8 +1984,10 @@ export async function executeWriteArticle(
           timeoutMs: 10_000,
         }),
     supabase.from("agents").select("*").eq("slug", reporterSlug).maybeSingle(),
-    getBeatMemory(beat, queryForMemory),
-    getInternalLinkCandidates(beat, queryForMemory, revisionArticleId ?? undefined),
+    sharedQueryEmbeddingPromise.then((emb) => getBeatMemory(beat, queryForMemory, emb)),
+    sharedQueryEmbeddingPromise.then((emb) =>
+      getInternalLinkCandidates(beat, queryForMemory, revisionArticleId ?? undefined, emb)
+    ),
     getAllTimeCorporateArchive(supabase, queryForMemory, revisionArticleId ?? undefined, 3),
     fetchGoldenExamplesForWriter(supabase, reporterSlug),
     fetchRedPenLessonsForWriter(supabase, reporterSlug, 5),

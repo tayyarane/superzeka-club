@@ -900,6 +900,127 @@ async function getReadClients(): Promise<Array<{ label: string; client: Supabase
   return list;
 }
 
+// Liste ve sitemap sorgularında 768 float'lık `embedding` ve tam makale gövdesi taşınmaz.
+const ARTICLE_LIST_COLUMNS = [
+  "id",
+  "slug",
+  "edition_code",
+  "section",
+  "audience",
+  "audience_badge",
+  "beat",
+  "agent_id",
+  "category",
+  "track",
+  "title",
+  "subtitle",
+  "summary",
+  "summary_simple",
+  "one_liner",
+  "daily_impact",
+  "technical_summary",
+  "verdict",
+  "x_summary",
+  "discussion_prompt",
+  "cover_image",
+  "cover_caption",
+  "is_headline",
+  "is_pinned",
+  "views",
+  "tags",
+  "tools_needed",
+  "difficulty",
+  "duration",
+  "read_time_minutes",
+  "source_name",
+  "source_url",
+  "status",
+  "published_at",
+  "created_at",
+  "agent_meta",
+  "simple",
+  "technical",
+  "spark",
+] as const;
+
+const ARTICLE_SEARCH_COLUMNS = [
+  "id",
+  "slug",
+  "title",
+  "summary",
+  "summary_simple",
+  "subtitle",
+  "section",
+  "beat",
+  "category",
+  "track",
+  "edition_code",
+  "duration",
+  "tags",
+  "published_at",
+  "created_at",
+] as const;
+
+const TOOL_SEARCH_COLUMNS = [
+  "id",
+  "slug",
+  "name",
+  "maker",
+  "category",
+  "categories",
+  "tagline",
+  "pricing",
+  "turkish_score",
+] as const;
+
+const SITEMAP_ARTICLE_COLUMNS = [
+  "slug",
+  "section",
+  "published_at",
+  "created_at",
+  "is_pinned",
+] as const;
+
+function extractMissingSelectColumn(error: { code?: string; message?: string } | null): string | null {
+  if (!error) return null;
+  const msg = error.message ?? "";
+  const pgMatch = msg.match(/column\s+(?:[a-z_]+\.)?"?([a-z0-9_]+)"?\s+does not exist/i);
+  if (pgMatch?.[1]) return pgMatch[1];
+  const pgrstMatch = msg.match(/Could not find the '([^']+)' column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+  return null;
+}
+
+async function selectPublishedWithSafeProjection(
+  client: SupabaseClient,
+  table: "articles" | "tools",
+  initialColumns: readonly string[],
+  limit: number
+): Promise<{ data: DbRow[] | null; error: { code?: string; message?: string; details?: string } | null }> {
+  const cols = [...initialColumns];
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const { data, error } = await client
+      .from(table)
+      .select(cols.join(", "))
+      .eq("status", "published")
+      .limit(limit);
+
+    if (!error) {
+      return { data: (data ?? []) as unknown as DbRow[], error: null };
+    }
+
+    const missing = extractMissingSelectColumn(error);
+    if (missing && cols.includes(missing)) {
+      const idx = cols.indexOf(missing);
+      cols.splice(idx, 1);
+      if (cols.length > 0) continue;
+    }
+
+    return { data: null, error };
+  }
+  return { data: null, error: { message: "Projeksiyon denemesi aşıldı." } };
+}
+
 async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
   const clients = await getReadClients();
   if (clients.length === 0) {
@@ -911,11 +1032,12 @@ async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
 
   for (const { label, client } of clients) {
     try {
-      const { data, error } = await client
-        .from("articles")
-        .select("*")
-        .eq("status", "published")
-        .limit(100);
+      const { data, error } = await selectPublishedWithSafeProjection(
+        client,
+        "articles",
+        ARTICLE_LIST_COLUMNS,
+        100
+      );
 
       if (error) {
         console.error(
@@ -928,7 +1050,7 @@ async function fetchPublishedArticleRows(): Promise<DbRow[] | null> {
       }
 
       if (data && data.length > 0) {
-        return sortRowsByDateDesc(data as DbRow[]);
+        return sortRowsByDateDesc(data);
       }
 
       // İlk istemci 0 kayıt döndüyse (ör. RLS kısıtı), varsa sonraki istemciyi dene
@@ -1295,65 +1417,93 @@ export interface SearchableArticleRecord {
   title: string;
   slug: string;
   summary: string;
-  content: string;
+  tags: string[];
   category: string;
   meta: string;
   href: string;
 }
 
+export interface SearchableToolRecord {
+  id: string;
+  slug: string;
+  name: string;
+  maker: string;
+  summary: string;
+  categories: string[];
+  pricing: string;
+  turkishScore: number | null;
+}
+
 /**
- * Spotlight arama için `articles` tablosundaki tüm `status = 'published'` kayıtları
- * `title`, `summary`, `content` ve `slug` alanlarıyla birlikte döndürür.
+ * Spotlight arama için `articles` tablosundan yalnızca hafif arama kolonlarını çeker
+ * (`content`, `technical_content`, `embedding`, `agent_meta` ASLA taşınmaz).
  */
 export async function getSearchablePublishedArticles(): Promise<SearchableArticleRecord[]> {
-  const [rows, agentLookup] = await Promise.all([
-    fetchPublishedArticleRows(),
-    fetchAgentLookup(),
-  ]);
+  const clients = await getReadClients();
 
-  if (rows && rows.length > 0) {
-    const records: SearchableArticleRecord[] = [];
-    for (let idx = 0; idx < rows.length; idx += 1) {
-      try {
-        const row = rows[idx];
-        const workshop = isWorkshopRow(row);
-        const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
-        const mapped = workshop
-          ? mapRowToWorkshopGuide(row, idx, agentLookup)
-          : mapRowToNewsArticle(row, idx, agentLookup);
-        const rawContent = asString(
-          row.content ?? row.simple_content ?? row.technical_content
-        );
-        const combinedContent = [
-          rawContent,
-          ...mapped.simple.paragraphs,
-          mapped.technical.executiveSummary,
-        ]
-          .filter(Boolean)
-          .join(" ");
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await selectPublishedWithSafeProjection(
+        client,
+        "articles",
+        ARTICLE_SEARCH_COLUMNS,
+        150
+      );
 
-        records.push({
-          id: mapped.id,
-          section,
-          title: mapped.title,
-          slug: mapped.slug,
-          summary: asString(row.summary_simple ?? row.summary ?? row.subtitle, mapped.subtitle),
-          content: combinedContent,
-          category:
-            mapped.deskLabel ??
-            (workshop
-              ? (mapped as WorkshopGuide).track
-              : (mapped as NewsArticle).category),
-          meta: workshop
-            ? `${mapped.deskLabel ?? (mapped as WorkshopGuide).track} • ${(mapped as WorkshopGuide).duration}`
-            : `${mapped.deskLabel ?? (mapped as NewsArticle).category} • ${mapped.editionCode}`,
-          href: `/${section}/${mapped.slug}`,
-        });
-      } catch (rowErr) {
-        console.warn(`[content-service] search satırı map hatası (idx=${idx}):`, rowErr);
+      if (error) {
+        console.error(`[content-service] search articles (${label}) hatası:`, error.message);
+        continue;
       }
+
+      if (data && data.length > 0) {
+        const sorted = sortRowsByDateDesc(data);
+        const records: SearchableArticleRecord[] = [];
+        for (let idx = 0; idx < sorted.length; idx += 1) {
+          try {
+            const row = sorted[idx];
+            const id = asString(row.id, `search-art-${idx}`);
+            const slug = asString(row.slug, id);
+            const title = asString(row.title);
+            if (!slug || !title) continue;
+
+            const workshop = isWorkshopRow(row);
+            const section: "nabiz" | "atolye" = workshop ? "atolye" : "nabiz";
+            const beat = parseBeatKey(row.beat);
+            const beatInfo = beat ? BEAT_DESCRIPTORS[beat] : null;
+            const summary = asString(row.summary_simple ?? row.summary ?? row.subtitle);
+            const category =
+              beatInfo?.deskLabel ??
+              asString(row.track ?? row.category, workshop ? "Atölye" : "Modeller");
+            const editionCode = asString(
+              row.edition_code,
+              workshop ? "ATY" : "NBZ"
+            );
+            const duration = asString(row.duration, "5 Dakika");
+            const tags = cleanArticleTags(row.tags, [category]);
+
+            records.push({
+              id,
+              section,
+              title,
+              slug,
+              summary,
+              tags,
+              category,
+              meta: workshop ? `${category} • ${duration}` : `${category} • ${editionCode}`,
+              href: `/${section}/${slug}`,
+            });
+          } catch (rowErr) {
+            console.warn(`[content-service] search satırı map hatası (idx=${idx}):`, rowErr);
+          }
+        }
+        if (records.length > 0) return records;
+      }
+
+      if (clients.length > 1 && label === "anon") continue;
+      break;
+    } catch (err) {
+      console.error(`[content-service] search articles (${label}) beklenmeyen hata:`, err);
     }
-    if (records.length > 0) return records;
   }
 
   return [
@@ -1363,7 +1513,7 @@ export async function getSearchablePublishedArticles(): Promise<SearchableArticl
       title: n.title,
       slug: n.slug,
       summary: n.subtitle,
-      content: [n.simple.tldr, ...n.simple.paragraphs, n.technical.executiveSummary].join(" "),
+      tags: n.tags,
       category: n.category,
       meta: `${n.category} • ${n.editionCode}`,
       href: `/nabiz/${n.slug}`,
@@ -1374,12 +1524,79 @@ export async function getSearchablePublishedArticles(): Promise<SearchableArticl
       title: w.title,
       slug: w.slug,
       summary: w.subtitle,
-      content: [w.simple.tldr, ...w.simple.paragraphs, w.technical.executiveSummary].join(" "),
+      tags: w.tags ?? [],
       category: w.track,
       meta: `${w.track} • ${w.duration}`,
       href: `/atolye/${w.slug}`,
     })),
   ];
+}
+
+/**
+ * Spotlight arama için `tools` tablosundan yalnızca hafif arama kolonlarını çeker.
+ */
+export async function getSearchablePublishedTools(): Promise<SearchableToolRecord[]> {
+  const clients = await getReadClients();
+
+  for (const { label, client } of clients) {
+    try {
+      const { data, error } = await selectPublishedWithSafeProjection(
+        client,
+        "tools",
+        TOOL_SEARCH_COLUMNS,
+        150
+      );
+
+      if (error) {
+        console.error(`[content-service] search tools (${label}) hatası:`, error.message);
+        continue;
+      }
+
+      if (data && data.length > 0) {
+        return data
+          .map((row, idx): SearchableToolRecord | null => {
+            const name = asString(row.name);
+            const slug = asString(row.slug);
+            if (!name || !slug) return null;
+            const rawScore = row.turkish_score;
+            const parsedScore =
+              rawScore === null || rawScore === undefined || rawScore === ""
+                ? null
+                : Number(rawScore);
+            return {
+              id: asString(row.id, `search-tool-${idx}`),
+              slug,
+              name,
+              maker: asString(row.maker, "Bağımsız"),
+              summary: asString(row.tagline),
+              categories: asStringArray(row.categories ?? row.category, ["Sohbet"]),
+              pricing: asString(row.pricing, "Freemium"),
+              turkishScore:
+                parsedScore !== null && Number.isFinite(parsedScore) && parsedScore > 0
+                  ? Math.min(10, Math.max(1, parsedScore))
+                  : null,
+            };
+          })
+          .filter((item): item is SearchableToolRecord => item !== null);
+      }
+
+      if (clients.length > 1 && label === "anon") continue;
+      break;
+    } catch (err) {
+      console.error(`[content-service] search tools (${label}) beklenmeyen hata:`, err);
+    }
+  }
+
+  return mockAiTools.map((t) => ({
+    id: t.id,
+    slug: t.slug,
+    name: t.name,
+    maker: t.maker,
+    summary: t.tagline,
+    categories: t.categories,
+    pricing: t.pricing,
+    turkishScore: t.turkishScore,
+  }));
 }
 
 export interface SitemapArticleEntry {
@@ -1390,7 +1607,8 @@ export interface SitemapArticleEntry {
 }
 
 /**
- * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri doğrudan döndürür.
+ * `/sitemap.xml` için Supabase'deki tüm `status = 'published'` makaleleri yalnızca
+ * `slug, section, published_at, created_at, is_pinned` kolonlarıyla döndürür.
  */
 export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[]> {
   const clients = await getReadClients();
@@ -1398,11 +1616,12 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
 
   for (const { label, client } of clients) {
     try {
-      const { data, error } = await client
-        .from("articles")
-        .select("*")
-        .eq("status", "published")
-        .limit(1000);
+      const { data, error } = await selectPublishedWithSafeProjection(
+        client,
+        "articles",
+        SITEMAP_ARTICLE_COLUMNS,
+        1000
+      );
 
       if (error) {
         console.error(`[content-service] sitemap (${label}) sorgu hatası:`, error.message);
@@ -1410,7 +1629,7 @@ export async function getPublishedSitemapEntries(): Promise<SitemapArticleEntry[
       }
 
       if (data && data.length > 0) {
-        return sortRowsByDateDesc(data as DbRow[])
+        return sortRowsByDateDesc(data)
           .map((row) => {
             try {
               const slug = asString(row.slug);

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
-  getPublishedTools,
   getSearchablePublishedArticles,
+  getSearchablePublishedTools,
 } from "@/lib/content-service";
 import { clubPrompts } from "@/data/kulup";
 
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
 
     const [articles, tools] = await Promise.all([
       getSearchablePublishedArticles(),
-      getPublishedTools(),
+      getSearchablePublishedTools(),
     ]);
 
     const records: LiveSearchRecord[] = [
@@ -35,8 +35,8 @@ export async function GET(request: Request) {
         title: a.title,
         slug: a.slug,
         subtitle: a.summary,
-        // `title`, `summary`, `content` ve `slug` alanlarının tamamında arama
-        searchText: `${a.title} ${a.summary} ${a.content} ${a.slug} ${a.category}`,
+        // Hafif arama indeksi: tam makale gövdesi / embedding taşınmaz
+        searchText: `${a.title} ${a.summary} ${a.slug} ${a.category} ${a.tags.join(" ")}`,
         meta: a.meta,
         href: a.href,
       })),
@@ -45,8 +45,8 @@ export async function GET(request: Request) {
         group: "Dizin",
         title: `${t.name} (${t.maker})`,
         slug: t.slug,
-        subtitle: t.tagline,
-        searchText: `${t.name} ${t.maker} ${t.tagline} ${t.description} ${t.slug} ${t.categories.join(" ")}`,
+        subtitle: t.summary,
+        searchText: `${t.name} ${t.maker} ${t.summary} ${t.slug} ${t.categories.join(" ")} ${t.pricing}`,
         meta: `${
           t.turkishScore !== null
             ? `Türkçe ${t.turkishScore.toFixed(1)}/10`
@@ -60,7 +60,7 @@ export async function GET(request: Request) {
         title: p.title,
         slug: p.id,
         subtitle: p.description,
-        searchText: `${p.title} ${p.description} ${p.promptText} ${p.category}`,
+        searchText: `${p.title} ${p.description} ${p.category}`,
         meta: `${p.category} • ${p.saves} kayıt`,
         href: "/kulup",
       })),
@@ -82,7 +82,7 @@ export async function GET(request: Request) {
       { records: filtered },
       {
         headers: {
-          "Cache-Control": "no-store, max-age=0",
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
         },
       }
     );

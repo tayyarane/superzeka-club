@@ -103,14 +103,18 @@ export async function createEmbedding(text: string): Promise<number[] | null> {
  */
 export async function getBeatMemory(
   beat: string,
-  queryText: string
+  queryText: string,
+  precomputedEmbedding?: number[] | null
 ): Promise<BeatMemoryMatch[]> {
   const supabase = await getSupabaseAdminClient();
   if (!supabase || !beat.trim() || !queryText.trim()) {
     return [];
   }
 
-  const embedding = await createEmbedding(queryText);
+  const embedding =
+    precomputedEmbedding !== undefined
+      ? precomputedEmbedding
+      : await createEmbedding(queryText);
   if (!embedding) return [];
 
   // Farklı RPC parametre adlandırmalarına karşı dayanıklı çağrı
@@ -204,7 +208,8 @@ export function formatBeatMemoryContext(matches: BeatMemoryMatch[]): string {
 export async function getInternalLinkCandidates(
   beat: string,
   queryText: string,
-  excludeArticleId?: string
+  excludeArticleId?: string,
+  precomputedEmbedding?: number[] | null
 ): Promise<BeatMemoryMatch[]> {
   const supabase = await getSupabaseAdminClient();
   if (!supabase || !beat.trim() || !queryText.trim()) return [];
@@ -231,7 +236,10 @@ export async function getInternalLinkCandidates(
 
   // 1) pgvector araması (0.45–0.85 bandı)
   try {
-    const embedding = await createEmbedding(queryText);
+    const embedding =
+      precomputedEmbedding !== undefined
+        ? precomputedEmbedding
+        : await createEmbedding(queryText);
     if (embedding) {
       const { data, error } = await supabase.rpc("match_articles_by_beat", {
         query_embedding: embedding,

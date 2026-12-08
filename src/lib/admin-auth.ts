@@ -13,11 +13,17 @@ function toHex(buffer: ArrayBuffer): string {
     .join("");
 }
 
-function timingSafeEqualString(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
+async function timingSafeEqualString(a: string, b: string): Promise<boolean> {
+  // Sabit uzunluklu SHA-256 özeti üzerinden sabit-süre karşılaştırma (uzunluk yan kanalını kapatır)
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(a)),
+    crypto.subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
   let mismatch = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < bytesA.length; i += 1) {
+    mismatch |= bytesA[i] ^ bytesB[i];
   }
   return mismatch === 0;
 }
@@ -39,7 +45,10 @@ export async function getAdminPassword(): Promise<string | null> {
   return pwd && pwd.length > 0 ? pwd : null;
 }
 
-export function verifyPasswordMatch(input: string, expected: string): boolean {
+export async function verifyPasswordMatch(
+  input: string,
+  expected: string
+): Promise<boolean> {
   return timingSafeEqualString(input, expected);
 }
 
@@ -110,8 +119,8 @@ export async function requireAdminOrCron(
     const headerToken = request.headers.get("x-cron-secret")?.trim() ?? "";
 
     if (
-      (bearerToken && verifyPasswordMatch(bearerToken, cronSecret)) ||
-      (headerToken && verifyPasswordMatch(headerToken, cronSecret))
+      (bearerToken && (await verifyPasswordMatch(bearerToken, cronSecret))) ||
+      (headerToken && (await verifyPasswordMatch(headerToken, cronSecret)))
     ) {
       return null;
     }

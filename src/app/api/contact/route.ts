@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getSupabaseClient } from "@/lib/supabase";
+import { isHoneypotTriggered } from "@/lib/community-utils";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -9,6 +10,8 @@ interface ContactBody {
   email?: unknown;
   topic?: unknown;
   message?: unknown;
+  website?: unknown;
+  company_url?: unknown;
 }
 
 export async function POST(request: Request) {
@@ -19,6 +22,17 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { status: "error", message: "Geçersiz istek biçimi." },
       { status: 400 }
+    );
+  }
+
+  // Gizli honeypot kontrolü: bot ise veritabanına yazmadan sessizce 200 OK dön
+  if (isHoneypotTriggered(body.website) || isHoneypotTriggered(body.company_url)) {
+    return NextResponse.json(
+      {
+        status: "success",
+        message: "Mesajınız ulaştı. Yayın ekibimiz 24–48 saat içinde dönüş yapacaktır.",
+      },
+      { status: 200 }
     );
   }
 

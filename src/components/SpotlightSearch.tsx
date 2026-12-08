@@ -50,7 +50,7 @@ export function SpotlightSearch({ open, onClose }: SpotlightSearchProps) {
     const fetchLiveIndex = async () => {
       setLoading(true);
       try {
-        const res = await fetch("/api/search", { cache: "no-store" });
+        const res = await fetch("/api/search");
         if (!res.ok) return;
         const json = (await res.json()) as { records?: SearchRecord[] };
         if (!cancelled && Array.isArray(json.records)) {

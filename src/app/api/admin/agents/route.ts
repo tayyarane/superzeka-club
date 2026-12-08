@@ -3,10 +3,10 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { getEnv } from "@/lib/env";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
-  DEFAULT_FALLBACK_MODEL,
-  DEFAULT_PRIMARY_MODEL,
-} from "@/lib/ai/router";
-import { getDefaultAgentTemperature } from "@/lib/ai-router";
+  DEFAULT_FAST_PRIMARY,
+  DEFAULT_WRITER_FALLBACK_2,
+  getDefaultAgentTemperature,
+} from "@/lib/ai-router";
 
 interface NormalizedRule {
   id: string;
@@ -108,14 +108,14 @@ export async function GET() {
             : rawModelId && !rawModelId.startsWith("@cf/") && !rawModelId.includes("/")
               ? rawModelId
               : "gemini-3.1-flash-lite-image"
-        : rawModelId || DEFAULT_PRIMARY_MODEL;
+        : rawModelId || DEFAULT_FAST_PRIMARY;
 
       const rawFallback = String(
         raw.fallback_model ?? raw.fallback_model_id ?? ""
       ).trim();
       const fallbackModelId = isIpek
         ? rawFallback || "google/gemini-2.5-flash-image"
-        : rawFallback || DEFAULT_FALLBACK_MODEL;
+        : rawFallback || DEFAULT_WRITER_FALLBACK_2;
 
       const rawTemp =
         typeof raw.temperature === "number"

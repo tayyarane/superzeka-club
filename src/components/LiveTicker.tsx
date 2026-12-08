@@ -34,8 +34,8 @@ export function LiveTicker({ items = [], todayLabel }: LiveTickerProps) {
           <span className="sm:hidden">CANLI</span>
         </div>
 
-        {/* Sonsuz Akışlı Şerit (Hover'da durur) */}
-        <div className="relative flex flex-1 overflow-hidden">
+        {/* Sonsuz Akışlı Şerit (Hover'da durur; sağ rozet önünde yumuşak geçiş) */}
+        <div className="relative flex min-w-0 flex-1 items-center overflow-hidden pr-3">
           <div className="marquee-track items-center">
             {repeated.map((item, index) => (
               <Link
@@ -56,6 +56,10 @@ export function LiveTicker({ items = [], todayLabel }: LiveTickerProps) {
               </Link>
             ))}
           </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-[var(--bg-canvas)] to-transparent"
+          />
         </div>
 
         {/* Sağ Sabit Cam Duvar Tetikleyicisi (● 12 AJAN AKTİF) */}

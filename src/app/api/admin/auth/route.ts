@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   }
 
   const provided = typeof body.password === "string" ? body.password : "";
-  if (!provided || !verifyPasswordMatch(provided, adminPassword)) {
+  if (!provided || !(await verifyPasswordMatch(provided, adminPassword))) {
     return NextResponse.json(
       { error: "Şifre hatalı. Lütfen tekrar deneyin." },
       { status: 401 }

@@ -9,10 +9,15 @@ import { NewsArticle } from "@/types/content";
 
 interface SplitHeadlinesProps {
   articles?: NewsArticle[];
+  totalCount?: number;
 }
 
-export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps) {
+export function SplitHeadlines({
+  articles = fallbackNews,
+  totalCount,
+}: SplitHeadlinesProps) {
   const list = articles;
+  const displayTotal = typeof totalCount === "number" ? totalCount : list.length;
   const visibleList = list.slice(0, 10);
   const [activeId, setActiveId] = useState<string>(visibleList[0]?.id ?? "");
   if (visibleList.length === 0) return null;
@@ -35,7 +40,7 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
           href="/nabiz"
           className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors"
         >
-          <span>Tüm Nabız Akışı ({list.length})</span>
+          <span>Tüm Nabız Akışı ({displayTotal})</span>
           <ArrowUpRight className="h-3.5 w-3.5" />
         </Link>
       </div>
@@ -237,7 +242,7 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
             href="/nabiz"
             className="flex items-center justify-between border-t border-[var(--grid-line)] bg-[var(--bg-surface)] px-5 py-4 sm:px-8 font-mono text-xs font-semibold uppercase tracking-[0.14em] text-[var(--text-primary)] hover:bg-[var(--text-primary)] hover:text-[var(--bg-canvas)] transition-colors"
           >
-            <span>Tüm Nabız Akışını Gör ({list.length}) →</span>
+            <span>Tüm Nabız Akışını Gör ({displayTotal}) →</span>
             <ArrowRight className="h-4 w-4 text-[var(--accent)]" />
           </Link>
         </div>

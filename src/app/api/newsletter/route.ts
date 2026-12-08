@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getSupabaseClient } from "@/lib/supabase";
+import { isHoneypotTriggered } from "@/lib/community-utils";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PUBLIC_SUCCESS_MESSAGE =
+  "Listeye eklendin! Haftalık Z Raporu gelen kutuna ulaşacak.";
 
 interface NewsletterBody {
   email?: unknown;
   source?: unknown;
+  website?: unknown;
+  company_url?: unknown;
 }
 
 function isDuplicateError(error: { code?: string; message?: string }): boolean {
@@ -29,6 +34,14 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { status: "error", message: "Geçersiz istek biçimi." },
       { status: 400 }
+    );
+  }
+
+  // Gizli honeypot kontrolü: bot ise DB'ye yazmadan sessizce 200 OK dön
+  if (isHoneypotTriggered(body.website) || isHoneypotTriggered(body.company_url)) {
+    return NextResponse.json(
+      { status: "success", message: PUBLIC_SUCCESS_MESSAGE },
+      { status: 200 }
     );
   }
 
@@ -61,13 +74,14 @@ export async function POST(request: Request) {
       .insert({ email, source });
 
     if (error) {
+      // Email enumeration koruması: mevcut kayıtlar için 409 yerine temiz 200 OK dön
       if (isDuplicateError(error)) {
         return NextResponse.json(
           {
-            status: "duplicate",
-            message: "Bu e-posta zaten Haftalık Z Raporu listesinde.",
+            status: "success",
+            message: PUBLIC_SUCCESS_MESSAGE,
           },
-          { status: 409 }
+          { status: 200 }
         );
       }
 
@@ -89,7 +103,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         status: "success",
-        message: "Listeye eklendin! Haftalık Z Raporu gelen kutuna ulaşacak.",
+        message: PUBLIC_SUCCESS_MESSAGE,
       },
       { status: 201 }
     );
