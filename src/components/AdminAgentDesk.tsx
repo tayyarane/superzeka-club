@@ -723,7 +723,7 @@ export function AdminAgentDesk({
                     <option value="auto">Otomatik (Ajan Seçsin)</option>
                     <option value="herkes">Herkes İçin</option>
                     <option value="genc">Genç Üretici</option>
-                    <option value="teknik">Derin Teknik</option>
+                    <option value="teknik">Derin Analiz</option>
                   </select>
                 </div>
               </div>
@@ -962,7 +962,7 @@ export function AdminAgentDesk({
                     >
                       <option value="herkes">Herkes İçin (herkes)</option>
                       <option value="genc">Genç Üretici (genc)</option>
-                      <option value="teknik">Derin Teknik (teknik)</option>
+                      <option value="teknik">Derin Analiz (teknik)</option>
                     </select>
                   </div>
                 </div>

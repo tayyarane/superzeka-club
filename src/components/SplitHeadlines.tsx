@@ -48,7 +48,7 @@ export function SplitHeadlines({ articles = fallbackNews }: SplitHeadlinesProps)
             {/* Karanlık Minimalist Kapak Görseli */}
             <Link
               href={`/nabiz/${activeArticle.slug}`}
-              className="group relative block aspect-[16/10] w-full overflow-hidden border-b border-[var(--grid-line)] bg-[#070709]"
+              className="group relative block aspect-[16/9] w-full overflow-hidden border-b border-[var(--grid-line)] bg-[#070709]"
             >
               <AnimatePresence mode="wait">
                 <motion.img

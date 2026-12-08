@@ -15,6 +15,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  MessageSquare,
   Pin,
   Plus,
   RefreshCw,
@@ -29,6 +30,7 @@ import { slugifyTr } from "@/lib/slugify";
 import { CopyButton } from "@/components/CopyButton";
 import { AdminAgentDesk } from "@/components/AdminAgentDesk";
 import { AdminAgentsRoster } from "@/components/AdminAgentsRoster";
+import { AdminCommunityTab } from "@/components/AdminCommunityTab";
 import { AdminSourcesTab } from "@/components/AdminSourcesTab";
 
 interface AdminDashboardProps {
@@ -44,6 +46,7 @@ type AdminTab =
   | "articles"
   | "tools"
   | "subscribers"
+  | "community"
   | "agent"
   | "roster"
   | "sources";
@@ -204,6 +207,10 @@ export function AdminDashboard({
   const [subscribersTotal, setSubscribersTotal] = useState(0);
   const [rosterCount, setRosterCount] = useState<number | null>(null);
   const [sourcesCount, setSourcesCount] = useState<number | null>(null);
+  const [communityCounts, setCommunityCounts] = useState<{
+    total: number;
+    pending: number;
+  } | null>(null);
   const [xStatus, setXStatus] = useState<XAutomationStatusState | null>(null);
   const [xToggling, setXToggling] = useState(false);
   const [xPostingId, setXPostingId] = useState<string | null>(null);
@@ -267,12 +274,13 @@ export function AdminDashboard({
   const loadAllData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [artRes, toolRes, subRes, xRes, agentsRes] = await Promise.all([
+      const [artRes, toolRes, subRes, xRes, agentsRes, commRes] = await Promise.all([
         fetch("/api/admin/articles", { cache: "no-store" }),
         fetch("/api/admin/tools", { cache: "no-store" }),
         fetch("/api/admin/subscribers", { cache: "no-store" }),
         fetch("/api/admin/x", { cache: "no-store" }),
         fetch("/api/admin/agents", { cache: "no-store" }),
+        fetch("/api/admin/community", { cache: "no-store" }),
       ]);
 
       if (artRes.status === 401 || toolRes.status === 401 || subRes.status === 401) {
@@ -280,12 +288,13 @@ export function AdminDashboard({
         return;
       }
 
-      const [artJson, toolJson, subJson, xJson, agentsJson] = await Promise.all([
+      const [artJson, toolJson, subJson, xJson, agentsJson, commJson] = await Promise.all([
         artRes.json(),
         toolRes.json(),
         subRes.json(),
         xRes.json().catch(() => null),
         agentsRes.json().catch(() => null),
+        commRes.json().catch(() => null),
       ]);
 
       if (artRes.ok) setArticles(artJson.articles ?? []);
@@ -299,6 +308,12 @@ export function AdminDashboard({
       }
       if (agentsRes.ok && Array.isArray(agentsJson?.agents)) {
         setRosterCount(agentsJson.agents.length);
+      }
+      if (commRes.ok && commJson) {
+        setCommunityCounts({
+          total: typeof commJson.total === "number" ? commJson.total : 0,
+          pending: typeof commJson.pendingCount === "number" ? commJson.pendingCount : 0,
+        });
       }
 
       if (!artRes.ok && artJson.error) showToast("err", artJson.error);
@@ -979,9 +994,9 @@ export function AdminDashboard({
           </div>
         </div>
 
-        {/* 6 Ana Sekme Çubuğu */}
+        {/* 7 Ana Sekme Çubuğu */}
         <div
-          className="grid grid-cols-2 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-3 lg:grid-cols-6 lg:divide-x lg:divide-y-0"
+          className="grid grid-cols-2 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)] sm:grid-cols-4 lg:grid-cols-7 lg:divide-x lg:divide-y-0"
           role="tablist"
         >
           {(
@@ -1006,6 +1021,18 @@ export function AdminDashboard({
                 badge: String(subscribersTotal),
                 icon: Users,
                 accentBadge: false,
+              },
+              {
+                id: "community",
+                label: "Topluluk",
+                badge:
+                  communityCounts && communityCounts.pending > 0
+                    ? `${communityCounts.pending}!`
+                    : communityCounts !== null
+                      ? String(communityCounts.total)
+                      : "0",
+                icon: MessageSquare,
+                accentBadge: Boolean(communityCounts && communityCounts.pending > 0),
               },
               {
                 id: "agent",
@@ -1307,7 +1334,7 @@ export function AdminDashboard({
                   >
                     <option value="herkes">Herkes İçin (herkes)</option>
                     <option value="genc">Genç Üretici (genc)</option>
-                    <option value="teknik">Derin Teknik (teknik)</option>
+                    <option value="teknik">Derin Analiz (teknik)</option>
                   </select>
                 </div>
 
@@ -2310,7 +2337,17 @@ export function AdminDashboard({
       )}
 
       {/* =================================================================== */}
-      {/* SEKME 4: AJAN MASASI                                                */}
+      {/* SEKME 4: TOPLULUK MODERASYONU (YORUMLAR & KULÜP PAYLAŞIMLARI)       */}
+      {/* =================================================================== */}
+      {activeTab === "community" && (
+        <AdminCommunityTab
+          onToast={showToast}
+          onCountsChange={setCommunityCounts}
+        />
+      )}
+
+      {/* =================================================================== */}
+      {/* SEKME 5: AJAN MASASI                                                */}
       {/* =================================================================== */}
       {activeTab === "agent" && (
         <AdminAgentDesk

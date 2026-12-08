@@ -635,7 +635,7 @@ function mapAudienceBadgeFromRow(row: DbRow, fallback: string): string {
   const explicit = asString(row.audience_badge ?? row.audienceBadge);
   if (explicit) return explicit;
   const aud = asString(row.audience).toLocaleLowerCase("tr-TR");
-  if (aud === "teknik") return "Derin Teknik";
+  if (aud === "teknik") return "Derin Analiz";
   if (aud === "genc") return "Genç Üretici Masası";
   if (aud === "herkes") return "Herkes İçin";
   return fallback;

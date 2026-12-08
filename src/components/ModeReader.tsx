@@ -505,44 +505,49 @@ export function ModeReader({
             </p>
           )}
 
-          {/* Yazar İmzası (Byline) + Etiketler — Tek Birleşik İsviçre Bloğu */}
+          {/* Yazar İmzası (Byline) + Etiketler — Dikey Dergi Portresi + Alt Hizalı Etiketler */}
           {author ? (
-            <div className="mt-6 flex items-start gap-4 sm:gap-5 border-t border-[var(--grid-line)] pt-5">
+            <div className="mt-6 flex items-stretch gap-4 sm:gap-5 border-t border-[var(--grid-line)] pt-5">
               {author.avatarUrl ? (
                 <img
                   src={author.avatarUrl}
                   alt={author.name}
-                  className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] object-cover object-top"
+                  className="h-32 w-24 sm:h-36 sm:w-28 shrink-0 rounded-[2px] border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] object-cover object-top"
                 />
               ) : (
                 <span
                   aria-hidden="true"
-                  className="flex h-24 w-24 sm:h-28 sm:w-28 shrink-0 items-center justify-center rounded-[2px] border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-xl font-bold tracking-wider text-[var(--bg-canvas)]"
+                  className="flex h-32 w-24 sm:h-36 sm:w-28 shrink-0 items-center justify-center rounded-[2px] border border-[var(--accent)]/45 bg-[var(--text-primary)] font-display text-xl font-bold tracking-wider text-[var(--bg-canvas)]"
                 >
                   {getAuthorInitials(author.name)}
                 </span>
               )}
 
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-display text-base font-bold tracking-tight text-[var(--text-primary)]">
-                    {author.name}
-                  </span>
-                  {authorSecondaryLabel && (
-                    <>
-                      <span className="text-[var(--text-muted)]">•</span>
-                      <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                        {authorSecondaryLabel}
-                      </span>
-                    </>
+              <div className="flex min-w-0 flex-1 flex-col justify-between self-stretch py-0.5">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-base font-bold tracking-tight text-[var(--text-primary)]">
+                      {author.name}
+                    </span>
+                    <span className="border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">
+                      AI MUHABİR
+                    </span>
+                    {authorSecondaryLabel && (
+                      <>
+                        <span className="text-[var(--text-muted)]">•</span>
+                        <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                          {authorSecondaryLabel}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {showDistinctRole && (
+                    <p className="mt-1 font-mono text-[11px] leading-snug text-[var(--text-muted)]">
+                      {author.role}
+                    </p>
                   )}
                 </div>
-
-                {showDistinctRole && (
-                  <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                    {author.role}
-                  </p>
-                )}
 
                 {tags.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
@@ -574,14 +579,16 @@ export function ModeReader({
           )}
         </div>
 
-        <div className="relative flex min-h-[240px] flex-col justify-end overflow-hidden border-t border-[var(--grid-line)] bg-[#070709] lg:col-span-5 lg:border-t-0">
-          <img
-            src={coverImage}
-            alt={title}
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/90 via-transparent to-[#070709]/25" />
-          <div className="relative z-10 border-t border-white/10 bg-[#070709]/70 px-5 py-3 font-mono text-[10.5px] text-zinc-300 backdrop-blur-sm">
+        <div className="flex flex-col justify-between border-t border-[var(--grid-line)] bg-[#070709] lg:col-span-5 lg:border-t-0">
+          <div className="relative aspect-[16/9] w-full flex-1 overflow-hidden bg-[#070709]">
+            <img
+              src={coverImage}
+              alt={title}
+              className="h-full w-full object-cover"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/60 via-transparent to-[#070709]/15" />
+          </div>
+          <div className="border-t border-white/10 bg-[#070709] px-5 py-3 font-mono text-[10.5px] text-zinc-300">
             {coverCaption}
           </div>
         </div>

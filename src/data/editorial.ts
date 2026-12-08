@@ -189,7 +189,7 @@ export const heroLevelConfigs: Record<AudienceLevel, HeroLevelConfig> = {
   },
   technical: {
     id: "technical",
-    label: "Derin Teknik",
+    label: "Derin Analiz",
     code: "MOD 03",
     eyebrow: "MİMARİ ANALİZ • BENCHMARK, API EKONOMİSİ VE EDGE ÇIKARIM",
     headline: "Süs yok, pazarlama yok:",

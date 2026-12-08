@@ -48,7 +48,8 @@ export function NabizFeed({ articles = fallbackNews }: NabizFeedProps) {
             Gürültüsüz Yapay Zeka Gündemi
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
-            Her başlık SüperZeka Ajanı tarafından çoklu kaynaktan doğrulanır; detay sayfasında{" "}
+            Her dosya 100+ birincil kaynak havuzundan taranır, kaynağında doğrulanır; detay
+            sayfasında{" "}
             <span className="font-semibold text-[var(--text-primary)]">Sade Anlatım</span> ve{" "}
             <span className="font-semibold text-[var(--text-primary)]">Derin Analiz</span> olarak
             iki katmanda sunulur.

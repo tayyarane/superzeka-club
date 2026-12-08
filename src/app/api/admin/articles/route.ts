@@ -44,7 +44,7 @@ function mapAudienceBadge(audience: string): string {
     case "genc":
       return "Genç Üretici Masası";
     case "teknik":
-      return "Derin Teknik";
+      return "Derin Analiz";
     default:
       return "Herkes İçin";
   }

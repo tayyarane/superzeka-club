@@ -3,10 +3,13 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   ArrowUp,
   CheckCircle2,
+  Cpu,
   Eye,
   Flame,
+  Layers,
   Loader2,
   Plus,
   Rocket,
@@ -53,6 +56,7 @@ export function KulupHub({
     "Tümü"
   );
   const [upvotedIds, setUpvotedIds] = useState<string[]>([]);
+  const [selectedShowcase, setSelectedShowcase] = useState<ShowcaseItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [entryType, setEntryType] = useState<"prompt" | "showcase">("prompt");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -199,7 +203,12 @@ export function KulupHub({
         return;
       }
 
-      if (entryType === "prompt" && data.prompt) {
+      if (data.status === "pending") {
+        setToastMessage(
+          data.message ??
+            "Paylaşımın alındı ve topluluk moderasyon incelemesine iletildi. Onaylandığında yayınlanacaktır."
+        );
+      } else if (entryType === "prompt" && data.prompt) {
         setPrompts((prev) => [data.prompt!, ...prev]);
         setToastMessage(
           data.message ?? "Promptun canlı Kulüp kütüphanesinde yayınlandı."
@@ -278,7 +287,8 @@ export function KulupHub({
             return (
               <article
                 key={item.id}
-                className={`arch-cell flex flex-col justify-between border-b border-[var(--grid-line)] p-6 sm:p-8 ${
+                onClick={() => setSelectedShowcase(item)}
+                className={`arch-cell group flex flex-col justify-between border-b border-[var(--grid-line)] p-6 sm:p-8 cursor-pointer transition-colors hover:bg-[var(--bg-surface)]/70 ${
                   idx % 2 === 1 ? "md:border-l border-[var(--grid-line)]" : ""
                 }`}
               >
@@ -297,7 +307,7 @@ export function KulupHub({
                         <span>•</span>
                         <span>{item.createdAt}</span>
                       </div>
-                      <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                      <h3 className="mt-3 font-display text-xl font-bold tracking-tight text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                         {item.title}
                       </h3>
                     </div>
@@ -305,7 +315,10 @@ export function KulupHub({
                     <button
                       type="button"
                       disabled={upvoted}
-                      onClick={() => void handleUpvote(item.id, "showcase")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleUpvote(item.id, "showcase");
+                      }}
                       className={`flex shrink-0 flex-col items-center border px-3 py-1.5 font-mono text-xs font-bold transition-colors cursor-pointer disabled:cursor-default active:scale-95 ${
                         upvoted
                           ? "border-[var(--accent)] bg-[var(--accent)] text-white"
@@ -334,20 +347,17 @@ export function KulupHub({
                       </span>
                     ))}
                   </div>
-                  <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                    {isSampleTemplate ? (
-                      <>
-                        <span className="border border-amber-600/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                          ÖRNEK ŞABLON
-                        </span>
-                        <span>SüperZeka.club</span>
-                      </>
-                    ) : (
-                      <span>
-                        {item.makerName} • {item.makerTag}
-                      </span>
-                    )}
-                  </span>
+                  <div className="flex items-center gap-3 font-mono text-[10.5px]">
+                    <span className="text-[var(--text-muted)]">
+                      {isSampleTemplate
+                        ? "SüperZeka.club"
+                        : `${item.makerName} • ${item.makerTag}`}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--accent)] group-hover:underline">
+                      <span>Detay</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </div>
                 </div>
               </article>
             );
@@ -455,18 +465,11 @@ export function KulupHub({
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--grid-line)] pt-3.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                  {isSampleTemplate ? (
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="border border-amber-600/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                        ÖRNEK ŞABLON
-                      </span>
-                      <span>SüperZeka.club</span>
-                    </span>
-                  ) : (
-                    <span>
-                      {prompt.author} • {prompt.authorRole}
-                    </span>
-                  )}
+                  <span>
+                    {isSampleTemplate
+                      ? "SüperZeka.club • Referans Şablon"
+                      : `${prompt.author} • ${prompt.authorRole}`}
+                  </span>
                   <span>{prompt.recommendedModel}</span>
                 </div>
               </article>
@@ -477,6 +480,132 @@ export function KulupHub({
 
       {/* Kurumsal AI Atölyesi & Danışmanlık B2B Kancası */}
       <CorporateWorkshopCta />
+
+      {/* VİTRİN PROJE DETAY MODALI */}
+      {selectedShowcase && (() => {
+        const isSelectedSample = isSampleTemplateRole(selectedShowcase.makerTag);
+        const isSelectedUpvoted = upvotedIds.includes(selectedShowcase.id);
+        const blueprintPrompt = `Proje Fikri: ${selectedShowcase.title}\nAmaç: ${selectedShowcase.summary}\nKullanılacak Araçlar: ${selectedShowcase.stack.join(", ")}\n\nBana bu mini projeyi 1 günde sıfırdan ayağa kaldırmam için dosya yapısını, temel veri akışını ve ilk çalışan prototip kodunu adım adım Türkçe olarak çıkar.`;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-4 overflow-y-auto"
+            onClick={() => setSelectedShowcase(null)}
+          >
+            <div
+              className="relative my-8 w-full max-w-2xl border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-2xl animate-content-fade"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedShowcase(null)}
+                className="absolute right-4 top-4 p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                aria-label="Kapat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2 py-0.5 font-semibold text-[var(--text-primary)]">
+                  {selectedShowcase.demoLabel}
+                </span>
+                {isSelectedSample && (
+                  <span className="border border-amber-600/35 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-800 dark:text-amber-300">
+                    ÖRNEK ŞABLON
+                  </span>
+                )}
+                <span>•</span>
+                <span>{selectedShowcase.buildTime}</span>
+              </div>
+
+              <h2 className="mt-3 font-display text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+                {selectedShowcase.title}
+              </h2>
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                {isSelectedSample
+                  ? "SüperZeka.club • Örnek Üretim Kurgusu"
+                  : `${selectedShowcase.makerName} • ${selectedShowcase.makerTag}`}
+              </p>
+
+              {/* 1. Nasıl Çalışır? */}
+              <div className="mt-6 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-4 sm:p-5">
+                <div className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>Nasıl Çalışır?</span>
+                </div>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-[var(--text-secondary)]">
+                  {selectedShowcase.summary}
+                </p>
+              </div>
+
+              {/* 2. Kullanılan Araçlar */}
+              <div className="mt-4 border border-[var(--grid-line)] bg-[var(--bg-canvas)] p-4 sm:p-5">
+                <div className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                  <Cpu className="h-3.5 w-3.5" />
+                  <span>Kullanılan Araçlar &amp; Akış Yığını</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {selectedShowcase.stack.map((tech) => (
+                    <span
+                      key={tech}
+                      className="border border-[var(--grid-line-strong)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--text-primary)]"
+                    >
+                      {tech}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Örnek Başlangıç Promptu / Akış Özeti */}
+              <div className="mt-4 border border-white/12 bg-[#09090C] p-4 sm:p-5 text-zinc-100">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+                    Bunu Kendin Kur — Başlangıç Promptu
+                  </span>
+                  <CopyButton
+                    text={blueprintPrompt}
+                    label="Promptu Kopyala"
+                    copiedLabel="Kopyalandı ✓"
+                    variant="solid"
+                    size="sm"
+                  />
+                </div>
+                <pre className="mt-3 whitespace-pre-wrap font-mono text-[11.5px] leading-relaxed text-zinc-200">
+                  {blueprintPrompt}
+                </pre>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--grid-line)] pt-4">
+                <button
+                  type="button"
+                  disabled={isSelectedUpvoted}
+                  onClick={() => void handleUpvote(selectedShowcase.id, "showcase")}
+                  className={`inline-flex items-center gap-2 rounded-[2px] border px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer disabled:cursor-default ${
+                    isSelectedUpvoted
+                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                      : "border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  }`}
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                  <span>
+                    {isSelectedUpvoted
+                      ? `Desteklendi (${selectedShowcase.upvotes})`
+                      : `Projeyi Destekle (${selectedShowcase.upvotes})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedShowcase(null)}
+                  className="rounded-[2px] bg-[var(--text-primary)] px-5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--bg-canvas)] hover:bg-[var(--accent)] hover:text-white transition-colors cursor-pointer"
+                >
+                  Kapat
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* YENİ PROJE / PROMPT EKLEME MODALI (CANLI SUPABASE KAYDI) */}
       {modalOpen && (

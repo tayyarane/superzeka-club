@@ -793,7 +793,7 @@ function evaluateTechnicalLayer(params: {
 
 function mapAudienceBadge(audience: "herkes" | "genc" | "teknik"): string {
   if (audience === "genc") return "Genç Üretici Masası";
-  if (audience === "teknik") return "Derin Teknik";
+  if (audience === "teknik") return "Derin Analiz";
   return "Herkes İçin";
 }
 

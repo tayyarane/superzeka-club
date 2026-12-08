@@ -281,22 +281,9 @@ export function LivingHome({
               <div
                 onMouseMove={handleVisualMove}
                 onMouseLeave={handleVisualLeave}
-                className="group relative flex min-h-[320px] flex-col justify-between overflow-hidden border-t border-[var(--grid-line)] bg-[#070709] lg:col-span-5 lg:min-h-[460px] lg:border-t-0"
+                className="group flex flex-col justify-between overflow-hidden border-t border-[var(--grid-line)] bg-[#070709] lg:col-span-5 lg:border-t-0"
               >
-                <motion.div
-                  style={{ x: imgX, y: imgY }}
-                  className="absolute inset-0"
-                >
-                  <img
-                    src={heroArticle.coverImage}
-                    alt={heroArticle.title}
-                    className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.06]"
-                  />
-                </motion.div>
-
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/92 via-[#070709]/20 to-[#070709]/55" />
-
-                <div className="relative z-10 flex items-center justify-between border-b border-white/10 px-5 py-3.5 font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-300 backdrop-blur-[2px]">
+                <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5 font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-300">
                   <span className="inline-flex items-center gap-2">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#FF4D00]" />
                     {heroArticle.editionCode}
@@ -306,7 +293,21 @@ export function LivingHome({
                   </span>
                 </div>
 
-                <div className="relative z-10 border-t border-white/10 bg-[#070709]/75 px-5 py-4 backdrop-blur-md">
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#070709]">
+                  <motion.div
+                    style={{ x: imgX, y: imgY }}
+                    className="h-full w-full"
+                  >
+                    <img
+                      src={heroArticle.coverImage}
+                      alt={heroArticle.title}
+                      className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                    />
+                  </motion.div>
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#070709]/55 via-transparent to-[#070709]/15" />
+                </div>
+
+                <div className="border-t border-white/10 bg-[#070709] px-5 py-4">
                   <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#FF4D00]">
                     {heroArticle.deskLabel ?? heroArticle.category}
                   </p>

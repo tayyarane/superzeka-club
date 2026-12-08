@@ -9,6 +9,7 @@ import {
   isValidUuid,
   sanitizeCommunityText,
 } from "@/lib/community-utils";
+import { moderateCommunitySubmission } from "@/lib/community-moderator";
 import { clubPrompts as fallbackPrompts, showcaseItems as fallbackShowcase } from "@/data/kulup";
 import type { ClubPrompt, ShowcaseItem } from "@/types/content";
 
@@ -393,8 +394,28 @@ export async function POST(request: Request) {
     );
   }
 
+  const moderation = await moderateCommunitySubmission({
+    kind: entryType,
+    authorName,
+    authorRole,
+    title,
+    text: [summary, promptText ?? ""].filter(Boolean).join("\n"),
+  });
+  const resolvedStatus: "published" | "pending" = moderation.decision;
+
   const clients = await getOrderedClients();
   if (clients.length === 0) {
+    if (resolvedStatus === "pending") {
+      return NextResponse.json(
+        {
+          status: "pending",
+          entryType,
+          message:
+            "Paylaşımın alındı ve topluluk moderasyon incelemesine iletildi. Onaylandığında Kulüp vitrininde yayınlanacaktır.",
+        },
+        { status: 202 }
+      );
+    }
     const previewRow: DbRow = {
       id: `preview-${entryType}-${Date.now()}`,
       entry_type: entryType,
@@ -405,7 +426,7 @@ export async function POST(request: Request) {
       category,
       author_name: authorName,
       author_role: authorRole,
-      likes_count: 1,
+      likes_count: 0,
       created_at: new Date().toISOString(),
     };
     return NextResponse.json(
@@ -431,19 +452,33 @@ export async function POST(request: Request) {
     category,
     author_name: authorName,
     author_role: authorRole,
-    likes_count: 1,
-    status: "published",
+    likes_count: 0,
+    status: resolvedStatus,
   };
 
   let lastErrorCode = "DB_INSERT_FAILED";
 
   for (const { label, client } of clients) {
+    if (resolvedStatus === "pending" && label !== "service_role") {
+      continue;
+    }
     try {
       const { error } = await client
         .from("club_entries")
         .insert(insertRow);
 
       if (!error) {
+        if (resolvedStatus === "pending") {
+          return NextResponse.json(
+            {
+              status: "pending",
+              entryType,
+              message:
+                "Paylaşımın alındı ve topluluk moderasyon incelemesine iletildi. Onaylandığında Kulüp vitrininde yayınlanacaktır.",
+            },
+            { status: 202 }
+          );
+        }
         const responseRow: DbRow = {
           ...insertRow,
           created_at: createdAt,

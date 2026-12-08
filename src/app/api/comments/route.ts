@@ -8,6 +8,7 @@ import {
   isHoneypotTriggered,
   sanitizeCommunityText,
 } from "@/lib/community-utils";
+import { moderateCommunitySubmission } from "@/lib/community-moderator";
 import type { DiscussionComment } from "@/types/content";
 
 export const dynamic = "force-dynamic";
@@ -249,9 +250,28 @@ export async function POST(request: Request) {
       );
     }
 
+    errorStage = "moderate_content";
+    const moderation = await moderateCommunitySubmission({
+      kind: "comment",
+      authorName,
+      authorRole,
+      text: body,
+    });
+    const resolvedStatus: "published" | "pending" = moderation.decision;
+
     errorStage = "init_supabase";
     const clients = await getOrderedClients();
     if (clients.length === 0) {
+      if (resolvedStatus === "pending") {
+        return NextResponse.json(
+          {
+            status: "pending",
+            message:
+              "Yorumun alındı ve editoryal incelemeye iletildi. Onaylandığında yayına girecektir.",
+          },
+          { status: 202 }
+        );
+      }
       return NextResponse.json(
         {
           status: "fallback",
@@ -278,13 +298,17 @@ export async function POST(request: Request) {
       author_role: authorRole,
       body,
       likes_count: 0,
-      status: "published",
+      status: resolvedStatus,
     };
 
     let lastErrorCode = "DB_INSERT_FAILED";
     let lastErrorStage = "insert_supabase";
 
     for (const { label, client } of clients) {
+      // pending kayıtları yalnızca service_role ile kaydedilir; anon RLS ile yanlışlıkla yayınlanmaz
+      if (resolvedStatus === "pending" && label !== "service_role") {
+        continue;
+      }
       lastErrorStage = `insert_${label}`;
       errorStage = lastErrorStage;
 
@@ -299,6 +323,16 @@ export async function POST(request: Request) {
 
           if (!error) {
             errorStage = "build_response";
+            if (resolvedStatus === "pending") {
+              return NextResponse.json(
+                {
+                  status: "pending",
+                  message:
+                    "Yorumun alındı ve topluluk moderasyon incelemesine iletildi. Onaylandığında tartışma akışında görünecektir.",
+                },
+                { status: 202 }
+              );
+            }
             return NextResponse.json(
               {
                 status: "success",

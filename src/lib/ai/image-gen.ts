@@ -1369,9 +1369,13 @@ export function buildArticleCoverPrompt(params: {
 // aynı mat sıcak traverten-krem fon önünde çekilmiş tutarlı bir seri olarak üretilir.
 // ---------------------------------------------------------------------------
 
+const SOLO_PORTRAIT_LOCK =
+  "EXACTLY ONE single person centered in frame, solo portrait, never multiple faces, never clones, never collage, never split screen.";
+
 const LOCKED_STUDIO_AVATAR_STANDARD = [
   "Square 1:1 Swiss editorial magazine studio portrait photograph, part of a single unified 12-person masthead series shot on the exact same day in the exact same studio.",
-  "LOCKED FRAMING & COMPOSITION: Identical straight-on eye-level head-and-shoulders framing; face and eyes centered horizontally on the upper-third line, head occupying the upper third, shoulders cleanly squared and centered in the lower third, with identical generous headroom and balanced left-right margin.",
+  `SOLO SUBJECT LOCK: ${SOLO_PORTRAIT_LOCK}`,
+  "LOCKED FRAMING & COMPOSITION: Identical straight-on eye-level head-and-shoulders framing; one single face and eyes centered horizontally on the upper-third line, head occupying the upper third, shoulders cleanly squared and centered in the lower third, with identical generous headroom and balanced left-right margin.",
   "LOCKED STUDIO BACKDROP: Identical seamless solid matte warm travertine-cream studio paper background, completely plain, smooth and uncluttered with subtle natural studio light falloff.",
   "LOCKED CAMERA & LIGHTING: Photographed on an 85mm medium-format editorial portrait lens at f/4 with crisp natural focus on the eyes; single soft diffused studio key light positioned at 45 degrees to camera-left creating gentle sculptural cheek-and-jaw modeling and soft shadow falloff to camera-right, balanced by subtle warm studio fill light; realistic natural skin texture and consistent understated editorial color grading.",
   "LOCKED WARDROBE RULE: Strictly monochrome minimalist dark anthracite charcoal or matte black structured studio attire only — solid fabric, clean neckline, zero patterns, zero bright shirts, zero lapel pins, zero badges, zero visible logos or accessories.",
@@ -1379,18 +1383,18 @@ const LOCKED_STUDIO_AVATAR_STANDARD = [
 ].join(" ");
 
 const AGENT_PORTRAIT_BRIEFS: Record<string, string> = {
-  kaan: "Turkish male editor-in-chief in his late 30s, neat short dark hair, minimalist thin dark-frame glasses, calm authoritative editorial composure, wearing a monochrome matte black mock-neck sweater under a tailored dark anthracite jacket",
-  kerem: "Turkish male investigative research chief in his early 30s, focused intelligent eyes, neat short trimmed beard, calm methodical documentary presence, wearing a monochrome dark anthracite structured overshirt over a matte black crew-neck tee",
-  arda: "Turkish male investigative fact-checker in his early 30s, crisp short dark hair, sharp analytical composed gaze, wearing a monochrome matte dark anthracite minimalist collared overshirt",
-  defne: "Turkish female AI and software journalist in her late 20s, sleek shoulder-length dark hair tucked cleanly, poised intelligent expression, wearing a monochrome minimalist matte black mock-neck knit",
-  mert: "Turkish male creative media reporter in his late 20s, contemporary neat dark hair, subtle creative confidence, wearing a monochrome matte dark anthracite structured minimalist jacket over matte black knit",
-  selin: "Turkish female science and research correspondent in her early 30s, neat dark wavy hair pulled softly back, warm intellectual composure, wearing a monochrome tailored matte dark anthracite blazer over a matte black top",
-  tarik: "Turkish male tech economy analyst in his mid 30s, clean side-parted dark hair, sharp journalistic focus, wearing a monochrome dark anthracite minimalist shirt and structured matte black coat",
-  emre: "Turkish male hardware and robotics correspondent in his early 30s, crisp architectural short hair, grounded engineering realism, wearing a monochrome matte black technical minimalist mock-neck jacket",
-  zeynep: "Turkish female AI policy and security correspondent in her early 30s, composed poised expression, neat dark hair, calm civic authority, wearing a monochrome tailored matte black blazer over a dark anthracite top",
-  ipek: "Turkish female visual art director in her late 20s, chic architectural dark bob haircut, refined serene artistic presence, wearing a monochrome sculptural matte black high-neck minimalist studio top",
-  ece: "Turkish female community and distribution editor in her mid 20s, natural dark hair, warm intelligent editorial expression, wearing a monochrome minimalist matte dark anthracite crewneck sweater",
-  bora: "Turkish male growth and analytics director in his late 20s, clean short dark hair, alert sharp analytical expression, wearing a monochrome minimalist matte black fine-knit crewneck",
+  kaan: "GENDER LOCK: Turkish male (man). Editor-in-chief in his late 30s, neat short salt-and-pepper dark hair, minimalist thin dark rectangular glasses, clean-shaven strong jaw, calm authoritative editorial composure, wearing a monochrome matte black mock-neck sweater under a tailored dark anthracite jacket",
+  kerem: "GENDER LOCK: Turkish male (man). Investigative research chief in his early 30s, focused deep-set hazel eyes, neatly trimmed short full beard, wavy dark brown hair, calm methodical documentary presence, wearing a monochrome dark anthracite structured overshirt over a matte black crew-neck tee",
+  arda: "GENDER LOCK: Turkish male (man). Investigative fact-checker in his mid 30s, crisp short dark buzzed-sides hair, no glasses, clean light stubble, sharp analytical composed gaze, wearing a monochrome matte dark anthracite minimalist collared overshirt",
+  defne: "GENDER LOCK: Turkish female (woman). AI and software journalist in her late 20s, sleek straight shoulder-length dark hair tucked cleanly behind ears, sharp dark eyes, poised intelligent expression, wearing a monochrome minimalist matte black mock-neck knit",
+  mert: "GENDER LOCK: Turkish male (man). Creative media reporter in his late 20s, medium-short textured dark hair with slight natural wave, clean-shaven warm creative confidence, wearing a monochrome matte dark anthracite structured minimalist jacket over matte black knit",
+  selin: "GENDER LOCK: Turkish female (woman). Science and research correspondent in her early 30s, chestnut-dark wavy hair pulled back into a neat low bun, thin gold-rimmed minimalist round glasses, warm intellectual composure, wearing a monochrome tailored matte dark anthracite blazer over a matte black top",
+  tarik: "GENDER LOCK: Turkish male (man). Tech economy analyst in his mid 30s, clean side-parted dark hair, clean-shaven refined angular face, sharp journalistic focus, wearing a monochrome dark anthracite minimalist shirt and structured matte black coat",
+  emre: "GENDER LOCK: Turkish male (man). Hardware and robotics correspondent in his early 30s, crisp architectural short dark hair, square jaw with very short neat beard, grounded engineering realism, wearing a monochrome matte black technical minimalist mock-neck jacket",
+  zeynep: "GENDER LOCK: Turkish female (woman). AI policy and security correspondent in her mid 30s, sleek dark hair parted smoothly to the side, composed poised expression, calm civic authority, wearing a monochrome tailored matte black blazer over a dark anthracite top",
+  ipek: "GENDER LOCK: Turkish female (woman). Visual art director in her late 20s, chic architectural chin-length dark bob haircut, expressive eyes, refined serene artistic presence, wearing a monochrome sculptural matte black high-neck minimalist studio top",
+  ece: "GENDER LOCK: Turkish female (woman). Community and distribution editor in her mid 20s, natural soft dark brown shoulder-length hair, bright warm intelligent editorial expression, wearing a monochrome minimalist matte dark anthracite crewneck sweater",
+  bora: "GENDER LOCK: Turkish male (man). Growth and analytics director in his late 20s, clean short tapered dark hair, clean-shaven energetic analytical expression, wearing a monochrome minimalist matte black fine-knit crewneck",
 };
 
 export function buildAgentAvatarPrompt(agent: {
@@ -1418,12 +1422,13 @@ export function buildAgentAvatarPrompt(agent: {
     : "";
 
   if (!cleanSeasonTheme) {
-    return `${LOCKED_STUDIO_AVATAR_STANDARD} Subject: ${brief}.`;
+    return `${LOCKED_STUDIO_AVATAR_STANDARD} Subject: ${brief}. ${SOLO_PORTRAIT_LOCK}`;
   }
 
   return [
     LOCKED_STUDIO_AVATAR_STANDARD,
     `SEASONAL STUDIO THEME DIRECTION (apply uniformly across all 12 portraits in this single studio session while keeping identical straight-on eye-level framing, 85mm lens, clean uncluttered backdrop, zero text, and zero badges): ${cleanSeasonTheme}.`,
     `Subject: ${brief}.`,
+    SOLO_PORTRAIT_LOCK,
   ].join(" ");
 }

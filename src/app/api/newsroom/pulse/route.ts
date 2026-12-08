@@ -235,6 +235,66 @@ function mapJobToPublicPulseEvent(raw: Record<string, unknown>, idx: number): Ne
   }
 }
 
+function mapArticleToPublicPulseEvent(
+  raw: Record<string, unknown>,
+  idx: number
+): NewsroomPulseEvent {
+  const id =
+    typeof raw.id === "string" && raw.id.trim()
+      ? `article-${raw.id.trim()}`
+      : `article-pulse-${idx}`;
+  const titleSnippet = safeTitleSnippet(raw.title, 96) || "Yeni yapay zeka dosyası";
+  const section = String(raw.section ?? "nabiz").trim().toLowerCase();
+  const beatKey = String(raw.beat ?? "").trim().toLowerCase();
+  const meta = asObj(raw.agent_meta);
+  const metaAuthor = asObj(meta.author);
+
+  const authorSlug = String(metaAuthor.slug ?? "").trim().toLowerCase();
+  const authorFromTable =
+    REPORTER_BY_KEY[authorSlug] ?? REPORTER_BY_KEY[beatKey] ?? null;
+
+  const metaAuthorName =
+    typeof metaAuthor.name === "string" && metaAuthor.name.trim()
+      ? metaAuthor.name.trim()
+      : "";
+  const compiledBy =
+    typeof meta.compiledBy === "string" && meta.compiledBy.trim()
+      ? meta.compiledBy.split("•")[0]?.trim() || ""
+      : "";
+
+  const agentName =
+    metaAuthorName ||
+    authorFromTable?.name ||
+    (compiledBy && compiledBy.length <= 28 ? compiledBy : "Yayın Merkezi");
+
+  const metaAuthorRole =
+    typeof metaAuthor.role === "string" && metaAuthor.role.trim()
+      ? metaAuthor.role.trim()
+      : "";
+  const agentRole =
+    metaAuthorRole ||
+    authorFromTable?.role ||
+    (section === "atolye" ? "02 Atölye Masası" : "Editoryal Masa");
+
+  const completedAt =
+    (typeof raw.published_at === "string" && raw.published_at) ||
+    (typeof raw.created_at === "string" && raw.created_at) ||
+    new Date().toISOString();
+
+  const isWorkshop = section === "atolye";
+  return {
+    id,
+    jobType: isWorkshop ? "publish_workshop" : "publish_article",
+    agentName,
+    agentRole,
+    stepLabel: isWorkshop ? "Atölye Rehberi Yayını" : "Doğrulandı & Yayınlandı",
+    summary: isWorkshop
+      ? `"${titleSnippet}" uygulamalı Atölye rehberi ve kopyalanabilir şablonlarıyla yayına alındı.`
+      : `"${titleSnippet}" kaynağında doğrulandı; Sade Anlatım ve Derin Analiz olarak yayınlandı.`,
+    completedAt,
+  };
+}
+
 export async function GET() {
   const fallbackBody = {
     ok: true,
@@ -245,7 +305,11 @@ export async function GET() {
   };
 
   try {
-    const supabase = (await getSupabaseAdminClient()) ?? (await getSupabaseClient());
+    const [adminClient, anonClient] = await Promise.all([
+      getSupabaseAdminClient().catch(() => null),
+      getSupabaseClient().catch(() => null),
+    ]);
+    const supabase = adminClient ?? anonClient;
     if (!supabase) {
       return NextResponse.json(fallbackBody, {
         status: 200,
@@ -266,12 +330,39 @@ export async function GET() {
         .eq("is_active", true),
     ]);
 
-    const events: NewsroomPulseEvent[] =
+    let events: NewsroomPulseEvent[] =
       !jobsRes.error && Array.isArray(jobsRes.data)
         ? (jobsRes.data as Record<string, unknown>[]).map((row, idx) =>
             mapJobToPublicPulseEvent(row, idx)
           )
         : [];
+
+    // pipeline_jobs boşsa veya RLS/erişim hatası verdiyse son 8 yayınlanan makaleden canlı akışı doldur
+    if (events.length === 0) {
+      const readClients = [adminClient, anonClient].filter(
+        (c): c is NonNullable<typeof c> => Boolean(c)
+      );
+      for (const client of readClients) {
+        const articlesRes = await client
+          .from("articles")
+          .select("id, title, section, beat, category, agent_meta, published_at, created_at")
+          .eq("status", "published")
+          .order("published_at", { ascending: false, nullsFirst: false })
+          .order("created_at", { ascending: false })
+          .limit(8);
+
+        if (
+          !articlesRes.error &&
+          Array.isArray(articlesRes.data) &&
+          articlesRes.data.length > 0
+        ) {
+          events = (articlesRes.data as Record<string, unknown>[]).map((row, idx) =>
+            mapArticleToPublicPulseEvent(row, idx)
+          );
+          break;
+        }
+      }
+    }
 
     const activeSourcesCount =
       !sourcesRes.error && typeof sourcesRes.count === "number" && sourcesRes.count > 0
