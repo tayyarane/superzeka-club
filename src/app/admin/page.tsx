@@ -21,12 +21,14 @@ export default async function AdminPage() {
     supabaseAdminConfigured,
     geminiKey,
     openrouterKey,
+    deepseekKey,
   ] = await Promise.all([
     isAdminAuthenticated(),
     getAdminPassword(),
     isSupabaseAdminConfigured(),
     getEnv("GEMINI_API_KEY"),
     getEnv("OPENROUTER_API_KEY"),
+    getEnv("DEEPSEEK_API_KEY"),
   ]);
 
   return (
@@ -36,6 +38,7 @@ export default async function AdminPage() {
       supabaseAdminConfigured={supabaseAdminConfigured}
       geminiConfigured={Boolean(geminiKey)}
       openrouterConfigured={Boolean(openrouterKey)}
+      deepseekConfigured={Boolean(deepseekKey)}
     />
   );
 }

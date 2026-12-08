@@ -50,6 +50,7 @@ interface LiveGeminiModel {
 interface AdminAgentsRosterProps {
   geminiConfigured: boolean;
   openrouterConfigured: boolean;
+  deepseekConfigured?: boolean;
   onToast: (kind: "ok" | "err", text: string) => void;
   onCountChange?: (count: number) => void;
 }
@@ -155,10 +156,12 @@ function sortAgentsByRoster(list: AgentItem[]): AgentItem[] {
 export function AdminAgentsRoster({
   geminiConfigured,
   openrouterConfigured,
+  deepseekConfigured = false,
   onToast,
   onCountChange,
 }: AdminAgentsRosterProps) {
   const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [liveDeepseekConfigured, setLiveDeepseekConfigured] = useState(deepseekConfigured);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -242,10 +245,18 @@ export function AdminAgentsRoster({
         setGeminiModels(liveGem);
       }
 
-      const aj = (await agentsRes.json()) as { agents?: AgentItem[]; error?: string };
+      const aj = (await agentsRes.json()) as {
+        agents?: AgentItem[];
+        providers?: { deepseek?: boolean };
+        error?: string;
+      };
       if (!agentsRes.ok) {
         setError(aj.error ?? "Ajan kadrosu yüklenemedi.");
         return;
+      }
+
+      if (typeof aj.providers?.deepseek === "boolean") {
+        setLiveDeepseekConfigured(aj.providers.deepseek);
       }
 
       const sorted = sortAgentsByRoster(aj.agents ?? []);
@@ -616,6 +627,17 @@ export function AdminAgentsRoster({
             />
             OpenRouter {openrouterConfigured ? "Aktif" : "(Fallback: Gemini)"}
           </span>
+          {liveDeepseekConfigured ? (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              DEEPSEEK DİRECT
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              DeepSeek Direct (Key Yok)
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -28,6 +28,7 @@ export interface AgentMeta {
   verifiedAt: string;
   xSummary: string;
   xHandle: string;
+  reelVideoUrl?: string;
 }
 
 export interface DiscussionComment {

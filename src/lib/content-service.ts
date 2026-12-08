@@ -401,6 +401,9 @@ function buildAgentMeta(row: DbRow, author?: ArticleAuthor): AgentMeta {
     })(),
     xHandle: asString(meta?.xHandle ?? meta?.x_handle, "@superzekaclub"),
     xSummary,
+    ...(asString(meta?.reel_video_url ?? meta?.reelVideoUrl)
+      ? { reelVideoUrl: asString(meta?.reel_video_url ?? meta?.reelVideoUrl) }
+      : {}),
   };
 }
 

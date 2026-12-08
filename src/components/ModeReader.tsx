@@ -14,6 +14,7 @@ import {
   ExternalLink,
   Layers,
   Pin,
+  PlayCircle,
   ShieldCheck,
   Sparkles,
   Terminal,
@@ -592,7 +593,7 @@ export function ModeReader({
           <div className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <div className="flex items-center gap-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-[var(--text-muted)]">
               <span className="h-2 w-2 bg-[var(--accent)]" />
-              <span>CANLI OKUMA MODU</span>
+              <span>İKİ KATMANLI OKUMA</span>
             </div>
 
             <div
@@ -660,6 +661,59 @@ export function ModeReader({
             </span>
           </div>
         </div>
+      )}
+
+      {/* 9:16 Dikey Atölye Video Özeti (agent_meta.reel_video_url doluysa görünür) */}
+      {isWorkshopMode && agentMeta.reelVideoUrl && (
+        <section
+          aria-label="Atölye 9:16 Dikey Video Özeti"
+          className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-6 sm:px-10 sm:py-8"
+        >
+          <div className="mx-auto grid max-w-4xl grid-cols-1 items-center gap-6 md:grid-cols-12">
+            <div className="md:col-span-5 flex justify-center">
+              <div className="relative w-full max-w-[260px] overflow-hidden border border-[var(--grid-line-strong)] bg-[#070709] shadow-lg aspect-[9/16]">
+                <video
+                  src={agentMeta.reelVideoUrl}
+                  poster={coverImage}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  className="h-full w-full object-cover"
+                >
+                  Tarayıcınız video oynatmayı desteklemiyor.
+                </video>
+              </div>
+            </div>
+
+            <div className="md:col-span-7 space-y-3">
+              <div className="inline-flex items-center gap-2 border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
+                <PlayCircle className="h-3.5 w-3.5" />
+                <span>35 SANİYELİK VİDEO ÖZETİ • 9:16 REEL</span>
+              </div>
+
+              <h2 className="font-display text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+                Rehberi 35 Saniyede İzle, Sonra Adım Adım Kur.
+              </h2>
+              <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                Bu Atölye dosyasının kanca hikayesi, araç zinciri ve kopyalanabilir sistem promptu
+                dikey video formatında özetlendi. Aşağıdaki tam rehberde her adımın detayını ve
+                kopyalanabilir şablonları bulabilirsin.
+              </p>
+
+              <div className="pt-1">
+                <a
+                  href={agentMeta.reelVideoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 border border-[var(--grid-line-strong)] bg-[var(--bg-canvas)] px-3.5 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                >
+                  <span>Videoyu Yeni Sekmede Aç</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Ana 12 Sütunlu Swiss Okuma Gövdesi */}

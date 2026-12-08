@@ -20,6 +20,11 @@ on:
           - auto
           - Günlük Hayat
           - Üretim Masası
+      ref_url:
+        description: "Opsiyonel ilham / örnek çalışma URL'si"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   generate-workshop:
@@ -52,10 +57,11 @@ jobs:
           NEXT_PUBLIC_SITE_URL: ${{ secrets.SITE_URL || 'https://superzeka.club' }}
           SUPABASE_STORAGE_BUCKET: ${{ secrets.SUPABASE_STORAGE_BUCKET || 'article-covers' }}
           AI_FAST_PRIMARY: ${{ secrets.AI_FAST_PRIMARY }}
-          AI_WRITER_PRIMARY: ${{ secrets.AI_WRITER_PRIMARY || 'anthropic/claude-sonnet-5' }}
-          AI_WRITER_FALLBACK_1: ${{ secrets.AI_WRITER_FALLBACK_1 }}
+          AI_WRITER_PRIMARY: ${{ secrets.AI_WRITER_PRIMARY || 'anthropic/claude-sonnet-5.5' }}
+          AI_WRITER_FALLBACK_1: ${{ secrets.AI_WRITER_FALLBACK_1 || 'deepseek-v4-pro' }}
           AI_WRITER_FALLBACK_2: ${{ secrets.AI_WRITER_FALLBACK_2 }}
           AI_IMAGE_MODEL: ${{ secrets.AI_IMAGE_MODEL }}
           WORKSHOP_TOPIC: ${{ inputs.topic || 'auto' }}
           WORKSHOP_TRACK: ${{ inputs.track || 'auto' }}
-        run: npm run newsroom:workshop -- --topic "$WORKSHOP_TOPIC" --track "$WORKSHOP_TRACK"
+          WORKSHOP_REF_URL: ${{ inputs.ref_url || '' }}
+        run: npm run newsroom:workshop -- --topic "$WORKSHOP_TOPIC" --track "$WORKSHOP_TRACK" --ref-url "$WORKSHOP_REF_URL"

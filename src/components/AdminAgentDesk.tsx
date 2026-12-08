@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
+  BookOpen,
   Bot,
   CheckCircle2,
   Compass,
   Cpu,
+  Edit3,
+  ExternalLink,
   FileText,
+  Link2,
   Loader2,
   RefreshCw,
   Save,
@@ -16,14 +20,16 @@ import {
 } from "lucide-react";
 import { slugifyTr } from "@/lib/slugify";
 import { AdminPipelinePanel } from "@/components/AdminPipelinePanel";
+import type { WorkshopTrack } from "@/types/content";
 
 interface AdminAgentDeskProps {
   geminiConfigured: boolean;
   onSaved: () => Promise<void>;
   onToast: (kind: "ok" | "err", text: string) => void;
+  onEditArticleById?: (articleId: string) => void;
 }
 
-type AgentMode = "article" | "tool";
+type AgentMode = "article" | "tool" | "workshop";
 type SectionOption = "auto" | "nabiz" | "atolye";
 type AudienceOption = "auto" | "herkes" | "genc" | "teknik";
 
@@ -66,6 +72,24 @@ interface GeneratedTool {
   usedModel: string;
 }
 
+interface GeneratedWorkshopCard {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  track: WorkshopTrack;
+  status: "draft" | "published";
+  difficulty: string;
+  duration: string;
+  toolsNeeded: string[];
+  coverImage: string;
+  writerModel: string;
+  coverModel: string;
+  refUrl?: string;
+  topicRationale?: string;
+  previewUrl: string;
+}
+
 const CUSTOM_MODEL_SENTINEL = "__custom__";
 const DEFAULT_MANUAL_MODEL = "gemini-3.5-flash-lite";
 const FALLBACK_MANUAL_MODELS: LiveModelOption[] = [
@@ -94,6 +118,7 @@ export function AdminAgentDesk({
   geminiConfigured,
   onSaved,
   onToast,
+  onEditArticleById,
 }: AdminAgentDeskProps) {
   const [mode, setMode] = useState<AgentMode>("article");
 
@@ -113,6 +138,12 @@ export function AdminAgentDesk({
   // Araç üretimi girdisi
   const [toolNameOrUrl, setToolNameOrUrl] = useState("");
 
+  // Atölye üretimi girdileri (Hikaye Promptu + İlham Linki + Kulvar + Yayın Durumu)
+  const [workshopTopic, setWorkshopTopic] = useState("");
+  const [workshopRefUrl, setWorkshopRefUrl] = useState("");
+  const [workshopTrack, setWorkshopTrack] = useState<WorkshopTrack>("Günlük Hayat");
+  const [workshopPublishMode, setWorkshopPublishMode] = useState<"draft" | "published">("draft");
+
   // Üretim & Kayıt durumları
   const [generating, setGenerating] = useState(false);
   const [savingStatus, setSavingStatus] = useState<"draft" | "published" | null>(null);
@@ -122,6 +153,7 @@ export function AdminAgentDesk({
   // Düzenlenebilir önizleme state'leri
   const [articleDraft, setArticleDraft] = useState<GeneratedArticle | null>(null);
   const [toolDraft, setToolDraft] = useState<GeneratedTool | null>(null);
+  const [workshopResult, setWorkshopResult] = useState<GeneratedWorkshopCard | null>(null);
 
   const loadLiveModels = useCallback(
     async (forceRefresh = false) => {
@@ -188,7 +220,11 @@ export function AdminAgentDesk({
       : modelSelection;
 
   const activeUsedModel =
-    mode === "article" ? articleDraft?.usedModel : toolDraft?.usedModel;
+    mode === "article"
+      ? articleDraft?.usedModel
+      : mode === "tool"
+        ? toolDraft?.usedModel
+        : workshopResult?.writerModel;
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -202,10 +238,62 @@ export function AdminAgentDesk({
       setError("Lütfen bir araç adı veya URL girin.");
       return;
     }
+    if (
+      mode === "workshop" &&
+      workshopRefUrl.trim() &&
+      !/^https?:\/\/[^\s]+$/i.test(workshopRefUrl.trim())
+    ) {
+      setError("Örnek / İlham Linki geçerli bir http:// veya https:// URL'si olmalıdır.");
+      return;
+    }
 
     setGenerating(true);
     setError(null);
     setLastSavedNote(null);
+
+    if (mode === "workshop") {
+      try {
+        const res = await fetch("/api/admin/workshop/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: workshopTopic.trim() || "auto",
+            refUrl: workshopRefUrl.trim(),
+            track: workshopTrack,
+            publishMode: workshopPublishMode,
+          }),
+        });
+
+        const json = (await res.json()) as {
+          ok?: boolean;
+          workshop?: GeneratedWorkshopCard;
+          error?: string;
+        };
+
+        if (!res.ok || !json.ok || !json.workshop) {
+          const msg = json.error ?? "Atölye rehberi üretilemedi. Lütfen tekrar deneyin.";
+          setError(msg);
+          onToast("err", msg);
+          return;
+        }
+
+        setWorkshopResult(json.workshop);
+        const statusMsg =
+          json.workshop.status === "published"
+            ? `"${json.workshop.title}" doğrudan Atölye'de yayınlandı!`
+            : `"${json.workshop.title}" İpek kapağıyla taslak olarak kaydedildi.`;
+        setLastSavedNote(statusMsg);
+        onToast("ok", statusMsg);
+        await onSaved();
+      } catch {
+        const msg = "Atölye üretilirken ağ hatası oluştu.";
+        setError(msg);
+        onToast("err", msg);
+      } finally {
+        setGenerating(false);
+      }
+      return;
+    }
 
     try {
       const res = await fetch("/api/admin/agent/generate", {
@@ -408,7 +496,7 @@ export function AdminAgentDesk({
       {/* Üst Alt-Mod Seçici + Canlı Model Seçici Şeridi */}
       <div className="flex flex-col gap-3 border-b border-[var(--grid-line)] px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
         <div
-          className="inline-grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 self-start"
+          className="inline-grid grid-cols-1 sm:grid-cols-3 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1 self-start"
           role="tablist"
         >
           <button
@@ -427,7 +515,7 @@ export function AdminAgentDesk({
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
-            <span>Yazı Üret (Nabız / Atölye)</span>
+            <span>Yazı Üret</span>
           </button>
 
           <button
@@ -446,7 +534,26 @@ export function AdminAgentDesk({
             }`}
           >
             <Compass className="h-3.5 w-3.5" />
-            <span>Araç Kartı Üret (Dizin)</span>
+            <span>Araç Kartı Üret</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "workshop"}
+            onClick={() => {
+              setMode("workshop");
+              setError(null);
+              setLastSavedNote(null);
+            }}
+            className={`inline-flex items-center gap-2 px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              mode === "workshop"
+                ? "bg-[var(--accent)] text-white"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Atölye Üret</span>
           </button>
         </div>
 
@@ -550,7 +657,11 @@ export function AdminAgentDesk({
             <div className="flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
               <Bot className="h-4 w-4" />
               <span>
-                {mode === "article" ? "01 / Editoryal Yazı Brifingi" : "01 / Dizin Araç Brifingi"}
+                {mode === "article"
+                  ? "01 / Editoryal Yazı Brifingi"
+                  : mode === "tool"
+                    ? "01 / Dizin Araç Brifingi"
+                    : "01 / Hikayeli Atölye Stüdyosu"}
               </span>
             </div>
             <span className="font-mono text-[9.5px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -631,7 +742,7 @@ export function AdminAgentDesk({
                 />
               </div>
             </>
-          ) : (
+          ) : mode === "tool" ? (
             <div>
               <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                 Araç Adı veya Resmi URL *
@@ -650,6 +761,98 @@ export function AdminAgentDesk({
                 Türkçe puanı (1–10) ve slug üretir.
               </p>
             </div>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  Konu / Hikaye Promptu (Boş bırakılırsa otomatik seçilir)
+                </label>
+                <textarea
+                  rows={5}
+                  disabled={generating}
+                  value={workshopTopic}
+                  onChange={(e) => setWorkshopTopic(e.target.value)}
+                  placeholder="Örn: Eski aile fotoğrafları ve ses kayıtlarından yerel AI modelleriyle interaktif aile arşivi kurmak..."
+                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm leading-relaxed focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                  <Link2 className="h-3 w-3 text-[var(--accent)]" />
+                  <span>Örnek / İlham Linki (Opsiyonel URL)</span>
+                </label>
+                <input
+                  type="url"
+                  disabled={generating}
+                  value={workshopRefUrl}
+                  onChange={(e) => setWorkshopRefUrl(e.target.value)}
+                  placeholder="https://github.com/... veya ilham alınan proje/yazı linki"
+                  className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  Link verildiğinde Kerem sayfayı tarar ve Atölye Hafızası ile birleştirerek özgün
+                  5 aşamalı Türkçe rehbere dönüştürür.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                    Atölye Kulvarı
+                  </label>
+                  <div className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
+                    {(["Günlük Hayat", "Üretim Masası"] as WorkshopTrack[]).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        disabled={generating}
+                        onClick={() => setWorkshopTrack(opt)}
+                        className={`py-1.5 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                          workshopTrack === opt
+                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
+                    Kayıt Modu
+                  </label>
+                  <div className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => setWorkshopPublishMode("draft")}
+                      className={`py-1.5 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                        workshopPublishMode === "draft"
+                          ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Taslak
+                    </button>
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => setWorkshopPublishMode("published")}
+                      className={`py-1.5 font-mono text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                        workshopPublishMode === "published"
+                          ? "bg-emerald-600 text-white"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Direkt Yayın
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           <button
@@ -660,12 +863,20 @@ export function AdminAgentDesk({
             {generating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Ajan Üretiyor...</span>
+                <span>
+                  {mode === "workshop"
+                    ? "Atölye + İpek Kapağı Üretiliyor..."
+                    : "Ajan Üretiyor..."}
+                </span>
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4" />
-                <span>Ajanı Çalıştır</span>
+                <span>
+                  {mode === "workshop"
+                    ? "Hikayeli Atölye + Kapak Üret"
+                    : "Ajanı Çalıştır"}
+                </span>
               </>
             )}
           </button>
@@ -951,7 +1162,8 @@ export function AdminAgentDesk({
                 </p>
               </div>
             )
-          ) : toolDraft ? (
+          ) : mode === "tool" ? (
+            toolDraft ? (
             <div className="mt-5 space-y-4 animate-content-fade">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
@@ -1100,6 +1312,114 @@ export function AdminAgentDesk({
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
                 Soldan bir araç adı veya URL girip <strong>Ajanı Çalıştır</strong> butonuna
                 basın.
+              </p>
+            </div>
+          )
+          ) : workshopResult ? (
+            <div className="mt-5 space-y-5 animate-content-fade">
+              <div className="overflow-hidden border border-[var(--grid-line)] bg-[var(--bg-canvas)]">
+                <div className="relative aspect-video w-full bg-[#070709]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={workshopResult.coverImage}
+                    alt={workshopResult.title}
+                    className="h-full w-full object-cover"
+                  />
+                  <span
+                    className={`absolute left-3 top-3 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider ${
+                      workshopResult.status === "published"
+                        ? "bg-emerald-600 text-white"
+                        : "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                    }`}
+                  >
+                    {workshopResult.status === "published" ? "YAYINDA" : "TASLAK KAYDEDİLDİ"}
+                  </span>
+                </div>
+
+                <div className="p-5 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <span className="border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 font-semibold text-[var(--accent)]">
+                      {workshopResult.track}
+                    </span>
+                    <span>•</span>
+                    <span>{workshopResult.difficulty}</span>
+                    <span>•</span>
+                    <span>{workshopResult.duration}</span>
+                  </div>
+
+                  <h3 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+                    {workshopResult.title}
+                  </h3>
+                  <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                    {workshopResult.subtitle}
+                  </p>
+
+                  {workshopResult.toolsNeeded.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {workshopResult.toolsNeeded.map((tool) => (
+                        <span
+                          key={tool}
+                          className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                        >
+                          {tool}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="border-t border-[var(--grid-line)] pt-3 font-mono text-[10.5px] text-[var(--text-muted)] space-y-1">
+                    <div>
+                      Yazar Modeli: <span className="text-[var(--text-primary)]">{workshopResult.writerModel}</span> • Kapak: <span className="text-[var(--text-primary)]">{workshopResult.coverModel}</span>
+                    </div>
+                    <div>
+                      Slug: <span className="text-[var(--text-primary)]">{workshopResult.slug}</span>
+                    </div>
+                    {workshopResult.refUrl && (
+                      <div className="truncate">
+                        İlham Linki: <span className="text-[var(--text-primary)]">{workshopResult.refUrl}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                {onEditArticleById && (
+                  <button
+                    type="button"
+                    onClick={() => onEditArticleById(workshopResult.id)}
+                    className="inline-flex items-center gap-2 rounded-[2px] border border-[var(--text-primary)] bg-[var(--bg-canvas)] px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span>Yazıyı Düzenle</span>
+                  </button>
+                )}
+
+                <a
+                  href={workshopResult.previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-[2px] bg-[var(--accent)] px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-white hover:bg-[var(--accent-hover)] transition-colors"
+                >
+                  <span>
+                    {workshopResult.status === "published"
+                      ? "Canlı Rehberi Aç"
+                      : "Rehber Önizleme Linki"}
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+          ) : (
+            <div className="py-20 text-center">
+              <BookOpen className="mx-auto h-6 w-6 text-[var(--accent)]" />
+              <p className="mt-3 font-display text-base font-bold">
+                Hikayeli Atölye Stüdyosu Hazır
+              </p>
+              <p className="mt-1.5 mx-auto max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                Soldan bir hikaye fikri yazın, opsiyonel ilham linki ekleyin veya boş bırakıp
+                otomatik seçtirerek <strong>Claude Sonnet 5.5 + İpek</strong> ile eksiksiz
+                Atölye rehberi üretin.
               </p>
             </div>
           )}

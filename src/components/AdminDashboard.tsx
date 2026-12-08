@@ -37,6 +37,7 @@ interface AdminDashboardProps {
   supabaseAdminConfigured: boolean;
   geminiConfigured: boolean;
   openrouterConfigured: boolean;
+  deepseekConfigured?: boolean;
 }
 
 type AdminTab =
@@ -185,6 +186,7 @@ export function AdminDashboard({
   supabaseAdminConfigured,
   geminiConfigured,
   openrouterConfigured,
+  deepseekConfigured = false,
 }: AdminDashboardProps) {
   const [authenticated, setAuthenticated] = useState(initialAuthenticated);
   const [password, setPassword] = useState("");
@@ -265,11 +267,12 @@ export function AdminDashboard({
   const loadAllData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [artRes, toolRes, subRes, xRes] = await Promise.all([
+      const [artRes, toolRes, subRes, xRes, agentsRes] = await Promise.all([
         fetch("/api/admin/articles", { cache: "no-store" }),
         fetch("/api/admin/tools", { cache: "no-store" }),
         fetch("/api/admin/subscribers", { cache: "no-store" }),
         fetch("/api/admin/x", { cache: "no-store" }),
+        fetch("/api/admin/agents", { cache: "no-store" }),
       ]);
 
       if (artRes.status === 401 || toolRes.status === 401 || subRes.status === 401) {
@@ -277,11 +280,12 @@ export function AdminDashboard({
         return;
       }
 
-      const [artJson, toolJson, subJson, xJson] = await Promise.all([
+      const [artJson, toolJson, subJson, xJson, agentsJson] = await Promise.all([
         artRes.json(),
         toolRes.json(),
         subRes.json(),
         xRes.json().catch(() => null),
+        agentsRes.json().catch(() => null),
       ]);
 
       if (artRes.ok) setArticles(artJson.articles ?? []);
@@ -292,6 +296,9 @@ export function AdminDashboard({
       }
       if (xRes.ok && xJson) {
         setXStatus(xJson as XAutomationStatusState);
+      }
+      if (agentsRes.ok && Array.isArray(agentsJson?.agents)) {
+        setRosterCount(agentsJson.agents.length);
       }
 
       if (!artRes.ok && artJson.error) showToast("err", artJson.error);
@@ -1010,7 +1017,7 @@ export function AdminDashboard({
               {
                 id: "roster",
                 label: "Ajan Kadrosu",
-                badge: rosterCount !== null ? String(rosterCount) : "9",
+                badge: rosterCount !== null ? String(rosterCount) : "12",
                 icon: Bot,
                 accentBadge: true,
               },
@@ -2310,6 +2317,13 @@ export function AdminDashboard({
           geminiConfigured={geminiConfigured}
           onSaved={loadAllData}
           onToast={showToast}
+          onEditArticleById={(articleId) => {
+            const match = articles.find((a) => a.id === articleId);
+            setActiveTab("articles");
+            if (match) {
+              openEditArticleForm(match);
+            }
+          }}
         />
       )}
 
@@ -2320,6 +2334,7 @@ export function AdminDashboard({
         <AdminAgentsRoster
           geminiConfigured={geminiConfigured}
           openrouterConfigured={openrouterConfigured}
+          deepseekConfigured={deepseekConfigured}
           onToast={showToast}
           onCountChange={setRosterCount}
         />

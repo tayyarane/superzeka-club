@@ -53,8 +53,16 @@ function normalizeForOverlap(text: string): string {
     .trim();
 }
 
+function cleanNoEllipsis(text: string): string {
+  return text
+    .replace(/\u2026/g, "")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function isDuplicateOfDetail(detail: string, promptPreview?: string): boolean {
-  if (!promptPreview || promptPreview.trim().length < 14) return true;
+  if (!promptPreview || promptPreview.trim().length < 24) return true;
   const a = normalizeForOverlap(detail);
   const b = normalizeForOverlap(promptPreview);
   if (!a || !b) return true;
@@ -68,7 +76,7 @@ function isDuplicateOfDetail(detail: string, promptPreview?: string): boolean {
   for (const w of wordsB) {
     if (wordsA.has(w)) overlap += 1;
   }
-  return overlap / wordsB.length >= 0.65;
+  return overlap / wordsB.length >= 0.6;
 }
 
 const SceneProgressHeader: React.FC<{
@@ -302,7 +310,7 @@ const HookScene: React.FC<{
             opacity: titleIn,
           }}
         >
-          {headline}
+          {cleanNoEllipsis(headline)}
         </h1>
 
         <div
@@ -328,7 +336,7 @@ const HookScene: React.FC<{
             opacity: subIn,
           }}
         >
-          {subline}
+          {cleanNoEllipsis(subline)}
         </p>
 
         <div
@@ -376,8 +384,10 @@ const StepScene: React.FC<{
   );
 
   const showPromptBox =
-    step.cardKind !== "workflow" && !isDuplicateOfDetail(step.detail, step.promptPreview);
-  const promptText = (step.promptPreview ?? "").trim();
+    step.cardKind === "prompt" && !isDuplicateOfDetail(step.detail, step.promptPreview);
+  const promptText = cleanNoEllipsis(step.promptPreview ?? "");
+  const cleanStepTitle = cleanNoEllipsis(step.title);
+  const cleanStepDetail = cleanNoEllipsis(step.detail);
 
   // Canlı daktilo efekti + yanıp sönen turuncu imleç
   const revealChars = Math.floor(
@@ -436,7 +446,7 @@ const StepScene: React.FC<{
               color: COLORS.ink,
             }}
           >
-            {step.title}
+            {cleanStepTitle}
           </h2>
           <p
             style={{
@@ -448,7 +458,7 @@ const StepScene: React.FC<{
               color: "#2F2D28",
             }}
           >
-            {step.detail}
+            {cleanStepDetail}
           </p>
         </div>
 

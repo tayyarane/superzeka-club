@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
+import { getEnv } from "@/lib/env";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
   DEFAULT_FALLBACK_MODEL,
@@ -132,7 +133,20 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ agents });
+    const [geminiKey, openrouterKey, deepseekKey] = await Promise.all([
+      getEnv("GEMINI_API_KEY"),
+      getEnv("OPENROUTER_API_KEY"),
+      getEnv("DEEPSEEK_API_KEY"),
+    ]);
+
+    return NextResponse.json({
+      agents,
+      providers: {
+        gemini: Boolean(geminiKey),
+        openrouter: Boolean(openrouterKey),
+        deepseek: Boolean(deepseekKey),
+      },
+    });
   } catch (err) {
     console.error("[/api/admin/agents GET] Beklenmeyen hata:", err);
     return NextResponse.json(
