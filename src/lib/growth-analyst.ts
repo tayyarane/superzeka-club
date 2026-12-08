@@ -152,17 +152,13 @@ export async function runBoraGrowthBrief(
 
   const priorityLine =
     underrepresentedDesks48h.length > 0
-      ? `ÖNCELİKLİ BOŞ MASALAR (son 48 saatte 0 haber): ${underrepresentedDesks48h
+      ? `POZİTİF DİKKAT — BOŞ KALAN MASALAR (son 48 saatte 0 haber): ${underrepresentedDesks48h
           .map((k) => `${BEAT_DESCRIPTORS[k].deskLabel} (${BEAT_DESCRIPTORS[k].defaultReporterName})`)
-          .join(", ")}. Bu masalara uygun güçlü (7.5+) haber kümelerine öncelik ver.`
-      : "Son 48 saatte tüm 6 masadan en az 1 haber üretildi; dengeli dağılımı koru.";
+          .join(", ")}. Bu masalarda gözden kaçabilecek kaliteli (7.5+) haberleri özellikle incele.`
+      : "Son 48 saatte tüm 6 masadan en az 1 haber üretildi; güçlü tüm gündemleri değerlendir.";
 
-  const dominanceLine =
-    dominantDesks48h.length > 0
-      ? `DOYMUŞ/DOMİNANT MASALAR (yığılmayı önle): ${dominantDesks48h
-          .map((k) => BEAT_DESCRIPTORS[k].deskLabel)
-          .join(", ")}. Bu masalardan ancak olağanüstü (8.5+) gündem varsa yeni haber seç.`
-      : "";
+  const newsValueSupremacyNote =
+    "BORA & KAAN SÖZLEŞMESİ: Haber değeri mutlak üstündür — bu brifing hiçbir masayı ASLA frenlemez. Aynı gün tek masadan 5 adet 7.5+ kırılma haberi çıkarsa 5'i de seçilir; bu rapor yalnızca boş masalarda gözden kaçabilecek kaliteli haberlere pozitif dikkat çeker.";
 
   const topLine =
     topPerformingTopics.length > 0
@@ -172,10 +168,10 @@ export async function runBoraGrowthBrief(
       : "";
 
   const briefTextForKaan = [
-    `[BORA — 6 MASA DENGE & BÜYÜME BRİFİNGİ (Son 7 Gün: ${totalArticles7d} dosya, ${totalViews7d} okunma)]`,
+    `[BORA — 6 MASA ANALİTİK & POZİTİF DİKKAT BRİFİNGİ (Son 7 Gün: ${totalArticles7d} dosya, ${totalViews7d} okunma)]`,
     statsLines,
     priorityLine,
-    dominanceLine,
+    newsValueSupremacyNote,
     topLine,
   ]
     .filter(Boolean)

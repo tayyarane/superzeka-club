@@ -75,9 +75,9 @@ export async function GET() {
       const rawModelId = String(raw.primary_model ?? raw.model_id ?? "").trim();
       const rawProvider = String(raw.provider ?? "").trim().toLowerCase();
 
-      let provider: "gemini" | "openrouter" | "cloudflare";
+      let provider: "gemini" | "openrouter" | "deepseek" | "cloudflare";
       if (isIpek) {
-        // İpek için birincil Google Direct (`gemini-2.5-flash-image`), yedek OpenRouter (`google/gemini-2.5-flash-image`)
+        // İpek için birincil Google Direct (`gemini-3.1-flash-lite-image`), yedek OpenRouter (`google/gemini-2.5-flash-image`)
         provider =
           rawProvider === "openrouter" &&
           rawModelId.includes("/") &&
@@ -89,11 +89,13 @@ export async function GET() {
               : "gemini";
       } else {
         provider =
-          rawProvider === "openrouter"
-            ? "openrouter"
-            : rawProvider === "cloudflare"
-              ? "cloudflare"
-              : "gemini";
+          rawProvider === "deepseek"
+            ? "deepseek"
+            : rawProvider === "openrouter"
+              ? "openrouter"
+              : rawProvider === "cloudflare"
+                ? "cloudflare"
+                : "gemini";
       }
 
       const modelId = isIpek
@@ -103,7 +105,7 @@ export async function GET() {
             ? rawModelId
             : rawModelId && !rawModelId.startsWith("@cf/") && !rawModelId.includes("/")
               ? rawModelId
-              : "gemini-2.5-flash-image"
+              : "gemini-3.1-flash-lite-image"
         : rawModelId || DEFAULT_PRIMARY_MODEL;
 
       const rawFallback = String(

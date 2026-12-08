@@ -33,7 +33,7 @@ export interface AgentItem {
   role: string;
   desk: string;
   avatar_url?: string;
-  provider: "gemini" | "openrouter" | "cloudflare";
+  provider: "gemini" | "openrouter" | "deepseek" | "cloudflare";
   model_id: string;
   fallback_model_id: string;
   system_prompt: string;
@@ -54,16 +54,21 @@ interface AdminAgentsRosterProps {
   onCountChange?: (count: number) => void;
 }
 
+const DEEPSEEK_DIRECT_MODELS = [
+  { id: "deepseek-flash", label: "DeepSeek Direct • DeepSeek Flash (Hızlı / Ekonomik)" },
+  { id: "deepseek-v4-pro", label: "DeepSeek Direct • DeepSeek V4 Pro (Yazar Yedeği)" },
+  { id: "deepseek-chat", label: "DeepSeek Direct • DeepSeek Chat" },
+  { id: "deepseek-reasoner", label: "DeepSeek Direct • DeepSeek Reasoner" },
+] as const;
+
 const OPENROUTER_POPULAR_MODELS = [
-  { id: "anthropic/claude-sonnet-5", label: "Anthropic • Claude Sonnet 5" },
+  { id: "anthropic/claude-sonnet-5.5", label: "Anthropic • Claude Sonnet 5.5 (Yazarlar & Ece)" },
+  { id: "openai/gpt-6-luna", label: "OpenAI • GPT-6 Luna (Arda Denetçi)" },
+  { id: "openai/gpt-4o", label: "OpenAI • GPT-4o" },
+  { id: "openai/gpt-4o-mini", label: "OpenAI • GPT-4o Mini" },
   { id: "anthropic/claude-3.7-sonnet", label: "Anthropic • Claude 3.7 Sonnet" },
-  { id: "openai/gpt-4.1", label: "OpenAI • GPT-4.1" },
-  { id: "openai/gpt-4.1-mini", label: "OpenAI • GPT-4.1 Mini" },
-  { id: "openai/o4-mini", label: "OpenAI • o4-mini" },
-  { id: "deepseek/deepseek-r1", label: "DeepSeek • R1 (Muhakeme)" },
-  { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek • V3" },
-  { id: "google/gemini-2.5-pro", label: "Google • Gemini 2.5 Pro" },
-  { id: "google/gemini-2.5-flash", label: "Google • Gemini 2.5 Flash" },
+  { id: "deepseek/deepseek-r1", label: "DeepSeek • R1 (OpenRouter)" },
+  { id: "google/gemini-3.8-flash", label: "Google • Gemini 3.8 Flash" },
   { id: "meta-llama/llama-4-maverick", label: "Meta • Llama 4 Maverick" },
   { id: "x-ai/grok-3", label: "xAI • Grok 3" },
   { id: "perplexity/sonar-pro", label: "Perplexity • Sonar Pro" },
@@ -172,7 +177,7 @@ export function AdminAgentsRoster({
     Record<
       string,
       {
-        provider: "gemini" | "openrouter" | "cloudflare";
+        provider: "gemini" | "openrouter" | "deepseek" | "cloudflare";
         model_id: string;
         useCustomModel: boolean;
         fallback_model_id: string;
@@ -194,12 +199,14 @@ export function AdminAgentsRoster({
         const knownList =
           a.provider === "cloudflare"
             ? CLOUDFLARE_IMAGE_MODELS.map((m) => m.id as string)
-            : a.provider === "openrouter"
-              ? (isImageAgent
-                  ? OPENROUTER_IMAGE_MODELS
-                  : OPENROUTER_POPULAR_MODELS
-                ).map((m) => m.id as string)
-              : liveGem.map((m) => m.id);
+            : a.provider === "deepseek"
+              ? DEEPSEEK_DIRECT_MODELS.map((m) => m.id as string)
+              : a.provider === "openrouter"
+                ? (isImageAgent
+                    ? OPENROUTER_IMAGE_MODELS
+                    : OPENROUTER_POPULAR_MODELS
+                  ).map((m) => m.id as string)
+                : liveGem.map((m) => m.id);
         const isKnown = a.model_id ? knownList.includes(a.model_id) : true;
         next[a.id] = {
           provider: a.provider,
@@ -802,22 +809,27 @@ export function AdminAgentsRoster({
                     id: m.id as string,
                     label: `🎨 ${m.label}`,
                   }))
-                : draft.provider === "openrouter"
-                  ? [
-                      ...(isImageAgent
-                        ? OPENROUTER_IMAGE_MODELS.map((m) => ({
-                            id: m.id as string,
-                            label: `🎨 ${m.label}`,
-                          }))
-                        : []),
-                      ...(isImageAgent
-                        ? []
-                        : OPENROUTER_POPULAR_MODELS.map((m) => ({
-                            id: m.id as string,
-                            label: m.label,
-                          }))),
-                    ]
-                  : geminiModels.map((m) => ({ id: m.id, label: m.id }));
+                : draft.provider === "deepseek"
+                  ? DEEPSEEK_DIRECT_MODELS.map((m) => ({
+                      id: m.id as string,
+                      label: m.label,
+                    }))
+                  : draft.provider === "openrouter"
+                    ? [
+                        ...(isImageAgent
+                          ? OPENROUTER_IMAGE_MODELS.map((m) => ({
+                              id: m.id as string,
+                              label: `🎨 ${m.label}`,
+                            }))
+                          : []),
+                        ...(isImageAgent
+                          ? []
+                          : OPENROUTER_POPULAR_MODELS.map((m) => ({
+                              id: m.id as string,
+                              label: m.label,
+                            }))),
+                      ]
+                    : geminiModels.map((m) => ({ id: m.id, label: m.id }));
 
             return (
               <article
@@ -902,12 +914,36 @@ export function AdminAgentsRoster({
                     </div>
                   </div>
 
-                  {/* Sağlayıcı Seçici: İpek için Cloudflare Workers AI | OpenRouter; diğerleri için Gemini Direct | OpenRouter */}
+                  {/* Sağlayıcı Seçici: İpek için Gemini Direct | Cloudflare AI | OpenRouter; diğerleri için Gemini Direct | DeepSeek Direct | OpenRouter */}
                   <div>
                     <label className="block font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
                       Model Sağlayıcısı
                     </label>
-                    <div className="grid grid-cols-2 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
+                    <div className="grid grid-cols-3 border border-[var(--grid-line)] bg-[var(--bg-surface)] p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDefault = isImageAgent
+                            ? "gemini-3.1-flash-lite-image"
+                            : (geminiModels[0]?.id ?? "gemini-3.8-flash");
+                          updateDraft(agent.id, {
+                            provider: "gemini",
+                            model_id:
+                              draft.model_id.includes("/") || draft.model_id.startsWith("deepseek-")
+                                ? nextDefault
+                                : draft.model_id || nextDefault,
+                            useCustomModel: false,
+                          });
+                        }}
+                        className={`py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          draft.provider === "gemini"
+                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        Gemini Direct
+                      </button>
+
                       {isImageAgent ? (
                         <button
                           type="button"
@@ -920,36 +956,38 @@ export function AdminAgentsRoster({
                               useCustomModel: false,
                             });
                           }}
-                          className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          className={`py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                             draft.provider === "cloudflare"
                               ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
-                          Cloudflare Workers AI
+                          Cloudflare AI
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={() => {
-                            const nextDefault = geminiModels[0]?.id ?? "";
+                            const nextDefault = DEEPSEEK_DIRECT_MODELS[0].id;
+                            const keepCurrent =
+                              draft.model_id.startsWith("deepseek-") &&
+                              !draft.model_id.includes("/");
                             updateDraft(agent.id, {
-                              provider: "gemini",
-                              model_id: draft.model_id.includes("/")
-                                ? nextDefault
-                                : draft.model_id || nextDefault,
+                              provider: "deepseek",
+                              model_id: keepCurrent ? draft.model_id : nextDefault,
                               useCustomModel: false,
                             });
                           }}
-                          className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                            draft.provider === "gemini"
+                          className={`py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                            draft.provider === "deepseek"
                               ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
-                          Gemini Direct
+                          DeepSeek Direct
                         </button>
                       )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -967,7 +1005,7 @@ export function AdminAgentsRoster({
                             useCustomModel: false,
                           });
                         }}
-                        className={`py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                        className={`py-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                           draft.provider === "openrouter"
                             ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

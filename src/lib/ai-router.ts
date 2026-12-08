@@ -2,24 +2,24 @@ import type { ZodType } from "zod";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getEnv } from "@/lib/env";
 
-export type AiProvider = "gemini" | "openrouter";
+export type AiProvider = "gemini" | "openrouter" | "deepseek";
 export type AiTaskTier = "fast" | "reasoning" | "writer";
 
 // ----------------------------------------------------------------------------
-// Görev Bazlı Sağlayıcı Matrisi — Tüm model slug'ları DB `agents` ve env ile senkron çalışır.
-// NOT: `openrouter/free` ve var olmayan `gemini-3.5-*` slug'ları kesinlikle kullanılmaz.
+// 3 Sağlayıcılı Çapraz-Aile Görev Matrisi (OpenRouter + DeepSeek Direct + Gemini Direct)
+// Tüm model slug'ları DB `agents` ve env ile senkron çalışır.
 // ----------------------------------------------------------------------------
-export const DEFAULT_FAST_PRIMARY = "gemini-2.5-flash";
-export const DEFAULT_FAST_FALLBACK_1 = "openai/gpt-4o-mini";
-export const DEFAULT_FAST_FALLBACK_2 = "deepseek/deepseek-chat";
+export const DEFAULT_FAST_PRIMARY = "deepseek-flash";
+export const DEFAULT_FAST_FALLBACK_1 = "gemini-3.8-flash";
+export const DEFAULT_FAST_FALLBACK_2 = "openai/gpt-4o-mini";
 
-export const DEFAULT_REASONING_PRIMARY = "openai/gpt-4o";
-export const DEFAULT_REASONING_FALLBACK_1 = "gemini-2.5-flash";
-export const DEFAULT_REASONING_FALLBACK_2 = "anthropic/claude-sonnet-5";
+export const DEFAULT_REASONING_PRIMARY = "openai/gpt-6-luna";
+export const DEFAULT_REASONING_FALLBACK_1 = "deepseek-flash";
+export const DEFAULT_REASONING_FALLBACK_2 = "openai/gpt-4o";
 
-export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-5";
-export const DEFAULT_WRITER_FALLBACK_1 = "openai/gpt-4o";
-export const DEFAULT_WRITER_FALLBACK_2 = "gemini-2.5-flash";
+export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-5.5";
+export const DEFAULT_WRITER_FALLBACK_1 = "deepseek-v4-pro";
+export const DEFAULT_WRITER_FALLBACK_2 = "openai/gpt-4o";
 
 export const FAST_TIMEOUT_MS = 60_000; // 60 sn
 export const REASONING_TIMEOUT_MS = 90_000; // 90 sn
@@ -39,6 +39,8 @@ export interface RunTaskLLMOptions<T = unknown> {
   responseSchema?: Record<string, unknown>;
   schema?: ZodType<T>;
   fallbackSystemPrompt?: string;
+  /** İsteğe bağlı model zinciri önceliği (örn. kırmızı risk ikinci doğrulaması) */
+  overrideModels?: string[];
 }
 
 export interface RunTaskLLMResult<T = unknown> {
@@ -155,12 +157,15 @@ export function cleanJsonPayload(raw: string): string {
 }
 
 export function inferProviderForModel(model: string): AiProvider {
-  return model.includes("/") ? "openrouter" : "gemini";
+  const clean = model.trim().toLowerCase();
+  if (clean.includes("/")) return "openrouter";
+  if (clean.startsWith("deepseek-")) return "deepseek";
+  return "gemini";
 }
 
 /**
- * Var olmayan `gemini-3.5-*` veya yasaklı `openrouter/free` kayıtlarını geçerli kararlı
- * modellere dönüştürür; geçerli OpenRouter / Gemini model ID'lerini korur.
+ * Emekli olmuş model kayıtlarını güncel aktif 3.x / 5.5 sürümlerine yükseltir;
+ * geçerli DeepSeek Direct, OpenRouter ve Gemini 3.x model ID'lerini korur.
  */
 export function upgradeDeprecatedGeminiModel(
   model: string,
@@ -172,14 +177,14 @@ export function upgradeDeprecatedGeminiModel(
   if (lower === "openrouter/free" || lower.startsWith("@cf/") || lower.startsWith("@hf/")) {
     return "";
   }
-  if (lower === "anthropic/claude-sonnet-4") {
-    return "anthropic/claude-sonnet-5";
+  if (lower === "anthropic/claude-sonnet-4" || lower === "anthropic/claude-sonnet-5") {
+    return "anthropic/claude-sonnet-5.5";
   }
-  if (lower.startsWith("gemini-3.5-")) {
-    return role === "primary" ? "gemini-2.5-flash" : "gemini-2.0-flash";
+  if (lower === "gemini-2.5-flash" || lower === "gemini-2.5-flash-lite") {
+    return role === "primary" ? "gemini-3.8-flash" : "gemini-3.6-flash";
   }
-  if (lower === "gemini-2.5-flash-lite") {
-    return "gemini-2.5-flash";
+  if (lower === "gemini-2.0-flash") {
+    return "gemini-3.6-flash";
   }
   return trimmed;
 }
@@ -359,14 +364,16 @@ async function callOpenRouterWithAbort(params: {
         ? `${params.userPrompt}\n\n[KESİN JSON ÇIKTI KURALI]: Yanıtına doğrudan '{' karakteri ile başla, markdown code fence (\`\`\`) veya ön/son açıklama yazma; tüm string içindeki satır sonlarını \\n olarak kaçışla.`
         : params.userPrompt;
 
-    const sendRequest = async (includeResponseFormat: boolean) => {
+    const sendRequest = async (includeResponseFormat: boolean, includeReasoning: boolean) => {
       const requestBody: Record<string, unknown> = {
         model: params.model,
         temperature: params.temperature,
         max_tokens: params.maxOutputTokens,
         ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
-        // Anthropic adaptive thinking tokenlarının JSON bütçesini yemesini önle
-        ...(isAnthropic ? { reasoning: { effort: "low", exclude: true } } : {}),
+        // Anthropic Claude Sonnet 5.5 adaptive thinking tokenlarının JSON bütçesini yemesini önle
+        ...(isAnthropic && includeReasoning
+          ? { reasoning: { effort: "low", exclude: true } }
+          : {}),
         messages: [
           { role: "system", content: params.systemPrompt },
           { role: "user", content: effectiveUserPrompt },
@@ -389,14 +396,20 @@ async function callOpenRouterWithAbort(params: {
       return { res, payload };
     };
 
-    // Anthropic Sonnet 5 dahil jsonMode açıkken `response_format: { type: "json_object" }` gönder;
-    // HTTP 400 dönerse `response_format` olmadan tek retry yap.
-    let { res, payload } = await sendRequest(params.jsonMode);
+    // Anthropic Sonnet 5.5 dahil jsonMode açıkken `response_format: { type: "json_object" }` + `reasoning` gönder;
+    // HTTP 400 dönerse önce `response_format` olmadan, yine 400 dönerse `reasoning` olmadan temiz retry yap.
+    let { res, payload } = await sendRequest(params.jsonMode, isAnthropic);
     if (!res.ok && res.status === 400 && params.jsonMode) {
       console.warn(
-        `[ai-router] OpenRouter (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan tek retry yapılıyor...`
+        `[ai-router] OpenRouter (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan retry yapılıyor...`
       );
-      ({ res, payload } = await sendRequest(false));
+      ({ res, payload } = await sendRequest(false, isAnthropic));
+    }
+    if (!res.ok && res.status === 400 && isAnthropic) {
+      console.warn(
+        `[ai-router] OpenRouter (${params.model}) reasoning parametresi ile HTTP 400 döndü; reasoning olmadan retry yapılıyor...`
+      );
+      ({ res, payload } = await sendRequest(false, false));
     }
 
     if (!res.ok || payload.error) {
@@ -430,6 +443,98 @@ async function callOpenRouterWithAbort(params: {
       error: timedOut
         ? `OpenRouter (${params.model}) ${timeoutSec} sn zaman aşımına uğradı.`
         : getErrorMessage(err) || "OpenRouter ağ hatası",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callDeepSeekDirectWithAbort(params: {
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  jsonMode: boolean;
+  temperature: number;
+  maxOutputTokens: number;
+  timeoutMs: number;
+}): Promise<ProviderCallOutcome> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+  const timeoutSec = Math.round(params.timeoutMs / 1000);
+
+  try {
+    // DeepSeek JSON modunda mesajlarda "JSON" kelimesinin geçmesi gerekir
+    const effectiveUserPrompt =
+      params.jsonMode && !/\bjson\b/i.test(params.userPrompt)
+        ? `${params.userPrompt}\n\nYanıtını yalnızca geçerli bir JSON nesnesi olarak döndür.`
+        : params.userPrompt;
+
+    const sendRequest = async (includeResponseFormat: boolean) => {
+      const requestBody: Record<string, unknown> = {
+        model: params.model,
+        temperature: params.temperature,
+        max_tokens: Math.min(params.maxOutputTokens, 8192),
+        ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          { role: "system", content: params.systemPrompt },
+          { role: "user", content: effectiveUserPrompt },
+        ],
+      };
+
+      const res = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(requestBody),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as OpenRouterResponse;
+      return { res, payload };
+    };
+
+    let { res, payload } = await sendRequest(params.jsonMode);
+    if (!res.ok && res.status === 400 && params.jsonMode) {
+      console.warn(
+        `[ai-router] DeepSeek Direct (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan retry yapılıyor...`
+      );
+      ({ res, payload } = await sendRequest(false));
+    }
+
+    if (!res.ok || payload.error) {
+      return {
+        ok: false,
+        httpStatus: res.status,
+        error:
+          payload.error?.message || `DeepSeek Direct API hatası (HTTP ${res.status})`,
+      };
+    }
+
+    const text = payload.choices?.[0]?.message?.content?.trim();
+    if (!text) {
+      return {
+        ok: false,
+        error: `DeepSeek Direct (${params.model}) boş yanıt döndürdü.`,
+      };
+    }
+
+    return {
+      ok: true,
+      text,
+      usedModel: payload.model || params.model,
+      usedProvider: "deepseek",
+    };
+  } catch (err) {
+    const timedOut = isTimeoutError(err);
+    return {
+      ok: false,
+      isTimeout: timedOut,
+      error: timedOut
+        ? `DeepSeek Direct (${params.model}) ${timeoutSec} sn zaman aşımına uğradı.`
+        : getErrorMessage(err) || "DeepSeek Direct ağ hatası",
     };
   } finally {
     clearTimeout(timer);
@@ -557,6 +662,7 @@ export async function runTaskLLM<T = unknown>(
     responseSchema,
     schema,
     fallbackSystemPrompt,
+    overrideModels,
   } = options;
 
   const maxOutputTokens =
@@ -567,21 +673,32 @@ export async function runTaskLLM<T = unknown>(
         ? DEFAULT_REASONING_MAX_TOKENS
         : DEFAULT_FAST_MAX_TOKENS);
 
-  const [agent, openrouterKey, geminiKey] = await Promise.all([
+  const [agent, openrouterKey, deepseekKey, geminiKey] = await Promise.all([
     loadAgentPromptContext(agentSlug, fallbackSystemPrompt),
     getEnv("OPENROUTER_API_KEY"),
+    getEnv("DEEPSEEK_API_KEY"),
     getEnv("GEMINI_API_KEY"),
   ]);
 
-  const chain = await resolveProviderChain(tier, agent);
+  const baseChain = await resolveProviderChain(tier, agent);
+  const chain =
+    Array.isArray(overrideModels) && overrideModels.length > 0
+      ? Array.from(
+          new Set(
+            [...overrideModels, ...baseChain]
+              .map((m) => m.trim())
+              .filter((m) => m.length > 0)
+          )
+        )
+      : baseChain;
 
   if (!agent.is_active) {
     throw new Error(`"${agent.name}" ajanı şu anda pasif durumda.`);
   }
 
-  if (!openrouterKey && !geminiKey) {
+  if (!openrouterKey && !deepseekKey && !geminiKey) {
     throw new Error(
-      "Ne OPENROUTER_API_KEY ne de GEMINI_API_KEY ortamda tanımlı. En az bir sağlayıcı anahtarı gereklidir."
+      "Ne OPENROUTER_API_KEY, ne DEEPSEEK_API_KEY ne de GEMINI_API_KEY ortamda tanımlı. En az bir sağlayıcı anahtarı gereklidir."
     );
   }
 
@@ -608,6 +725,10 @@ export async function runTaskLLM<T = unknown>(
       attemptErrors.push(`${model}: OPENROUTER_API_KEY eksik (atlandı)`);
       continue;
     }
+    if (provider === "deepseek" && !deepseekKey) {
+      attemptErrors.push(`${model}: DEEPSEEK_API_KEY eksik (atlandı)`);
+      continue;
+    }
     if (provider === "gemini" && !geminiKey) {
       attemptErrors.push(`${model}: GEMINI_API_KEY eksik (atlandı)`);
       continue;
@@ -629,17 +750,28 @@ export async function runTaskLLM<T = unknown>(
             maxOutputTokens,
             timeoutMs,
           })
-        : await callGeminiDirectWithAbort({
-            apiKey: geminiKey!,
-            model,
-            systemPrompt: finalSystemPrompt,
-            userPrompt,
-            jsonMode: jsonMode || Boolean(schema),
-            temperature,
-            maxOutputTokens,
-            responseSchema,
-            timeoutMs,
-          });
+        : provider === "deepseek"
+          ? await callDeepSeekDirectWithAbort({
+              apiKey: deepseekKey!,
+              model,
+              systemPrompt: finalSystemPrompt,
+              userPrompt,
+              jsonMode: jsonMode || Boolean(schema),
+              temperature,
+              maxOutputTokens,
+              timeoutMs,
+            })
+          : await callGeminiDirectWithAbort({
+              apiKey: geminiKey!,
+              model,
+              systemPrompt: finalSystemPrompt,
+              userPrompt,
+              jsonMode: jsonMode || Boolean(schema),
+              temperature,
+              maxOutputTokens,
+              responseSchema,
+              timeoutMs,
+            });
 
     if (!outcome.ok) {
       console.warn(

@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getEnv } from "@/lib/env";
 
@@ -8,6 +9,16 @@ export interface BeatMemoryMatch {
   summary: string;
   published_at: string | null;
   similarity: number;
+}
+
+export interface CorporateArchiveMatch {
+  id: string;
+  title: string;
+  slug: string;
+  publishedAtLabel: string;
+  verdict: string;
+  summary: string;
+  score: number;
 }
 
 interface GeminiEmbedResponse {
@@ -300,4 +311,219 @@ export async function getInternalLinkCandidates(
     console.warn("[ai/memory] getInternalLinkCandidates SQL fallback uyarısı:", err);
     return [];
   }
+}
+
+// ----------------------------------------------------------------------------
+// ÇİFT KATMANLI HAFIZA: 72 SAAT TEKRAR KALKANI & ALL-TIME KURUMSAL BELLEK
+// ----------------------------------------------------------------------------
+
+const MEMORY_STOPWORDS = new Set([
+  // Türkçe genel dolgu kelimeleri
+  "bir", "ve", "ile", "icin", "için", "daha", "çok", "cok", "yeni", "nasıl", "nasil",
+  "neden", "nedir", "gibi", "olan", "olarak", "kadar", "sonra", "önce", "once", "ama",
+  "fakat", "ancak", "veya", "hem", "ise", "göre", "gore", "tüm", "tum", "her", "kendi",
+  "büyük", "buyuk", "küçük", "kucuk", "artık", "artik", "şimdi", "simdi", "bugün", "bugun",
+  "yapay", "zeka", "model", "modeli", "modelleri", "sistem", "sistemi", "duyurdu", "açıkladı",
+  "acikladi", "yayınladı", "yayinladi", "tanıttı", "tanitti", "haber", "haberi", "gelişme",
+  // İngilizce genel dolgu kelimeleri
+  "the", "and", "for", "with", "from", "that", "this", "into", "over", "after", "before",
+  "new", "how", "why", "what", "when", "where", "about", "more", "most", "using", "uses",
+  "announces", "announced", "launches", "launched", "releases", "released", "introduces",
+  "model", "models", "system", "systems", "artificial", "intelligence",
+]);
+
+const SHORT_TECH_KEEP = new Set([
+  "xai", "gpt", "llm", "api", "gpu", "tpu", "npu", "mcp", "rag", "cli", "ide", "sdk",
+  "r1", "r2", "v3", "v4", "o3", "o4", "4o", "b200", "gb200", "h100", "h200",
+]);
+
+function normalizeToken(raw: string): string {
+  return raw
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ı/g, "i")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .replace(/[^a-z0-9.-]/g, "")
+    .replace(/^[.-]+|[.-]+$/g, "");
+}
+
+/**
+ * Başlık veya konu metninden özel isim, marka, model adı ve anlamlı teknik anahtar kelimeleri çıkarır.
+ * Embedding API (429/timeout) çalışmasa bile deterministik tekrar ve kurumsal arşiv eşleşmesi sağlar.
+ */
+export function extractMeaningfulKeywords(text: string): string[] {
+  const rawTokens = text
+    .replace(/["""''()\[\]{}:;,!?/\\|—–]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const tok of rawTokens) {
+    const norm = normalizeToken(tok);
+    if (!norm) continue;
+    if (norm.length < 3 && !SHORT_TECH_KEEP.has(norm)) continue;
+    if (MEMORY_STOPWORDS.has(norm)) continue;
+    if (/^\d+$/.test(norm) && norm.length < 4) continue;
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+export function computeKeywordOverlapStats(
+  titleA: string,
+  titleB: string
+): { sharedKeywords: string[]; jaccard: number } {
+  const setA = new Set(extractMeaningfulKeywords(titleA));
+  const setB = new Set(extractMeaningfulKeywords(titleB));
+  if (setA.size === 0 || setB.size === 0) {
+    return { sharedKeywords: [], jaccard: 0 };
+  }
+
+  const sharedKeywords: string[] = [];
+  for (const kw of setA) {
+    if (setB.has(kw)) sharedKeywords.push(kw);
+  }
+  const unionSize = setA.size + setB.size - sharedKeywords.length;
+  const jaccard = unionSize > 0 ? sharedKeywords.length / unionSize : 0;
+  return { sharedKeywords, jaccard };
+}
+
+function extractProperEntityTokens(text: string): Set<string> {
+  const entities = new Set<string>();
+  const matches = text.match(/\b[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü0-9.-]{1,}\b/g) ?? [];
+  for (const m of matches) {
+    const norm = normalizeToken(m);
+    if (norm.length >= 2 && !MEMORY_STOPWORDS.has(norm)) {
+      entities.add(norm);
+    }
+  }
+  return entities;
+}
+
+/**
+ * Uzun Hafıza (All-Time Kurumsal Bellek):
+ * PostgreSQL üzerinden TÜM ZAMANLARIN `published` arşivinden aynı şirket, model veya konuyla ilgili
+ * en alakalı 3 eski SüperZeka.club dosyasını (yayın tarihi + başlık + /nabiz/slug + önceki verdict) döner.
+ */
+export async function getAllTimeCorporateArchive(
+  supabase: SupabaseClient,
+  queryText: string,
+  excludeArticleId?: string,
+  limit = 3
+): Promise<CorporateArchiveMatch[]> {
+  if (!queryText.trim()) return [];
+
+  const queryKeywords = new Set(extractMeaningfulKeywords(queryText));
+  const queryEntities = extractProperEntityTokens(queryText);
+  if (queryKeywords.size === 0 && queryEntities.size === 0) return [];
+
+  try {
+    const { data, error } = await supabase
+      .from("articles")
+      .select("id, title, slug, summary_simple, summary, subtitle, verdict, tags, published_at, created_at")
+      .eq("status", "published")
+      .eq("section", "nabiz")
+      .order("published_at", { ascending: false })
+      .limit(350);
+
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+
+    const scored: CorporateArchiveMatch[] = [];
+
+    for (const raw of data as Record<string, unknown>[]) {
+      const id = String(raw.id ?? "");
+      const title = String(raw.title ?? "").trim();
+      const slug = String(raw.slug ?? "").trim();
+      if (!id || !title || !slug || id === excludeArticleId) continue;
+
+      const summary = String(raw.summary_simple ?? raw.summary ?? raw.subtitle ?? "").trim();
+      const verdict = String(raw.verdict ?? "").trim();
+      const tags = Array.isArray(raw.tags)
+        ? raw.tags.filter((t): t is string => typeof t === "string").join(" ")
+        : "";
+
+      const candidateText = `${title} ${tags} ${summary.slice(0, 220)}`;
+      const candKeywords = new Set(extractMeaningfulKeywords(candidateText));
+      const candTitleKeywords = new Set(extractMeaningfulKeywords(title));
+
+      let score = 0;
+      let sharedEntityHits = 0;
+      let sharedKeywordHits = 0;
+
+      for (const kw of queryKeywords) {
+        if (candTitleKeywords.has(kw)) {
+          score += 2.5;
+          sharedKeywordHits += 1;
+        } else if (candKeywords.has(kw)) {
+          score += 1.2;
+          sharedKeywordHits += 1;
+        }
+      }
+
+      for (const ent of queryEntities) {
+        if (candTitleKeywords.has(ent)) {
+          score += 3.5;
+          sharedEntityHits += 1;
+        } else if (candKeywords.has(ent)) {
+          score += 1.8;
+          sharedEntityHits += 1;
+        }
+      }
+
+      // En az 1 güçlü özel isim + 1 ek örtüşme veya >= 2 anlamlı anahtar kelime eşleşmesi şart
+      if (score < 3.5 || (sharedEntityHits === 0 && sharedKeywordHits < 2)) {
+        continue;
+      }
+
+      const rawDate =
+        (typeof raw.published_at === "string" && raw.published_at) ||
+        (typeof raw.created_at === "string" && raw.created_at) ||
+        "";
+      const publishedAtLabel = rawDate ? rawDate.slice(0, 10) : "Arşiv";
+
+      scored.push({
+        id,
+        title,
+        slug,
+        publishedAtLabel,
+        verdict: verdict.slice(0, 240),
+        summary: summary.slice(0, 180),
+        score: Number(score.toFixed(2)),
+      });
+    }
+
+    return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+  } catch (err) {
+    console.warn("[ai/memory] getAllTimeCorporateArchive uyarısı:", err);
+    return [];
+  }
+}
+
+export function formatCorporateArchiveForWriter(matches: CorporateArchiveMatch[]): string {
+  if (matches.length === 0) {
+    return "Bu şirket/model/konu hakkında tüm zamanlar arşivimizde doğrudan eşleşen önceki dosya yok; konuyu temiz bir ilk inceleme olarak kur.";
+  }
+
+  const lines = matches.map((m, idx) => {
+    const verdictNote = m.verdict
+      ? ` | Önceki SüperZeka Kararı: "${m.verdict}"`
+      : m.summary
+        ? ` | Özet: ${m.summary}`
+        : "";
+    return `${idx + 1}) [${m.publishedAtLabel}] "${m.title}" (/nabiz/${m.slug})${verdictNote}`;
+  });
+
+  return `${lines.join(
+    "\n"
+  )}\nKURAL: Bu haberdeki yeni gelişmeyi uygun olan 1–2 önceki dosyamızla doğal kurumsal süreklilikle bağla (örn. "Daha önceki [Başlık](/nabiz/slug) incelememizde..." şeklinde doğrudan tıklanabilir iç link ver).`;
 }

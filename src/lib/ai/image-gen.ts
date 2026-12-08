@@ -7,8 +7,8 @@ export const DEFAULT_STORAGE_BUCKET = "article-covers";
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_OPENROUTER_IMAGE_MODEL = "google/gemini-2.5-flash-image";
 export const DEFAULT_OPENROUTER_IMAGE_FALLBACK = "black-forest-labs/flux.2-pro";
-export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-2.5-flash-image";
-export const DEFAULT_GOOGLE_IMAGEN_FALLBACK = "imagen-3.0-generate-002";
+export const DEFAULT_GOOGLE_IMAGE_MODEL = "gemini-3.1-flash-lite-image";
+export const DEFAULT_GOOGLE_IMAGEN_FALLBACK = "gemini-2.5-flash-image";
 
 const CLOUDFLARE_MAX_PROMPT_CHARS = 1950;
 const PRIMARY_IMAGE_TIMEOUT_MS = 90_000; // 90 sn

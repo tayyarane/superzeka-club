@@ -50,6 +50,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (
     body.provider === "gemini" ||
     body.provider === "openrouter" ||
+    body.provider === "deepseek" ||
     body.provider === "cloudflare"
   ) {
     updatePayload.provider = body.provider;
