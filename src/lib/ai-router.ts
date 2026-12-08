@@ -21,11 +21,48 @@ export const DEFAULT_WRITER_PRIMARY = "anthropic/claude-sonnet-5.5";
 export const DEFAULT_WRITER_FALLBACK_1 = "deepseek-v4-pro";
 export const DEFAULT_WRITER_FALLBACK_2 = "openai/gpt-4o";
 
+export const DEFAULT_AGENT_TEMPERATURES: Record<string, number> = {
+  kerem: 0.15,
+  arda: 0.15,
+  kaan: 0.25,
+  bora: 0.25,
+  defne: 0.35,
+  selin: 0.35,
+  emre: 0.45,
+  ece: 0.45,
+  ipek: 0.45,
+  mert: 0.55,
+  tarik: 0.55,
+  zeynep: 0.55,
+};
+
+export function getDefaultAgentTemperature(agentSlug: string): number {
+  const normalized = agentSlug
+    .trim()
+    .toLowerCase()
+    .replace(/ı/g, "i")
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c");
+  return DEFAULT_AGENT_TEMPERATURES[normalized] ?? 0.35;
+}
+
+function modelRejectsCustomTemperature(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  return (
+    /(^|\/)(o1|o3|o4)([-./]|$)/i.test(lower) ||
+    lower.includes("deepseek-reasoner") ||
+    lower.includes("deepseek-r1")
+  );
+}
+
 export const FAST_TIMEOUT_MS = 60_000; // 60 sn
 export const REASONING_TIMEOUT_MS = 90_000; // 90 sn
 export const WRITER_TIMEOUT_MS = 120_000; // 120 sn
 const DEFAULT_FAST_MAX_TOKENS = 2500;
-const DEFAULT_REASONING_MAX_TOKENS = 3200;
+const DEFAULT_REASONING_MAX_TOKENS = 4096;
 const DEFAULT_WRITER_MAX_TOKENS = 8192; // Claude Sonnet 5 tam çift-katman JSON çıktısının kesilmesini önler
 const INTER_PROVIDER_DELAY_MS = 1_500;
 
@@ -63,6 +100,7 @@ interface AgentPromptContext {
   provider: string | null;
   primary_model: string | null;
   fallback_model: string | null;
+  temperature: number | null;
   system_prompt: string;
   is_active: boolean;
   rules: string[];
@@ -70,8 +108,10 @@ interface AgentPromptContext {
 
 interface OpenRouterResponse {
   choices?: Array<{
+    finish_reason?: string;
     message?: {
-      content?: string;
+      content?: string | null;
+      reasoning_content?: string | null;
     };
   }>;
   model?: string;
@@ -261,6 +301,7 @@ async function loadAgentPromptContext(
     provider: null,
     primary_model: null,
     fallback_model: null,
+    temperature: null,
     system_prompt:
       fallbackSystemPrompt ??
       "Sen SüperZeka.club'ın sıfır gürültü, akıcı ve somut Türkçe editoryal yapay zeka ajanısın.",
@@ -287,6 +328,16 @@ async function loadAgentPromptContext(
 
     const row = agentRow as Record<string, unknown>;
     const id = asNonEmptyString(row.id);
+    const parsedTemp =
+      typeof row.temperature === "number"
+        ? row.temperature
+        : typeof row.temperature === "string" && row.temperature.trim() !== ""
+          ? Number(row.temperature)
+          : Number.NaN;
+    const dbTemperature =
+      Number.isFinite(parsedTemp) && parsedTemp >= 0 && parsedTemp <= 1.5
+        ? Math.min(1, Math.max(0, Math.round(parsedTemp * 100) / 100))
+        : null;
     const ctx: AgentPromptContext = {
       id,
       slug: asNonEmptyString(row.slug) || agentSlug,
@@ -298,6 +349,7 @@ async function loadAgentPromptContext(
         asNonEmptyString(row.fallback_model) ||
         asNonEmptyString(row.fallback_model_id) ||
         null,
+      temperature: dbTemperature,
       system_prompt: asNonEmptyString(row.system_prompt) || defaultCtx.system_prompt,
       is_active: row.is_active !== false,
       rules: [],
@@ -364,10 +416,15 @@ async function callOpenRouterWithAbort(params: {
         ? `${params.userPrompt}\n\n[KESİN JSON ÇIKTI KURALI]: Yanıtına doğrudan '{' karakteri ile başla, markdown code fence (\`\`\`) veya ön/son açıklama yazma; tüm string içindeki satır sonlarını \\n olarak kaçışla.`
         : params.userPrompt;
 
-    const sendRequest = async (includeResponseFormat: boolean, includeReasoning: boolean) => {
+    const allowTempInitial = !modelRejectsCustomTemperature(params.model);
+    const sendRequest = async (
+      includeResponseFormat: boolean,
+      includeReasoning: boolean,
+      includeTemperature: boolean
+    ) => {
       const requestBody: Record<string, unknown> = {
         model: params.model,
-        temperature: params.temperature,
+        ...(includeTemperature ? { temperature: params.temperature } : {}),
         max_tokens: params.maxOutputTokens,
         ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
         // Anthropic Claude Sonnet 5.5 adaptive thinking tokenlarının JSON bütçesini yemesini önle
@@ -397,19 +454,32 @@ async function callOpenRouterWithAbort(params: {
     };
 
     // Anthropic Sonnet 5.5 dahil jsonMode açıkken `response_format: { type: "json_object" }` + `reasoning` gönder;
-    // HTTP 400 dönerse önce `response_format` olmadan, yine 400 dönerse `reasoning` olmadan temiz retry yap.
-    let { res, payload } = await sendRequest(params.jsonMode, isAnthropic);
+    // HTTP 400 dönerse temperature / response_format / reasoning kademeli temiz retry yap.
+    let useTemperature = allowTempInitial;
+    let { res, payload } = await sendRequest(params.jsonMode, isAnthropic, useTemperature);
+    if (
+      !res.ok &&
+      res.status === 400 &&
+      useTemperature &&
+      /temperature/i.test(payload.error?.message ?? "")
+    ) {
+      console.warn(
+        `[ai-router] OpenRouter (${params.model}) temperature ile HTTP 400 döndü; temperature olmadan retry yapılıyor...`
+      );
+      useTemperature = false;
+      ({ res, payload } = await sendRequest(params.jsonMode, isAnthropic, false));
+    }
     if (!res.ok && res.status === 400 && params.jsonMode) {
       console.warn(
         `[ai-router] OpenRouter (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan retry yapılıyor...`
       );
-      ({ res, payload } = await sendRequest(false, isAnthropic));
+      ({ res, payload } = await sendRequest(false, isAnthropic, useTemperature));
     }
     if (!res.ok && res.status === 400 && isAnthropic) {
       console.warn(
         `[ai-router] OpenRouter (${params.model}) reasoning parametresi ile HTTP 400 döndü; reasoning olmadan retry yapılıyor...`
       );
-      ({ res, payload } = await sendRequest(false, false));
+      ({ res, payload } = await sendRequest(false, false, useTemperature));
     }
 
     if (!res.ok || payload.error) {
@@ -421,11 +491,21 @@ async function callOpenRouterWithAbort(params: {
       };
     }
 
-    const text = payload.choices?.[0]?.message?.content?.trim();
+    const firstChoice = payload.choices?.[0];
+    let text = firstChoice?.message?.content?.trim() ?? "";
+    if (!text && params.jsonMode && firstChoice?.message?.reasoning_content) {
+      const candidateFromReasoning = cleanJsonPayload(firstChoice.message.reasoning_content);
+      try {
+        JSON.parse(candidateFromReasoning);
+        text = candidateFromReasoning;
+      } catch {
+        // ham reasoning metnini sızdırma
+      }
+    }
     if (!text) {
       return {
         ok: false,
-        error: `OpenRouter (${params.model}) boş yanıt döndürdü.`,
+        error: `OpenRouter (${params.model}) boş yanıt döndürdü (finish=${firstChoice?.finish_reason ?? "?"}).`,
       };
     }
 
@@ -464,17 +544,28 @@ async function callDeepSeekDirectWithAbort(params: {
   const timeoutSec = Math.round(params.timeoutMs / 1000);
 
   try {
+    // Uzun JSON çıktılarında (editor_review, post_fact_check, write_article) reasoning token bütçesi
+    // boş content üretmesin diye DeepSeek Direct için alt sınır 4096 token olarak zorlanır.
+    const effectiveMaxTokens = Math.min(
+      8192,
+      Math.max(params.maxOutputTokens, params.jsonMode ? 4096 : 2048)
+    );
+    let useTemperature = !modelRejectsCustomTemperature(params.model);
+
     // DeepSeek JSON modunda mesajlarda "JSON" kelimesinin geçmesi gerekir
     const effectiveUserPrompt =
       params.jsonMode && !/\bjson\b/i.test(params.userPrompt)
         ? `${params.userPrompt}\n\nYanıtını yalnızca geçerli bir JSON nesnesi olarak döndür.`
         : params.userPrompt;
 
-    const sendRequest = async (includeResponseFormat: boolean) => {
+    const sendRequest = async (
+      includeResponseFormat: boolean,
+      includeTemperature: boolean
+    ) => {
       const requestBody: Record<string, unknown> = {
         model: params.model,
-        temperature: params.temperature,
-        max_tokens: Math.min(params.maxOutputTokens, 8192),
+        ...(includeTemperature ? { temperature: params.temperature } : {}),
+        max_tokens: effectiveMaxTokens,
         ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
         messages: [
           { role: "system", content: params.systemPrompt },
@@ -496,12 +587,42 @@ async function callDeepSeekDirectWithAbort(params: {
       return { res, payload };
     };
 
-    let { res, payload } = await sendRequest(params.jsonMode);
+    const extractDeepSeekText = (resp: OpenRouterResponse): string => {
+      const choice = resp.choices?.[0];
+      const direct = choice?.message?.content?.trim() ?? "";
+      if (direct) return direct;
+      const reasoning = choice?.message?.reasoning_content?.trim() ?? "";
+      if (!reasoning) return "";
+      if (params.jsonMode) {
+        const candidate = cleanJsonPayload(reasoning);
+        try {
+          JSON.parse(candidate);
+          return candidate;
+        } catch {
+          return "";
+        }
+      }
+      return reasoning;
+    };
+
+    let { res, payload } = await sendRequest(params.jsonMode, useTemperature);
+    if (
+      !res.ok &&
+      res.status === 400 &&
+      useTemperature &&
+      /temperature/i.test(payload.error?.message ?? "")
+    ) {
+      console.warn(
+        `[ai-router] DeepSeek Direct (${params.model}) temperature ile HTTP 400 döndü; temperature olmadan retry yapılıyor...`
+      );
+      useTemperature = false;
+      ({ res, payload } = await sendRequest(params.jsonMode, false));
+    }
     if (!res.ok && res.status === 400 && params.jsonMode) {
       console.warn(
         `[ai-router] DeepSeek Direct (${params.model}) response_format ile HTTP 400 döndü; response_format olmadan retry yapılıyor...`
       );
-      ({ res, payload } = await sendRequest(false));
+      ({ res, payload } = await sendRequest(false, useTemperature));
     }
 
     if (!res.ok || payload.error) {
@@ -513,11 +634,27 @@ async function callDeepSeekDirectWithAbort(params: {
       };
     }
 
-    const text = payload.choices?.[0]?.message?.content?.trim();
+    let text = extractDeepSeekText(payload);
+
+    // DeepSeek bazen json_object kısıtında boş content dönebiliyor; response_format olmadan 1 kez daha dene
+    if (!text && params.jsonMode) {
+      const finishReason = payload.choices?.[0]?.finish_reason ?? "unknown";
+      console.warn(
+        `[ai-router] DeepSeek Direct (${params.model}) boş content döndürdü (finish=${finishReason}, max_tokens=${effectiveMaxTokens}); response_format olmadan 1 kez yeniden deneniyor...`
+      );
+      const retry = await sendRequest(false, useTemperature);
+      if (retry.res.ok && !retry.payload.error) {
+        payload = retry.payload;
+        text = extractDeepSeekText(retry.payload);
+      }
+    }
+
     if (!text) {
+      const finishReason = payload.choices?.[0]?.finish_reason ?? "unknown";
+      const reasoningLen = payload.choices?.[0]?.message?.reasoning_content?.length ?? 0;
       return {
         ok: false,
-        error: `DeepSeek Direct (${params.model}) boş yanıt döndürdü.`,
+        error: `DeepSeek Direct (${params.model}) boş yanıt döndürdü (finish=${finishReason}, reasoning_chars=${reasoningLen}).`,
       };
     }
 
@@ -657,7 +794,7 @@ export async function runTaskLLM<T = unknown>(
     agentSlug,
     userPrompt,
     jsonMode = false,
-    temperature = 0.4,
+    temperature: explicitTemperature,
     maxOutputTokens: explicitMaxTokens,
     responseSchema,
     schema,
@@ -679,6 +816,14 @@ export async function runTaskLLM<T = unknown>(
     getEnv("DEEPSEEK_API_KEY"),
     getEnv("GEMINI_API_KEY"),
   ]);
+
+  // Ajan bazlı sıcaklık (temperature): önce DB `public.agents.temperature`, yoksa rol varsayılanı veya çağrı parametresi
+  const temperature =
+    typeof agent.temperature === "number" && Number.isFinite(agent.temperature)
+      ? agent.temperature
+      : typeof explicitTemperature === "number" && Number.isFinite(explicitTemperature)
+        ? explicitTemperature
+        : getDefaultAgentTemperature(agent.slug);
 
   const baseChain = await resolveProviderChain(tier, agent);
   const chain =

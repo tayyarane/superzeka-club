@@ -332,9 +332,24 @@ export async function GET() {
 
     let events: NewsroomPulseEvent[] =
       !jobsRes.error && Array.isArray(jobsRes.data)
-        ? (jobsRes.data as Record<string, unknown>[]).map((row, idx) =>
-            mapJobToPublicPulseEvent(row, idx)
-          )
+        ? (jobsRes.data as Record<string, unknown>[])
+            .filter((row) => {
+              const resObj = asObj(row.result);
+              const decision = String(resObj.decision ?? "").toLowerCase();
+              const blocked = Boolean(resObj.blocked || resObj.skipped);
+              // Taslakta tutulan, reddedilen veya engellenen haber başlıklarını Cam Duvar'a sızdırma
+              if (
+                blocked ||
+                decision === "held_red_risk_draft" ||
+                decision === "held_as_draft" ||
+                decision === "rejected" ||
+                decision === "surgical_revision"
+              ) {
+                return false;
+              }
+              return true;
+            })
+            .map((row, idx) => mapJobToPublicPulseEvent(row, idx))
         : [];
 
     // pipeline_jobs boşsa veya RLS/erişim hatası verdiyse son 8 yayınlanan makaleden canlı akışı doldur

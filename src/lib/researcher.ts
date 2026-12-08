@@ -117,9 +117,13 @@ const PAYWALL_AND_GARBAGE_URL_PATTERNS = [
   /(^|[./-])idp\./i,
   /\/transit(\/|\?|$)/i,
   /[?&]redirect_uri=/i,
-  /\/(login|signin|sign-in|signup|sign-up|register|subscribe|subscription|paywall|checkout|pricing|oauth|sso|consent|account|privacy|terms|cookie|contact|about|careers|jobs|advertise|newsletter|author|tag|category|search)\b/i,
+  /\/(login|signin|sign-in|signup|sign-up|register|subscribe|subscription|paywall|checkout|pricing|oauth|sso|consent|account|privacy|terms|cookie|cookies|contact|about|careers|jobs|advertise|advertising|newsletter|newsletters|adchoices|ad-choices|licensing|license-content|help|faq|faqs|masthead|ethics|corrections|accessibility|author|authors|tag|tags|category|categories|search)\b/i,
+  /[?&#](adchoices|licensing|privacy|terms|cookie|subscribe|newsletter)=/i,
   /\.(css|js|ico|svg|woff2?|ttf|eot|xml|json|rss|atom|zip|tar|gz|dmg|exe)(\?|$)/i,
 ];
+
+const GARBAGE_ANCHOR_TEXT_PATTERN =
+  /\b(adchoices|ad\s*choices|licensing|reprints|privacy\s*policy|your\s*privacy|privacy|terms\s*of\s*(use|service)|terms\s*&\s*conditions|cookie\s*(policy|settings|preferences|notice)|subscribe|subscription|log\s*in|sign\s*in|sign\s*up|newsletter|about\s*us|contact\s*us|careers|advertise|advertising|help\s*center|faq|masthead|ethics\s*policy|corrections|accessibility)\b/i;
 
 const PAYWALL_TEXT_SIGNALS = [
   "subscribe to continue reading",
@@ -202,6 +206,8 @@ const THIRD_PARTY_PRESS_DOMAINS = [
   "facebook.com",
   "instagram.com",
   "tiktok.com",
+  "threads.net",
+  "pinterest.com",
   "discord.gg",
   "discord.com",
   "patreon.com",
@@ -209,6 +215,49 @@ const THIRD_PARTY_PRESS_DOMAINS = [
   "news.google.com",
   "yahoo.com",
   "msn.com",
+  // Penske Media & magazin/eğlence footer ağları
+  "robbreport.com",
+  "hollywoodreporter.com",
+  "variety.com",
+  "rollingstone.com",
+  "billboard.com",
+  "deadline.com",
+  "indiewire.com",
+  "sheknows.com",
+  "sportico.com",
+  "wwd.com",
+  "vibe.com",
+  "dirt.com",
+  "footwearnews.com",
+  "sourcingjournal.com",
+  "spy.com",
+  "pmc.com",
+  "voxmedia.com",
+  "condenast.com",
+];
+
+/**
+ * Derin Analiz satır içi görseller ve resmi kapak aynalaması için KESİN Tier-1 beyaz liste.
+ * İkincil haber/magazin sitelerinden (The Verge, TechCrunch, Robb Report vb.) ASLA görsel alınmaz.
+ */
+export const STRICT_TIER1_INLINE_MEDIA_DOMAINS = [
+  "arxiv.org",
+  "alphaxiv.org",
+  "github.com",
+  "raw.githubusercontent.com",
+  "huggingface.co",
+  "openai.com",
+  "anthropic.com",
+  "deepmind.google",
+  "blog.google",
+  "ai.meta.com",
+  "nvidia.com",
+  "microsoft.com",
+  "mistral.ai",
+  "deepseek.com",
+  "x.ai",
+  "apple.com",
+  "aws.amazon.com",
 ];
 
 /**
@@ -344,17 +393,36 @@ export function isTier1PrimaryUrl(rawUrl: string): boolean {
   return hostMatchesList(host, TIER1_PRIMARY_DOMAINS);
 }
 
+export function isStrictTier1InlineMediaUrl(imageUrl: string, pageUrl?: string): boolean {
+  if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return false;
+  if (isGarbageOrPaywallUrl(imageUrl)) return false;
+  if (isThirdPartyPressUrl(imageUrl)) return false;
+  if (BAD_IMAGE_URL_PATTERNS.some((re) => re.test(imageUrl))) return false;
+
+  const imgHost = extractHostname(imageUrl);
+  if (!imgHost || !hostMatchesList(imgHost, STRICT_TIER1_INLINE_MEDIA_DOMAINS)) {
+    return false;
+  }
+
+  if (pageUrl) {
+    if (isGarbageOrPaywallUrl(pageUrl) || isThirdPartyPressUrl(pageUrl)) return false;
+    const pageHost = extractHostname(pageUrl);
+    if (!pageHost || !hostMatchesList(pageHost, STRICT_TIER1_INLINE_MEDIA_DOMAINS)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /**
- * Telif kuralı: Birincil kaynak (Tier 1 laboratuvar, arXiv, HF, GitHub veya 3. parti basın olmayan
- * resmi proje ana sayfası) dışındaki hiçbir siteden görsel alınmaz.
+ * Telif & Tier-1 Görsel Kilidi: YALNIZCA doğrulanmış Tier-1 teknik alan adlarındaki
+ * (arXiv, alphaXiv, GitHub, Hugging Face, OpenAI, Anthropic, DeepMind, NVIDIA vb.)
+ * görsellere izin verir; ikincil haber/magazin sitelerinden ASLA görsel almaz.
  */
 export function isPrimaryMediaAllowedPage(pageUrl: string, imageUrl: string): boolean {
   if (!pageUrl || !imageUrl) return false;
-  if (isGarbageOrPaywallUrl(pageUrl)) return false;
-  if (isThirdPartyPressUrl(pageUrl)) return false;
-  if (isThirdPartyPressUrl(imageUrl)) return false;
-  if (BAD_IMAGE_URL_PATTERNS.some((re) => re.test(imageUrl))) return false;
-  return /^https?:\/\//i.test(imageUrl);
+  return isStrictTier1InlineMediaUrl(imageUrl, pageUrl);
 }
 
 function resolveAbsoluteUrl(href: string, baseUrl: string): string | null {
@@ -452,21 +520,26 @@ export function isGenericHubOrDirectoryUrl(rawUrl: string): boolean {
       .filter(Boolean)
       .map((s) => s.toLowerCase());
 
-    // Büyük platform ve laboratuvarların çıplak kök domaini tek başına birincil belge değildir
+    // Çıplak ana sayfalar (`pathname === '/'`) hiçbir domain için doğrulama belgesi değildir
     if (segs.length === 0) {
-      return hostMatchesList(host, TIER1_PRIMARY_DOMAINS);
+      return true;
     }
 
-    // Tek segmentli genel dizin/menü yolları (`/blog`, `/papers`, `/pro`, `/models`, `/datasets` vb.)
-    if (segs.length === 1 && GENERIC_HUB_SEGMENTS.has(segs[0])) {
-      return true;
+    // Tek kelimelik kategori/menü yolları (`/blog`, `/tech`, `/ai`, `/news`, `/business` vb.)
+    // Yalnızca somut makale/PDF/slug/sürüm içeren (tire, rakam veya dosya uzantısı barındıran) yollar kalır
+    if (segs.length === 1) {
+      const onlySeg = segs[0];
+      if (GENERIC_HUB_SEGMENTS.has(onlySeg)) return true;
+      if (/^[a-z]{2,22}$/.test(onlySeg) && !/\.(pdf|html?)$/i.test(onlySeg)) {
+        return true;
+      }
     }
 
     // `en/blog`, `en/news` gibi dil önekli genel hub'lar
     if (
       segs.length === 2 &&
       (segs[0] === "en" || segs[0] === "en-us" || segs[0] === "tr") &&
-      GENERIC_HUB_SEGMENTS.has(segs[1])
+      (GENERIC_HUB_SEGMENTS.has(segs[1]) || /^[a-z]{2,22}$/.test(segs[1]))
     ) {
       return true;
     }
@@ -607,7 +680,7 @@ function extractDiscoveredFeedsFromDocument(
   finalUrl: string,
   pageTitleFallback: string
 ): DiscoveredFeedCandidate[] {
-  if (isThirdPartyPressUrl(finalUrl)) return [];
+  if (isThirdPartyPressUrl(finalUrl) || isGarbageOrPaywallUrl(finalUrl)) return [];
   const host = extractHostname(finalUrl);
   if (!host || host === "arxiv.org" || host.endsWith(".arxiv.org")) return [];
 
@@ -626,7 +699,7 @@ function extractDiscoveredFeedsFromDocument(
 
     const absFeedUrl = resolveAbsoluteUrl(rawHref, finalUrl);
     if (!absFeedUrl) continue;
-    if (isThirdPartyPressUrl(absFeedUrl)) continue;
+    if (isThirdPartyPressUrl(absFeedUrl) || isGarbageOrPaywallUrl(absFeedUrl)) continue;
     if (NOISY_DISCOVERED_FEED_PATTERNS.some((re) => re.test(absFeedUrl))) continue;
 
     const dedupeKey = absFeedUrl.replace(/\/+$/, "").toLowerCase();
@@ -634,10 +707,12 @@ function extractDiscoveredFeedsFromDocument(
     seen.add(dedupeKey);
 
     const rawTitle = (node.getAttribute("title") ?? "").replace(/\s+/g, " ").trim();
+    if (rawTitle && GARBAGE_ANCHOR_TEXT_PATTERN.test(rawTitle)) continue;
     const cleanTitle =
       rawTitle && !/^(rss|atom|feed|rss feed|atom feed)$/i.test(rawTitle)
         ? rawTitle
         : pageTitleFallback || host;
+    if (GARBAGE_ANCHOR_TEXT_PATTERN.test(cleanTitle)) continue;
 
     found.push({
       url: absFeedUrl,
@@ -665,6 +740,14 @@ async function registerDiscoveredCandidateSources(
   try {
     const dedupedMap = new Map<string, DiscoveredFeedCandidate>();
     for (const feed of feeds) {
+      if (
+        !feed.url ||
+        isThirdPartyPressUrl(feed.url) ||
+        isGarbageOrPaywallUrl(feed.url) ||
+        GARBAGE_ANCHOR_TEXT_PATTERN.test(feed.title)
+      ) {
+        continue;
+      }
       const key = feed.url.replace(/\/+$/, "").toLowerCase();
       if (!dedupedMap.has(key)) {
         dedupedMap.set(key, feed);
@@ -808,23 +891,51 @@ async function fetchSingleHtmlPage(
       ? `https://arxiv.org/html/${arxivHtmlPaperId}/`
       : finalUrl;
 
-    // 1) Paywallsız birincil proje linklerini ayıkla
+    // 0) Head RSS/Atom akış keşfini DOM temizliği öncesinde yap (yalnızca temiz birincil siteler)
+    const discoveredFeeds = arxivHtmlPaperId
+      ? []
+      : extractDiscoveredFeedsFromDocument(
+          document,
+          finalUrl,
+          (document.querySelector("title")?.textContent ?? "").replace(/\s+/g, " ").trim() ||
+            sourceName
+        );
+
+    // 0.5) Sayfa kromunu (header/nav/footer/aside/sidebar/related/newsletter) link ve görsel çıkarımından ÖNCE sök!
+    const chromeNodes = Array.from(
+      document.querySelectorAll(
+        'header, nav, footer, aside, .footer, #footer, .site-footer, .sidebar, #sidebar, .related, .related-posts, .related-articles, .newsletter, .newsletter-signup, [role="navigation"], [role="banner"], [role="contentinfo"]'
+      )
+    );
+    for (const chromeNode of chromeNodes) {
+      chromeNode.remove();
+    }
+
+    // 1) Paywallsız birincil proje linklerini YALNIZCA <article> veya <main> gövdesinden ayıkla
     const linkMap = new Map<string, PrimaryLink & { priority: number }>();
-    const anchors = Array.from(document.querySelectorAll("a[href]"));
+    const mainBodyScope =
+      document.querySelector("article") ??
+      document.querySelector("main") ??
+      document.body ??
+      document;
+    const anchors = Array.from(mainBodyScope.querySelectorAll("a[href]"));
 
     for (const anchor of anchors) {
       const href = anchor.getAttribute("href") ?? "";
       const absUrl = resolveAbsoluteUrl(href, mediaResolveBase);
       if (!absUrl || absUrl === finalUrl) continue;
       if (isGarbageOrPaywallUrl(absUrl)) continue;
+      if (isThirdPartyPressUrl(absUrl)) continue;
 
       const absHost = extractHostname(absUrl);
       if (absHost === pageHost && isThirdPartyPressUrl(finalUrl)) continue;
 
+      const anchorText = (anchor.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 90);
+      if (anchorText && GARBAGE_ANCHOR_TEXT_PATTERN.test(anchorText)) continue;
+
       const classified = classifyPrimaryLink(absUrl);
       if (!classified) continue;
 
-      const anchorText = (anchor.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 90);
       const bonus =
         /(github|repo|code|paper|arxiv|hugging\s*face|demo|official|announcement|blog|benchmark|weights|docs)/i.test(
           anchorText
@@ -844,12 +955,12 @@ async function fetchSingleHtmlPage(
       }
     }
 
-    // 2) Resmi medya çıkarımı — YALNIZCA birincil kaynak sayfalarından (3. parti basın ASLA değil)
+    // 2) Resmi medya çıkarımı — KESİN Tier-1 Beyaz Liste (ikincil haber/magazin siteleri ASLA)
     const media: PrimaryMediaAsset[] = [];
     const seenImgUrls = new Set<string>();
     const maxMediaCandidates = arxivHtmlPaperId ? 6 : 4;
 
-    if (!isThirdPartyPressUrl(finalUrl)) {
+    if (hostMatchesList(pageHost, STRICT_TIER1_INLINE_MEDIA_DOMAINS)) {
       const addMediaCandidate = (
         rawImg: string | null | undefined,
         caption: string,
@@ -858,7 +969,8 @@ async function fetchSingleHtmlPage(
         if (!rawImg) return;
         const absImg = resolveAbsoluteUrl(rawImg, mediaResolveBase);
         if (!absImg || seenImgUrls.has(absImg)) return;
-        if (!isPrimaryMediaAllowedPage(finalUrl, absImg)) return;
+        if (!isStrictTier1InlineMediaUrl(absImg, finalUrl)) return;
+        if (/\b(logo|avatar|icon|badge|author|headshot)\b/i.test(caption)) return;
         seenImgUrls.add(absImg);
         media.push({
           imageUrl: absImg,
@@ -902,7 +1014,15 @@ async function fetchSingleHtmlPage(
         if (!src) continue;
 
         const imgClass = (img.getAttribute("class") ?? "").toLowerCase();
-        if (imgClass.includes("ltx_math") || imgClass.includes("ltx_equation")) continue;
+        if (
+          imgClass.includes("ltx_math") ||
+          imgClass.includes("ltx_equation") ||
+          imgClass.includes("avatar") ||
+          imgClass.includes("logo") ||
+          imgClass.includes("icon")
+        ) {
+          continue;
+        }
 
         const w = Number(img.getAttribute("width") ?? 0);
         const h = Number(img.getAttribute("height") ?? 0);
@@ -923,16 +1043,6 @@ async function fetchSingleHtmlPage(
         );
       }
     }
-
-    // 2.5) Otomatik RSS/Atom Aday Kaynak Keşfi (3. parti basın dışındaki birincil sayfalardan)
-    const discoveredFeeds = arxivHtmlPaperId
-      ? []
-      : extractDiscoveredFeedsFromDocument(
-          document,
-          finalUrl,
-          (document.querySelector("title")?.textContent ?? "").replace(/\s+/g, " ").trim() ||
-            sourceName
-        );
 
     // 3) Readability ana metin (<300 krk veya paywall duvarı ise reddet)
     const reader = new Readability(document as unknown as Document);
@@ -1061,8 +1171,45 @@ function compactReasonSlug(raw: string): string {
 }
 
 /**
+ * Gemini Google Search Grounding'in döndürdüğü `vertexaisearch.cloud.google.com/grounding-api-redirect/...`
+ * ara yönlendirme URL'lerini gerçek hedef birincil URL'ye çözümler.
+ */
+async function resolveGroundingChunkUrl(rawUri: string): Promise<string | null> {
+  const trimmed = rawUri.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (!trimmed.includes("vertexaisearch.cloud.google.com")) {
+    return trimmed;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4_000);
+  try {
+    const manualRes = await fetch(trimmed, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; SuperZekaResearchBot/2.0; +https://superzeka.club)",
+      },
+    });
+    const location = manualRes.headers.get("location");
+    if (location && /^https?:\/\//i.test(location) && !location.includes("vertexaisearch.cloud.google.com")) {
+      return location.trim();
+    }
+    if (manualRes.url && !manualRes.url.includes("vertexaisearch.cloud.google.com")) {
+      return manualRes.url.trim();
+    }
+  } catch {
+    // 4 sn zaman aşımı veya ağ hatasında sessizce atla
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
+/**
  * Kerem Canlı Web Taraması — Gemini Google Search Grounding (`tools: [{ google_search: {} }]`).
- * Güncel aktif Gemini 3.x modelleri: `gemini-3.6-flash` (birincil) -> `gemini-3.5-flash-lite` (yedek).
+ * Güncel aktif Gemini 3.x modelleri: `gemini-3.8-flash` (birincil) -> `gemini-3.6-flash` -> `gemini-3.5-flash-lite`.
  * Sonuç etiketi: `aktif` veya `hata:<http_status>:<kısa_sebep>`.
  */
 async function runGeminiWebGrounding(params: {
@@ -1167,7 +1314,7 @@ YALNIZCA geçerli JSON döndür:
           tools: [{ google_search: {} }],
           generationConfig: {
             temperature: 0.15,
-            maxOutputTokens: 2048,
+            maxOutputTokens: 4096,
           },
         }),
       });
@@ -1193,13 +1340,26 @@ YALNIZCA geçerli JSON döndür:
           .join("")
           .trim();
 
-      const chunkUrls = (candidate?.groundingMetadata?.groundingChunks ?? [])
-        .map((c) => c.web?.uri?.trim() ?? "")
+      // Gemini Google Search groundingChunks URI'ları çoğunlukla vertexaisearch redirect proxy'si döner;
+      // bunları çöpe atmak yerine paralel olarak gerçek hedef URL'ye çözümle!
+      const rawChunkUris = Array.from(
+        new Set(
+          (candidate?.groundingMetadata?.groundingChunks ?? [])
+            .map((c) => c.web?.uri?.trim() ?? "")
+            .filter((u) => /^https?:\/\//i.test(u))
+        )
+      ).slice(0, 8);
+
+      const resolvedChunkResults = await Promise.all(
+        rawChunkUris.map((uri) => resolveGroundingChunkUrl(uri))
+      );
+      const chunkUrls = resolvedChunkResults
+        .filter((u): u is string => Boolean(u))
         .filter(
           (u) =>
-            /^https?:\/\//i.test(u) &&
-            !u.includes("vertexaisearch.cloud.google.com") &&
-            !isGarbageOrPaywallUrl(u)
+            !isGarbageOrPaywallUrl(u) &&
+            !isThirdPartyPressUrl(u) &&
+            !isGenericHubOrDirectoryUrl(u)
         );
 
       if (!rawText) {
@@ -1209,12 +1369,42 @@ YALNIZCA geçerli JSON döndür:
       }
 
       let parsed: GroundingParsedPayload = {};
+      let jsonParseFailed = false;
       try {
         parsed = JSON.parse(cleanJsonPayload(rawText)) as GroundingParsedPayload;
       } catch {
+        jsonParseFailed = true;
+        // JSON kesildiyse veya düz metin döndüyse içindeki URL ve somut sayısal verileri kurtar
+        const regexUrls = Array.from(
+          new Set(
+            (rawText.match(/https?:\/\/[^\s"'<>)\]]+/gi) ?? []).map((u) =>
+              u.replace(/[.,;:]+$/, "")
+            )
+          )
+        ).filter(
+          (u) =>
+            !u.includes("vertexaisearch.cloud.google.com") &&
+            !isGarbageOrPaywallUrl(u) &&
+            !isThirdPartyPressUrl(u) &&
+            !isGenericHubOrDirectoryUrl(u)
+        );
+        const numericLines = rawText
+          .split(/[\n.!?]+/)
+          .map((s) => s.replace(/^["'\s\-*•]+/, "").trim())
+          .filter(
+            (s) =>
+              s.length >= 20 &&
+              s.length <= 280 &&
+              !/^(\{|\}|"summary"|"facts_chronology"|"official_urls")/i.test(s) &&
+              /\b\d+(?:[.,]\d+)?\s*(%|ms|sn|s\b|gb|tb|mb|b\b|m\b|k\b|fps|tok\/s|token|param|watt|w\b|usd|\$|milyar|milyon|kat)\b/i.test(
+                s
+              )
+          )
+          .slice(0, 6);
         parsed = {
           summary: rawText.slice(0, 1200),
-          official_urls: chunkUrls,
+          official_urls: Array.from(new Set([...regexUrls, ...chunkUrls])),
+          benchmarks_and_numbers: numericLines,
         };
       }
 
@@ -1237,7 +1427,11 @@ YALNIZCA geçerli JSON döndür:
       const officialUrls = Array.from(
         new Set([
           ...toStrList(parsed.official_urls).filter(
-            (u) => /^https?:\/\//i.test(u) && !isGarbageOrPaywallUrl(u)
+            (u) =>
+              /^https?:\/\//i.test(u) &&
+              !u.includes("vertexaisearch.cloud.google.com") &&
+              !isGarbageOrPaywallUrl(u) &&
+              !isGenericHubOrDirectoryUrl(u)
           ),
           ...chunkUrls,
         ])
@@ -1272,7 +1466,9 @@ YALNIZCA geçerli JSON döndür:
       }
 
       console.log(
-        `[kerem/grounding] aktif (${model}) — ${officialUrls.length} resmi URL, ${rawBenchmarks.length} sayısal veri.`
+        `[kerem/grounding] aktif (${model}) — ${officialUrls.length} resmi URL (ham chunk: ${rawChunkUris.length}), ${rawBenchmarks.length} sayısal veri${
+          jsonParseFailed ? " [fallback-extract]" : ""
+        }.`
       );
 
       return {

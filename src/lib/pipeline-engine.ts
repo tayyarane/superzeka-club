@@ -31,6 +31,7 @@ import { fetchReadableSourceText } from "@/lib/ai/readability";
 import { getLatestBoraBrief, runBoraGrowthBrief } from "@/lib/growth-analyst";
 import {
   isPrimaryMediaAllowedPage,
+  isStrictTier1InlineMediaUrl,
   KEREM_MIN_VERIFIED_CHARS,
   researchTopic,
   type DiscoveredToolCandidate,
@@ -252,6 +253,7 @@ const WriteArticleZodSchema = z.object({
   technical_bullets: z.array(z.string()).optional(),
   code_snippet: z.string().nullable().optional(),
   verdict: z.string().optional(),
+  daily_metaphor: z.string().nullable().optional(),
   x_summary: z.string().optional(),
   discussion_prompt: z.string().optional(),
   tags: z.array(z.string()).optional(),
@@ -367,6 +369,7 @@ const WRITE_ARTICLE_GEMINI_SCHEMA: Record<string, unknown> = {
     technical_bullets: { type: "ARRAY", items: { type: "STRING" } },
     code_snippet: { type: "STRING", nullable: true },
     verdict: { type: "STRING" },
+    daily_metaphor: { type: "STRING", nullable: true },
     x_summary: { type: "STRING" },
     discussion_prompt: { type: "STRING" },
     tags: { type: "ARRAY", items: { type: "STRING" } },
@@ -1629,6 +1632,214 @@ async function maybeUpsertDraftToolCandidate(
 }
 
 // ----------------------------------------------------------------------------
+// ADIM 6: Tier-1 Satır İçi Görsel Temizleyici + 3 Öğrenme Döngüsü (Hafıza Katmanı)
+// ----------------------------------------------------------------------------
+function stripNonTier1MarkdownImages(markdown: string): string {
+  if (!markdown || !markdown.includes("![")) return markdown;
+  // ![alt](url) ve hemen altındaki *Kaynak: ...* satırını denetle;
+  // URL doğrulanmış Tier-1 teknik domain değilse (veya ikincil basın/magazin ise) tamamen çıkar.
+  const cleaned = markdown.replace(
+    /^[ \t]*!\[[^\]]*\]\(([^)\s]+)\)[ \t]*(?:\r?\n[ \t]*\*Kaynak:[^*\n]*\*[ \t]*)?/gm,
+    (match, rawUrl: string) => {
+      const url = rawUrl.trim();
+      if (isStrictTier1InlineMediaUrl(url)) {
+        return match;
+      }
+      return "";
+    }
+  );
+  return cleaned.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function extractOpeningParagraph(markdown: string): string {
+  const blocks = markdown
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter((b) => b.length >= 40 && !b.startsWith("#") && !b.startsWith("-") && !b.startsWith("|") && !b.startsWith("!["));
+  const first = blocks[0] ?? "";
+  return first.replace(/\s+/g, " ").trim().slice(0, 260);
+}
+
+function extractClosingSentence(markdown: string, verdictFallback?: string): string {
+  const cleanVerdict = (verdictFallback ?? "").replace(/\s+/g, " ").trim();
+  const beforeSummaryHeading = markdown.split(/^##\s+/m)[0] ?? markdown;
+  const paras = beforeSummaryHeading
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter((b) => b.length >= 25 && !b.startsWith("#") && !b.startsWith("-") && !b.startsWith("!["));
+  const lastPara = paras[paras.length - 1] ?? cleanVerdict;
+  if (!lastPara) return "";
+  const sentences = lastPara
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 18);
+  const lastSentence = sentences[sentences.length - 1] ?? lastPara;
+  return lastSentence.slice(0, 190);
+}
+
+async function fetchGoldenExamplesForWriter(
+  supabase: SupabaseClient,
+  writerSlug: string
+): Promise<string> {
+  try {
+    const targetSlug = writerSlug.trim().toLowerCase();
+    const { data, error } = await supabase
+      .from("articles")
+      .select("id, title, content, simple_content, verdict, views, agent_meta, published_at")
+      .eq("status", "published")
+      .order("views", { ascending: false, nullsFirst: false })
+      .limit(50);
+
+    if (error || !Array.isArray(data) || data.length === 0) return "";
+
+    type CandidateRow = {
+      title: string;
+      opening: string;
+      closing: string;
+      score: number;
+    };
+
+    const candidates: CandidateRow[] = [];
+    for (const raw of data as Record<string, unknown>[]) {
+      const meta =
+        raw.agent_meta && typeof raw.agent_meta === "object" && !Array.isArray(raw.agent_meta)
+          ? (raw.agent_meta as Record<string, unknown>)
+          : {};
+      const author =
+        meta.author && typeof meta.author === "object" && !Array.isArray(meta.author)
+          ? (meta.author as Record<string, unknown>)
+          : {};
+      const rowSlug = String(author.slug ?? "").trim().toLowerCase();
+      if (rowSlug !== targetSlug) continue;
+
+      const body = String(raw.simple_content ?? raw.content ?? "").trim();
+      if (body.length < 180) continue;
+
+      const opening = extractOpeningParagraph(body);
+      const closing = extractClosingSentence(body, String(raw.verdict ?? ""));
+      if (!opening) continue;
+
+      const gate =
+        meta.editorial_gate &&
+        typeof meta.editorial_gate === "object" &&
+        !Array.isArray(meta.editorial_gate)
+          ? (meta.editorial_gate as Record<string, unknown>)
+          : {};
+      const revCount = Number(gate.revisionCount ?? meta.revisionCount ?? 0);
+      const riskLevel = String(gate.risk_level ?? "green").toLowerCase();
+      const views = Number(raw.views ?? 0);
+      const score =
+        (revCount === 0 ? 1000 : 0) +
+        (riskLevel === "green" ? 400 : 0) +
+        (Number.isFinite(views) ? Math.min(views, 10_000) : 0);
+
+      candidates.push({
+        title: String(raw.title ?? "").trim().slice(0, 90),
+        opening,
+        closing,
+        score,
+      });
+    }
+
+    if (candidates.length === 0) return "";
+    candidates.sort((a, b) => b.score - a.score);
+    const topTwo = candidates.slice(0, 2);
+
+    const formatted = topTwo
+      .map(
+        (item, idx) =>
+          `${idx + 1}) "${item.title}"\n   Açılış: ${item.opening}${
+            item.closing ? `\n   Kapanış: ${item.closing}` : ""
+          }`
+      )
+      .join("\n");
+
+    return formatted.slice(0, 900);
+  } catch (err) {
+    console.warn(`[pipeline-engine/memory] Altın örnek okunamadı (${writerSlug}):`, err);
+    return "";
+  }
+}
+
+async function recordAgentMemoryEntry(
+  supabase: SupabaseClient,
+  params: {
+    agentSlug: string;
+    entryType: "red_pen_lesson" | "metaphor_blacklist";
+    content: string;
+    articleId?: string | null;
+  }
+): Promise<void> {
+  try {
+    const cleanSlug = params.agentSlug.trim().toLowerCase();
+    const cleanContent = params.content.replace(/\s+/g, " ").trim().slice(0, 240);
+    if (!cleanSlug || cleanContent.length < 8) return;
+
+    await supabase.from("agent_memory_entries").insert({
+      agent_slug: cleanSlug,
+      entry_type: params.entryType,
+      content: cleanContent,
+      ...(params.articleId ? { article_id: params.articleId } : {}),
+    });
+  } catch (err) {
+    console.warn(
+      `[pipeline-engine/memory] agent_memory_entries kaydı atlandı (${params.entryType}):`,
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+async function fetchRedPenLessonsForWriter(
+  supabase: SupabaseClient,
+  writerSlug: string,
+  limit = 5
+): Promise<string[]> {
+  try {
+    const cleanSlug = writerSlug.trim().toLowerCase();
+    const { data, error } = await supabase
+      .from("agent_memory_entries")
+      .select("content")
+      .eq("agent_slug", cleanSlug)
+      .eq("entry_type", "red_pen_lesson")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error || !Array.isArray(data)) return [];
+    return (data as Array<{ content?: unknown }>)
+      .map((r) => (typeof r.content === "string" ? r.content.trim() : ""))
+      .filter((s) => s.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchRecentMetaphorBlacklist(
+  supabase: SupabaseClient,
+  limit = 10
+): Promise<string[]> {
+  try {
+    const { data, error } = await supabase
+      .from("agent_memory_entries")
+      .select("content")
+      .eq("entry_type", "metaphor_blacklist")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error || !Array.isArray(data)) return [];
+    return Array.from(
+      new Set(
+        (data as Array<{ content?: unknown }>)
+          .map((r) => (typeof r.content === "string" ? r.content.trim() : ""))
+          .filter((s) => s.length > 0)
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+// ----------------------------------------------------------------------------
 // ADIM 5: write_article (6 İhtisas Yazarı — 5 Kutulu Dossier + Gerçek Çift Katman + Cerrahi Revizyon)
 // ----------------------------------------------------------------------------
 export async function executeWriteArticle(
@@ -1739,6 +1950,9 @@ export async function executeWriteArticle(
     memoryMatches,
     internalLinkCandidates,
     corporateArchiveMatches,
+    goldenExamplesBlock,
+    redPenLessons,
+    recentMetaphors,
   ] = await Promise.all([
     researchDossier && researchDossier.primarySourceExcerpt.length >= 300
       ? Promise.resolve({
@@ -1755,6 +1969,9 @@ export async function executeWriteArticle(
     getBeatMemory(beat, queryForMemory),
     getInternalLinkCandidates(beat, queryForMemory, revisionArticleId ?? undefined),
     getAllTimeCorporateArchive(supabase, queryForMemory, revisionArticleId ?? undefined, 3),
+    fetchGoldenExamplesForWriter(supabase, reporterSlug),
+    fetchRedPenLessonsForWriter(supabase, reporterSlug, 5),
+    fetchRecentMetaphorBlacklist(supabase, 10),
   ]);
 
   let agentId: string | null = null;
@@ -1833,12 +2050,16 @@ ${String(previousArticle.verdict ?? "")}
     ? `1. Kerem'in KUTU 2 (Doğrulanmış Sayılar) verilerinden temiz bir **Markdown tablo** (\`| Metrik / Model | Değer | Not |\`) kur; tabloya yalnızca KUTU 2 / kaynakta birebir geçen sayıları yaz.`
     : `1. **TABLO YASAĞI:** Kerem'in KUTU 2 alanı **"VERİ YOK"** olarak kilitlidir. Kesinlikle Markdown tablo açma ve hiçbir sayı/yüzde/benchmark uydurma.`;
 
-  // Kerem KUTU 5'te 2+ resmi birincil görsel/grafik varsa, kapak dışındaki 1–2 grafiği Derin Analiz'e zorunlu göm
-  const box5Media = researchDossier?.box5_official_media ?? researchDossier?.officialMedia ?? [];
+  // Kerem KUTU 5'te doğrulanmış Tier-1 resmi teknik görsel/grafik varsa, kapak dışındaki 1–2 grafiği Derin Analiz'e göm;
+  // İkincil haber/magazin sitelerinden (The Verge, TechCrunch, Robb Report vb.) gelen hiçbir görsele ASLA izin verme!
+  const rawBox5Media = researchDossier?.box5_official_media ?? researchDossier?.officialMedia ?? [];
+  const box5Media = rawBox5Media.filter(
+    (m) => m && isStrictTier1InlineMediaUrl(m.imageUrl, m.sourceUrl)
+  );
   const inlineChartAssets = box5Media.length >= 2 ? box5Media.slice(1, 3) : [];
   const inlineChartMandatoryBlock =
     inlineChartAssets.length > 0
-      ? `\n[ZORUNLU BİRİNCİL GRAFİK / DİYAGRAM GÖMME — KUTU 5 KAPAK DIŞI]\nKerem birincil kaynaktan ${box5Media.length} resmi görsel/grafik çıkardı (ilki kapak olarak kullanılacak). Aşağıdaki kapak dışı resmi grafiklerden en az ${inlineChartAssets.length} tanesini Derin Analiz'in ilgili alt başlığının altına birebir Markdown görsel + kaynak atfı olarak ZORUNLU göm:\n${inlineChartAssets
+      ? `\n[ZORUNLU BİRİNCİL GRAFİK / DİYAGRAM GÖMME — KUTU 5 KAPAK DIŞI]\nKerem doğrulanmış Tier-1 teknik kaynaktan ${box5Media.length} resmi görsel/grafik çıkardı (ilki kapak olarak kullanılacak). Aşağıdaki kapak dışı resmi grafiklerden en az ${inlineChartAssets.length} tanesini Derin Analiz'in ilgili alt başlığının altına birebir Markdown görsel + kaynak atfı olarak ZORUNLU göm:\n${inlineChartAssets
           .map(
             (m, i) =>
               `${i + 1}) ![${m.caption.replace(/[\[\]]/g, "")}](${m.imageUrl})\n   *Kaynak: ${m.sourceName}*`
@@ -1848,8 +2069,26 @@ ${String(previousArticle.verdict ?? "")}
 
   const inlineChartRuleText =
     inlineChartAssets.length > 0
-      ? `4. **ZORUNLU BİRİNCİL GRAFİK:** Yukarıda verilen kapak dışı ${inlineChartAssets.length} resmi birincil grafik URL'sini (\`![Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) Derin Analiz'in ilgili alt başlığına MUTLAKA göm (3. parti basın görseli ASLA koyma).`
-      : `4. KUTU 5'te birincil kaynaktan resmi görsel/grafik varsa uygun yere Markdown görsel (\`![Kısa Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) ekle (3. parti basın görseli ASLA koyma).`;
+      ? `4. **ZORUNLU BİRİNCİL GRAFİK:** Yukarıda verilen kapak dışı ${inlineChartAssets.length} doğrulanmış Tier-1 resmi grafik URL'sini (\`![Açıklama](URL)\` ve hemen altında \`*Kaynak: ...*\`) Derin Analiz'in ilgili alt başlığına MUTLAKA göm (ikincil haber/magazin görseli ASLA koyma).`
+      : `4. Doğrulanmış Tier-1 resmi teknik grafik/şema yoksa Derin Analiz içine SIFIR görsel göm; hiçbir haber/magazin/stok fotoğrafı ekleme.`;
+
+  const learningLoopsPromptBlock = [
+    goldenExamplesBlock
+      ? `[ALTIN ÖRNEK HAFIZASI (KENDİ EN İYİ SESİN)]\nÖnceki en temiz yayınlarındaki ritmi ve açılış/kapanış keskinliğini koru:\n${goldenExamplesBlock}`
+      : "",
+    redPenLessons.length > 0
+      ? `[KIRMIZI KALEM DERS DEFTERİN (TEKRARLAMA)]\nArda ve Kaan'ın önceki yazılarında işaretlediği şu hataları bu yazıda KESİNLİKLE tekrarlama:\n${redPenLessons
+          .map((l, i) => `${i + 1}. ${l}`)
+          .join("\n")}`
+      : "",
+    recentMetaphors.length > 0
+      ? `[SON 10 YAZIDA KULLANILAN BENZETMELER (BUNLARI TEKRARLAMA, ÖZGÜN BENZETME BUL)]\n${recentMetaphors
+          .map((m, i) => `${i + 1}. ${m}`)
+          .join("\n")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   const sourceTextForWriter = (fallbackReadable.text || story.summary || title).slice(0, 12_000);
 
@@ -1889,7 +2128,7 @@ ${internalLinksPromptBlock}
 (Aday varsa Derin Analiz içinde en az 1–2 doğal Markdown iç linki \`[Başlık](/nabiz/slug)\` biçiminde bağlama yedir.)
 
 [MASA HAFIZASI]
-${memoryContext}
+${memoryContext}${learningLoopsPromptBlock ? `\n\n${learningLoopsPromptBlock}` : ""}
 
 ORTAK YAPISAL YASA — KATMAN 1 VE KATMAN 2 ASLA BİRBİRİNİ TEKRAR ETMEZ:
 
@@ -1917,6 +2156,7 @@ KATMAN 2 — DERİN ANALİZ (${deepDirective.modeLabel} — 550–850 kelime —
 - "technical_bullets": Habere özel 3–4 somut bulgu maddesi (her biri en az 1 tam cümle).
 - "code_snippet": YALNIZCA kaynakta gerçekten API çağrısı, CLI komutu veya kod örneği varsa somut ve kısa örnek yaz; yoksa KESİNLİKLE null dön.
 - "verdict": "SüperZeka Kararı" için 2–3 cümlelik dürüst, keskin editoryal yargı.
+- "daily_metaphor": Sade Anlatım'da kurduğun günlük hayat benzetmesinin 1 kısa cümlelik özeti (son 10 yazıda kullanılan benzetmelerden tamamen özgün olsun).
 
 OTONOM DİZİN ADAYI ("discovered_tool"):
 - Eğer bu haberde somut, yeni bir yapay zeka aracı, açık/kapalı model veya geliştirici platformu tanıtılıyorsa \`discovered_tool\` nesnesini doldur; genel sektör/regülasyon/araştırma haberiyse KESİNLİKLE \`null\` dön.
@@ -1939,6 +2179,7 @@ YALNIZCA geçerli JSON nesnesi döndür:
   "technical_bullets": ["...", "...", "..."],
   "code_snippet": null,
   "verdict": "...",
+  "daily_metaphor": "Sade Anlatım'da kullanılan özgün benzetmenin 1 cümlelik özeti",
   "x_summary": "...",
   "discussion_prompt": "...",
   "tags": ["...", "...", "..."],
@@ -1952,7 +2193,6 @@ YALNIZCA geçerli JSON nesnesi döndür:
     jsonMode: true,
     responseSchema: WRITE_ARTICLE_GEMINI_SCHEMA,
     schema: WriteArticleZodSchema,
-    temperature: revisionArticleId ? 0.3 : 0.4,
     fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} masası muhabiri ${authorName}'sin. ${voiceProfile.persona} ${voiceProfile.signatureRule}\n\n${NATURAL_TURKISH_QUALITY_SHIELD}`,
   });
 
@@ -1963,10 +2203,10 @@ YALNIZCA geçerli JSON nesnesi döndür:
   const summarySimple = parsed.summary_simple.trim() || story.summary || finalTitle;
   const oneLiner = parsed.one_liner ? stripSurroundingQuotes(parsed.one_liner) : "";
   const dailyImpact = parsed.daily_impact?.trim() ?? "";
-  const finalContent = parsed.content.trim() || summarySimple;
+  const finalContent = stripNonTier1MarkdownImages(parsed.content.trim() || summarySimple);
 
   let technicalSummary = parsed.technical_summary?.trim() ?? "";
-  let technicalContent = parsed.technical_content?.trim() ?? "";
+  let technicalContent = stripNonTier1MarkdownImages(parsed.technical_content?.trim() ?? "");
   let technicalBullets = cleanTechnicalBullets(parsed.technical_bullets, [
     summarySimple,
     technicalSummary,
@@ -2022,7 +2262,6 @@ YALNIZCA geçerli JSON döndür.`;
       jsonMode: true,
       responseSchema: TECHNICAL_COMPLETION_GEMINI_SCHEMA,
       schema: TechnicalCompletionZodSchema,
-      temperature: 0.35,
       fallbackSystemPrompt: `Sen SüperZeka.club'ın ${beatInfo.deskLabel} masası kıdemli analisti ${authorName}'sin. ${voiceProfile.persona}\n\n${NATURAL_TURKISH_QUALITY_SHIELD}`,
     });
 
@@ -2039,7 +2278,7 @@ YALNIZCA geçerli JSON döndür.`;
       normalizeCompareText(completed.technical_content) !==
         normalizeCompareText(finalContent)
     ) {
-      technicalContent = completed.technical_content.trim();
+      technicalContent = stripNonTier1MarkdownImages(completed.technical_content.trim());
     }
     const nextBullets = cleanTechnicalBullets(completed.technical_bullets, [
       summarySimple,
@@ -2297,6 +2536,18 @@ YALNIZCA geçerli JSON döndür.`;
     targetArticleId = String((createdArticle as Record<string, unknown>).id ?? "");
   }
 
+  // Öğrenme Döngüsü 3: Kullanılan günlük benzetmeyi `metaphor_blacklist` olarak kaydet (non-blocking)
+  const dailyMetaphor =
+    typeof parsed.daily_metaphor === "string" ? parsed.daily_metaphor.trim() : "";
+  if (dailyMetaphor.length >= 8) {
+    await recordAgentMemoryEntry(supabase, {
+      agentSlug: reporterSlug,
+      entryType: "metaphor_blacklist",
+      content: dailyMetaphor,
+      articleId: targetArticleId || null,
+    });
+  }
+
   // Otonom Dizin Adayı (non-blocking)
   let toolCandidateOutcome: { created: boolean; slug?: string; reason?: string } = {
     created: false,
@@ -2512,7 +2763,6 @@ YALNIZCA şu JSON formatında yanıt ver:
     agentSlug: "arda",
     userPrompt,
     jsonMode: true,
-    temperature: 0.1,
     schema: ArdaPostFactCheckZodSchema,
     fallbackSystemPrompt: `Sen Arda, SüperZeka.club Doğrulama Masası Denetçisisin. T1 (Sıfır Halüsinasyon), T2 (Tablo Dürüstlüğü) ve Yeşil/Sarı/Kırmızı risk sınıflamasını uygularsın.\n\n${PROMPT_INJECTION_SHIELD}`,
   });
@@ -2584,6 +2834,42 @@ YALNIZCA JSON dön: {"confirmed": false, "reason": "1-2 cümle net gerekçe"}`;
       },
     },
   });
+
+  // Öğrenme Döngüsü 2: Arda T1/T2 FAIL veya sarı/kırmızı risk yakaladıysa yazarın Kırmızı Kalem Ders Defterine kaydet
+  const ardaFlagged =
+    ardaReport.T1_zero_hallucination.status === "FAIL" ||
+    ardaReport.T2_table_honesty.status === "FAIL" ||
+    ardaReport.risk_level === "yellow" ||
+    ardaReport.risk_level === "red";
+  if (ardaFlagged) {
+    const authorMeta =
+      existingMeta.author &&
+      typeof existingMeta.author === "object" &&
+      !Array.isArray(existingMeta.author)
+        ? (existingMeta.author as Record<string, unknown>)
+        : {};
+    const writerSlugForLesson =
+      (typeof authorMeta.slug === "string" && authorMeta.slug.trim()) ||
+      BEAT_DESCRIPTORS[normalizeBeatKey(rec.beat)].reporterSlug;
+    const lessonParts: string[] = [];
+    if (ardaReport.T1_zero_hallucination.status === "FAIL") {
+      lessonParts.push(`T1: ${ardaReport.T1_zero_hallucination.evidence}`);
+    }
+    if (ardaReport.T2_table_honesty.status === "FAIL") {
+      lessonParts.push(`T2: ${ardaReport.T2_table_honesty.evidence}`);
+    }
+    if (ardaReport.risk_level === "yellow" || ardaReport.risk_level === "red") {
+      lessonParts.push(
+        `Risk(${ardaReport.risk_level}): ${ardaReport.risk_reason ?? "Kaynak teyidi eksik."}`
+      );
+    }
+    await recordAgentMemoryEntry(supabase, {
+      agentSlug: writerSlugForLesson,
+      entryType: "red_pen_lesson",
+      content: `Arda doğrulama dersi — ${lessonParts.join(" | ")}`,
+      articleId,
+    });
+  }
 
   let reviewJobId: string | null = null;
   if (!options?.skipEnqueue) {
@@ -2699,6 +2985,8 @@ export async function executeEditorReview(
     ardaReport = ArdaPostFactCheckZodSchema.parse({
       T1_zero_hallucination: fc.T1_zero_hallucination,
       T2_table_honesty: fc.T2_table_honesty,
+      risk_level: fc.risk_level,
+      risk_reason: fc.risk_reason,
     });
   } else {
     const fcOutcome = await executePostFactCheck(supabase, payload, { skipEnqueue: true });
@@ -2798,7 +3086,6 @@ YALNIZCA şu JSON formatında yanıt ver:
     agentSlug: "kaan",
     userPrompt,
     jsonMode: true,
-    temperature: 0.15,
     schema: KaanEditorialGateZodSchema,
     fallbackSystemPrompt:
       "Sen Kaan, SüperZeka.club Genel Yayın Yönetmenisin. Akşam Masası'nda K1–K6 siyah-beyaz baskı cetvelini uygularsın; ağır hatayı cerrahi revizyona gönderir, yalnızca K3/K6 üslup/SEO pürüzü varsa copy_edit_patch ile kendin düzeltip baskıya verirsin.",
@@ -2940,6 +3227,16 @@ YALNIZCA şu JSON formatında yanıt ver:
       ? (metaArda.red_second_check as { confirmed?: boolean; model?: string; reason?: string })
       : null);
 
+  const authorMetaForLesson =
+    existingMeta.author &&
+    typeof existingMeta.author === "object" &&
+    !Array.isArray(existingMeta.author)
+      ? (existingMeta.author as Record<string, unknown>)
+      : {};
+  const writerSlugForLesson =
+    (typeof authorMetaForLesson.slug === "string" && authorMetaForLesson.slug.trim()) ||
+    beatInfo.reporterSlug;
+
   // KIRMIZI RİSK KAPISI: İkinci güçlü model kesinleştirmedikçe ASLA otomatik yayınlama (status: "draft")!
   if (riskLevel === "red" && redSecondCheck?.confirmed !== true) {
     const redReason =
@@ -2973,6 +3270,13 @@ YALNIZCA şu JSON formatında yanıt ver:
         verifiedAt: "Kırmızı Risk — GYY Manuel Onayı Bekliyor",
         editorial_gate: editorialGateRecord,
       },
+    });
+
+    await recordAgentMemoryEntry(supabase, {
+      agentSlug: writerSlugForLesson,
+      entryType: "red_pen_lesson",
+      content: `Kaan kırmızı risk durdurması: ${redReason}`,
+      articleId,
     });
 
     return {
@@ -3031,14 +3335,24 @@ YALNIZCA şu JSON formatında yanıt ver:
 
     await safeAdminUpdate(supabase, "articles", articleId, {
       ...patchUpdates,
+      status: "draft",
       agent_meta: {
         ...existingMeta,
         verifiedAt: copyEdited
-          ? "Arda + Kaan Copy-Edit Onaylı"
-          : "Arda + Kaan Baskı Onaylı",
+          ? "Arda + Kaan Copy-Edit Onaylı (İpek Kapağı Bekliyor)"
+          : "Arda + Kaan Baskı Onaylı (İpek Kapağı Bekliyor)",
         editorial_gate: editorialGateRecord,
       },
     });
+
+    if (onlyCopyEditableFail && failedChecks.length > 0) {
+      await recordAgentMemoryEntry(supabase, {
+        agentSlug: writerSlugForLesson,
+        entryType: "red_pen_lesson",
+        content: `Kaan copy-edit düzeltmesi: ${failedChecks.join(" | ")}`,
+        articleId,
+      });
+    }
 
     let coverJobId: string | null = null;
     if (!options?.skipEnqueue) {
@@ -3106,6 +3420,15 @@ YALNIZCA şu JSON formatında yanıt ver:
         editorial_gate: editorialGateRecord,
       },
     });
+
+    if (failedChecks.length > 0) {
+      await recordAgentMemoryEntry(supabase, {
+        agentSlug: writerSlugForLesson,
+        entryType: "red_pen_lesson",
+        content: `Kaan revizyon notu: ${failedChecks[0]}`,
+        articleId,
+      });
+    }
 
     let revJobId: string | null = null;
     if (!options?.skipEnqueue) {
@@ -3191,6 +3514,15 @@ YALNIZCA şu JSON formatında yanıt ver:
       editorial_gate: editorialGateRecord,
     },
   });
+
+  if (failedChecks.length > 0) {
+    await recordAgentMemoryEntry(supabase, {
+      agentSlug: writerSlugForLesson,
+      entryType: "red_pen_lesson",
+      content: `Kaan yayın durdurma dersi: ${failedChecks[0]}`,
+      articleId,
+    });
+  }
 
   return {
     decision: "held_as_draft",
@@ -3285,16 +3617,49 @@ export async function executeGenerateCoverImage(
       ? (existingMeta.editorial_gate as Record<string, unknown>)
       : null;
   const gateDecision =
-    typeof editorialGate?.decision === "string" ? editorialGate.decision : "";
-  // test-single-story laboratuvar modu (`skipEnqueue: true`) hariç: Kaan+İpek sonrası beklemeden otomatik yayınla!
+    typeof editorialGate?.decision === "string" ? editorialGate.decision.trim() : "";
+  const gateRiskLevel =
+    typeof editorialGate?.risk_level === "string"
+      ? editorialGate.risk_level.trim().toLowerCase()
+      : "";
+  const gateRedSecondCheck =
+    editorialGate?.red_second_check &&
+    typeof editorialGate.red_second_check === "object" &&
+    !Array.isArray(editorialGate.red_second_check)
+      ? (editorialGate.red_second_check as Record<string, unknown>)
+      : null;
+
+  // test-single-story laboratuvar modu (`skipEnqueue: true`) hariç:
+  // KESİN BEYAZ LİSTE DUVARI — Yalnızca Kaan açıkça onayladıysa (`approved` / `approved_with_copy_edit`)
+  // ve doğrulanmamış kırmızı risk yoksa kapak + yayın izni verilir!
   const isLabMode = Boolean(
     options?.skipEnqueue || payload.lab_mode === true || payload.skip_auto_publish === true
   );
-  const isBlockedByGate =
-    gateDecision === "rejected" ||
-    gateDecision === "held_red_risk_draft" ||
-    gateDecision === "held_yellow_risk_draft";
-  const shouldAutoPublishNow = !isLabMode && !isBlockedByGate;
+  const isApprovedByKaan =
+    gateDecision === "approved" || gateDecision === "approved_with_copy_edit";
+  const hasUnconfirmedRedRisk =
+    gateRiskLevel === "red" && gateRedSecondCheck?.confirmed !== true;
+
+  if (!isLabMode && (!isApprovedByKaan || hasUnconfirmedRedRisk)) {
+    await safeAdminUpdate(supabase, "articles", articleId, {
+      status: "draft",
+    });
+    return {
+      modelUsed: "gate-guard/blocked",
+      result: {
+        message: `KESİN YAYIN DUVARI: "${title}" Kaan onayı taşımadığı (decision=${
+          gateDecision || "yok"
+        }, risk=${gateRiskLevel || "yok"}) için kapak ve yayın engellendi; status='draft' kilitli.`,
+        blocked: true,
+        articleId,
+        gateDecision: gateDecision || null,
+        gateRiskLevel: gateRiskLevel || null,
+      },
+      nextJobsCreated: 0,
+    };
+  }
+
+  const shouldAutoPublishNow = !isLabMode && isApprovedByKaan && !hasUnconfirmedRedRisk;
   const autoPublishFields: Record<string, unknown> = shouldAutoPublishNow
     ? {
         status: "published",
@@ -3322,7 +3687,8 @@ export async function executeGenerateCoverImage(
       m &&
       typeof m.imageUrl === "string" &&
       typeof m.sourceUrl === "string" &&
-      isPrimaryMediaAllowedPage(m.sourceUrl, m.imageUrl)
+      isPrimaryMediaAllowedPage(m.sourceUrl, m.imageUrl) &&
+      isStrictTier1InlineMediaUrl(m.imageUrl, m.sourceUrl)
   );
 
   try {
@@ -3464,27 +3830,12 @@ export async function executeGenerateCoverImage(
       nextJobsCreated: distributionJobId ? 1 : 0,
     };
   } catch (err) {
-    // Son denemede dahi başarısız olduysa onaylı makale taslakta asılı kalmasın ve Ece dağıtımı kuyruğa alınsın
-    if (jobMeta.attempts >= jobMeta.maxAttempts) {
-      if (shouldAutoPublishNow) {
-        try {
-          await safeAdminUpdate(supabase, "articles", articleId, autoPublishFields);
-        } catch {
-          // ignore secondary publish fallback error
-        }
-      }
-      if (!options?.skipEnqueue) {
-        try {
-          await enqueueJob(supabase, "generate_distribution", {
-            article_id: articleId,
-            slug,
-            title,
-          });
-        } catch {
-          // ignore secondary queue error
-        }
-      }
-    }
+    // KESİN DUVAR: İpek kapak görselini başarıyla kaydetmeden makale ASLA `published` yapılmaz
+    // ve dağıtım (Ece) kuyruğa alınmaz — makale güvenli biçimde `draft` kalır.
+    console.error(
+      `[pipeline-engine] İpek kapak görseli başarısız (${articleId}, deneme ${jobMeta.attempts}/${jobMeta.maxAttempts}); makale draft kalıyor:`,
+      err instanceof Error ? err.message : err
+    );
     throw err;
   }
 }
@@ -3520,6 +3871,20 @@ async function executeGenerateDistribution(
   }
 
   const rec = articleRow as Record<string, unknown>;
+  // KESİN DUVAR: Yalnızca `status === 'published'` makaleler dağıtıma (Ece / X) alınabilir!
+  if (rec.status !== "published") {
+    return {
+      modelUsed: "gate-guard/skipped",
+      result: {
+        message: `KESİN YAYIN DUVARI: Makale (${articleId}) status='${String(
+          rec.status ?? "draft"
+        )}' olduğu için Ece dağıtımı ve X paylaşımı atlandı.`,
+        skipped: true,
+        articleId,
+      },
+      nextJobsCreated: 0,
+    };
+  }
   const title =
     (typeof rec.title === "string" && rec.title.trim()) ||
     (typeof payload.title === "string" && payload.title.trim()) ||
@@ -3589,7 +3954,6 @@ YALNIZCA geçerli JSON döndür:
     jsonMode: true,
     responseSchema: ECE_DISTRIBUTION_GEMINI_SCHEMA,
     schema: EceDistributionZodSchema,
-    temperature: 0.45,
     fallbackSystemPrompt: `Sen Ece, SüperZeka.club Dağıtım ve Sosyal Medya Editörüsün.\n\n${NATURAL_TURKISH_QUALITY_SHIELD}`,
   });
 

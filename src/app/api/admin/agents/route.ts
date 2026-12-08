@@ -6,6 +6,7 @@ import {
   DEFAULT_FALLBACK_MODEL,
   DEFAULT_PRIMARY_MODEL,
 } from "@/lib/ai/router";
+import { getDefaultAgentTemperature } from "@/lib/ai-router";
 
 interface NormalizedRule {
   id: string;
@@ -116,6 +117,17 @@ export async function GET() {
         ? rawFallback || "google/gemini-2.5-flash-image"
         : rawFallback || DEFAULT_FALLBACK_MODEL;
 
+      const rawTemp =
+        typeof raw.temperature === "number"
+          ? raw.temperature
+          : typeof raw.temperature === "string" && raw.temperature.trim() !== ""
+            ? Number(raw.temperature)
+            : Number.NaN;
+      const temperature =
+        Number.isFinite(rawTemp) && rawTemp >= 0 && rawTemp <= 1.5
+          ? Math.min(1, Math.max(0, Math.round(rawTemp * 100) / 100))
+          : getDefaultAgentTemperature(slug);
+
       return {
         id,
         slug,
@@ -125,6 +137,7 @@ export async function GET() {
         provider,
         model_id: modelId,
         fallback_model_id: fallbackModelId,
+        temperature,
         system_prompt: String(raw.system_prompt ?? ""),
         avatar_url: typeof raw.avatar_url === "string" ? raw.avatar_url.trim() : "",
         is_active: raw.is_active !== false,

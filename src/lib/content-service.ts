@@ -1045,6 +1045,7 @@ export async function incrementArticleViews(articleId: string): Promise<void> {
       .from("articles")
       .select("views")
       .eq("id", trimmed)
+      .eq("status", "published")
       .maybeSingle();
 
     if (row && typeof row === "object" && "views" in row) {
@@ -1052,7 +1053,8 @@ export async function incrementArticleViews(articleId: string): Promise<void> {
       await supabase
         .from("articles")
         .update({ views: current + 1 })
-        .eq("id", trimmed);
+        .eq("id", trimmed)
+        .eq("status", "published");
     }
   } catch {
     // Okuma sayacı hatası kullanıcı deneyimini asla etkilememeli

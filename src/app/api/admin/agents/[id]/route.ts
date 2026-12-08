@@ -13,6 +13,7 @@ interface UpdateAgentBody {
   primary_model?: unknown;
   fallback_model_id?: unknown;
   fallback_model?: unknown;
+  temperature?: unknown;
   system_prompt?: unknown;
   avatar_url?: unknown;
   is_active?: unknown;
@@ -86,6 +87,20 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
   if (typeof body.is_active === "boolean") {
     updatePayload.is_active = body.is_active;
+  }
+  if (typeof body.temperature === "number" && Number.isFinite(body.temperature)) {
+    updatePayload.temperature = Math.min(
+      1,
+      Math.max(0, Math.round(body.temperature * 100) / 100)
+    );
+  } else if (typeof body.temperature === "string" && body.temperature.trim() !== "") {
+    const parsedTemp = Number(body.temperature);
+    if (Number.isFinite(parsedTemp)) {
+      updatePayload.temperature = Math.min(
+        1,
+        Math.max(0, Math.round(parsedTemp * 100) / 100)
+      );
+    }
   }
 
   try {

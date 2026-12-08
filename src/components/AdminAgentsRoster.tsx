@@ -36,6 +36,7 @@ export interface AgentItem {
   provider: "gemini" | "openrouter" | "deepseek" | "cloudflare";
   model_id: string;
   fallback_model_id: string;
+  temperature: number;
   system_prompt: string;
   is_active: boolean;
   active_rules_count: number;
@@ -184,6 +185,7 @@ export function AdminAgentsRoster({
         model_id: string;
         useCustomModel: boolean;
         fallback_model_id: string;
+        temperature: number;
         system_prompt: string;
         is_active: boolean;
       }
@@ -216,6 +218,10 @@ export function AdminAgentsRoster({
           model_id: a.model_id,
           useCustomModel: Boolean(a.model_id && knownList.length > 0 && !isKnown),
           fallback_model_id: a.fallback_model_id,
+          temperature:
+            typeof a.temperature === "number" && Number.isFinite(a.temperature)
+              ? a.temperature
+              : 0.35,
           system_prompt: a.system_prompt,
           is_active: a.is_active,
         };
@@ -431,6 +437,7 @@ export function AdminAgentsRoster({
           provider: draft.provider,
           model_id: draft.model_id.trim(),
           fallback_model_id: draft.fallback_model_id.trim(),
+          temperature: draft.temperature,
           system_prompt: draft.system_prompt,
           is_active: draft.is_active,
         }),
@@ -449,6 +456,7 @@ export function AdminAgentsRoster({
                 provider: draft.provider,
                 model_id: draft.model_id.trim(),
                 fallback_model_id: draft.fallback_model_id.trim(),
+                temperature: draft.temperature,
                 system_prompt: draft.system_prompt,
                 is_active: draft.is_active,
               }
@@ -811,6 +819,10 @@ export function AdminAgentsRoster({
               model_id: agent.model_id,
               useCustomModel: false,
               fallback_model_id: agent.fallback_model_id,
+              temperature:
+                typeof agent.temperature === "number" && Number.isFinite(agent.temperature)
+                  ? agent.temperature
+                  : 0.35,
               system_prompt: agent.system_prompt,
               is_active: agent.is_active,
             };
@@ -821,6 +833,7 @@ export function AdminAgentsRoster({
               draft.provider !== agent.provider ||
               draft.model_id !== agent.model_id ||
               draft.fallback_model_id !== agent.fallback_model_id ||
+              Math.abs(draft.temperature - (agent.temperature ?? 0.35)) > 0.001 ||
               draft.system_prompt !== agent.system_prompt ||
               draft.is_active !== agent.is_active;
 
@@ -894,6 +907,9 @@ export function AdminAgentsRoster({
                           )}
                           <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
                             {agent.active_rules_count} Aktif Kural
+                          </span>
+                          <span className="border border-[var(--grid-line)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                            Temp {draft.temperature.toFixed(2)}
                           </span>
                         </div>
                         <h3 className="mt-1.5 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -1115,6 +1131,33 @@ export function AdminAgentsRoster({
                         }
                         className="w-full rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs focus:border-[var(--accent)] focus:outline-none"
                       />
+                    </div>
+
+                    <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border border-[var(--grid-line)] bg-[var(--bg-surface)] px-3 py-2">
+                      <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <span>Sıcaklık (Temperature)</span>
+                        <span className="rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-semibold text-[var(--text-primary)]">
+                          {draft.temperature.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 flex-1 min-w-[160px] max-w-[260px]">
+                        <span className="font-mono text-[9.5px] text-[var(--text-muted)]">0.0</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={draft.temperature}
+                          onChange={(e) =>
+                            updateDraft(agent.id, {
+                              temperature: Math.min(1, Math.max(0, Number(e.target.value))),
+                            })
+                          }
+                          aria-label={`${agent.name} temperature`}
+                          className="w-full accent-[var(--accent)] cursor-pointer"
+                        />
+                        <span className="font-mono text-[9.5px] text-[var(--text-muted)]">1.0</span>
+                      </div>
                     </div>
                   </div>
 
