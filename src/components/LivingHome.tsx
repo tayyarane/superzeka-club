@@ -432,10 +432,18 @@ export function LivingHome({
                       Türkçe
                     </p>
                     <p className="font-mono text-sm font-bold text-[var(--text-primary)]">
-                      {tool.turkishScore.toFixed(1)}
-                      <span className="text-[10px] font-normal text-[var(--text-muted)]">
-                        /10
-                      </span>
+                      {tool.turkishScore !== null ? (
+                        <>
+                          {tool.turkishScore.toFixed(1)}
+                          <span className="text-[10px] font-normal text-[var(--text-muted)]">
+                            /10
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[10.5px] font-semibold text-[var(--accent)]">
+                          Ön Değ.
+                        </span>
+                      )}
                     </p>
                   </div>
                 </Link>

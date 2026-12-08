@@ -169,11 +169,11 @@ const TurkishModelCardSchema = z.object({
   description: z.string().min(30).max(520),
   best_for: z.string().min(8).max(200),
   turkish_note: z.string().min(12).max(240),
-  turkish_score: z.number().min(5.5).max(9.6),
-  pricing_detail: z.string().min(8).max(160).optional(),
+  turkish_score: z.number().min(1).max(10).nullable().optional(),
+  pricing_detail: z.string().min(8).max(180).optional(),
   parameters_label: z.string().min(1).max(24).nullable().optional(),
-  min_vram_gb: z.number().int().min(2).max(96),
-  min_ram_gb: z.number().int().min(4).max(128),
+  min_vram_gb: z.number().int().min(2).max(1024),
+  min_ram_gb: z.number().int().min(4).max(1024),
   ollama_cmd: z.string().min(6).max(80).nullable().optional(),
 });
 
@@ -535,10 +535,79 @@ function stripJsonFences(raw: string): string {
     .trim();
 }
 
+const BANNED_INTERNAL_COPY_REGEX =
+  /(otonom motor|aday olarak eklendi|editör incelemesi bekliyor|türkçe metinlerle de etkili sonuçlar verebilir)/i;
+
+const RESTRICTED_LICENSE_REGEX =
+  /(non-?commercial|cc-by-nc|nc-?\d|research[- ]?only|academic[- ]?only|commercial\s+license\s+required|proprietary|closed|other|custom|bfl-?non-?commercial)/i;
+
+const PERMISSIVE_LICENSE_REGEX =
+  /(apache|mit|bsd|mpl|cc-by-4|cc0|unlicense|openrail|gemma|qwen|qwen-research-free)/i;
+
+function resolvePricingForModel(params: {
+  license: string;
+  gated?: boolean | string;
+  readmeExcerpt: string;
+  minVramGb: number;
+}): {
+  pricing: "Ücretsiz" | "Freemium" | "API / Kısıtlı Lisans";
+  pricingDetail: string;
+  isServerOnly: boolean;
+} {
+  const isServerOnly = params.minVramGb > 48;
+  const licenseText = params.license.trim();
+  const hasRestrictedLicense =
+    RESTRICTED_LICENSE_REGEX.test(licenseText) ||
+    RESTRICTED_LICENSE_REGEX.test(params.readmeExcerpt.slice(0, 1200)) ||
+    params.gated === true ||
+    params.gated === "manual" ||
+    (!PERMISSIVE_LICENSE_REGEX.test(licenseText) &&
+      licenseText.toUpperCase() !== "AÇIK AĞIRLIK" &&
+      /(license|custom|terms|restricted)/i.test(licenseText));
+
+  if (isServerOnly) {
+    return {
+      pricing: "API / Kısıtlı Lisans",
+      pricingDetail: `${licenseText} • Sunucu / Bulut (48+ GB VRAM) — Çoklu GPU kümesi veya API gerektirir`,
+      isServerOnly: true,
+    };
+  }
+
+  if (hasRestrictedLicense) {
+    return {
+      pricing: "API / Kısıtlı Lisans",
+      pricingDetail: `${licenseText} • Ticari/yerel kullanım kısıtlı lisans (lisans koşullarını inceleyin)`,
+      isServerOnly: false,
+    };
+  }
+
+  if (/(api\s+key|subscription|paid\s+tier|credits|freemium)/i.test(params.readmeExcerpt.slice(0, 1200))) {
+    return {
+      pricing: "Freemium",
+      pricingDetail: `${licenseText} • Ücretsiz ağırlıklar + bulut API katmanı`,
+      isServerOnly: false,
+    };
+  }
+
+  return {
+    pricing: "Ücretsiz",
+    pricingDetail: `${licenseText} • Kendi bilgisayarında ücretsiz yerel kurulum`,
+    isServerOnly: false,
+  };
+}
+
+function sanitizeCardField(raw: string, fallback: string): string {
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned || BANNED_INTERNAL_COPY_REGEX.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 /**
- * Yeni keşfedilen açık ağırlıklı model için `gemini-2.5-flash` ile
- * sıfır çeviri kokusu, temiz Türkçe Dizin kartı üretir.
- * GEMINI_API_KEY yoksa veya hata olursa temiz kurallı Türkçe yedek döner.
+ * Yeni keşfedilen açık ağırlıklı model için `gemini-3.5-flash-lite` (yedek OpenRouter)
+ * ile sıfır çeviri kokusu, temiz Türkçe Dizin kartı üretir.
+ * Henüz test edilmemiş yeni modellerde sabit 8–9 puan basılmaz (`turkish_score: null`).
  */
 async function generateTurkishModelCardWithGemini(params: {
   repoId: string;
@@ -546,6 +615,11 @@ async function generateTurkishModelCardWithGemini(params: {
   maker: string;
   category: CategoryConfig;
   license: string;
+  pricingInfo: {
+    pricing: "Ücretsiz" | "Freemium" | "API / Kısıtlı Lisans";
+    pricingDetail: string;
+    isServerOnly: boolean;
+  };
   tags: string[];
   likes: number;
   downloads: number;
@@ -555,25 +629,36 @@ async function generateTurkishModelCardWithGemini(params: {
   fallbackRamGb: number;
   fallbackOllamaCmd: string | null;
 }): Promise<TurkishModelCard> {
+  const isServerOnly = params.pricingInfo.isServerOnly || params.fallbackVramGb > 48;
   const fallbackCard: TurkishModelCard = {
-    tagline: `${params.displayName} — ${params.category.turkishLabel} için ücretsiz açık ağırlıklı model`,
-    description: `${params.maker} tarafından ${params.license} lisansıyla yayımlanan${
-      params.fallbackParamLabel ? ` ${params.fallbackParamLabel} parametreli` : ""
-    } açık ağırlıklı ${params.category.turkishLabel.toLocaleLowerCase("tr-TR")} modeli. Yaklaşık ${
-      params.fallbackVramGb
-    } GB VRAM ile kendi bilgisayarında aboneliksiz çalıştırılabilir.`,
-    best_for: `${params.category.turkishLabel}, çevrimdışı yerel üretim (${params.fallbackVramGb} GB+ VRAM)`,
+    tagline: isServerOnly
+      ? `${params.displayName} — ${params.category.turkishLabel} için sunucu/bulut sınıfı model`
+      : `${params.displayName} — ${params.category.turkishLabel} için açık ağırlıklı model`,
+    description: isServerOnly
+      ? `${params.maker} tarafından ${params.license} lisansıyla yayımlanan${
+          params.fallbackParamLabel ? ` ${params.fallbackParamLabel} parametreli` : ""
+        } yüksek kapasiteli ${params.category.turkishLabel.toLocaleLowerCase("tr-TR")} modeli. ${
+          params.fallbackVramGb
+        } GB VRAM gereksinimi nedeniyle kurumsal GPU kümesi veya bulut API üzerinden çalıştırılır.`
+      : `${params.maker} tarafından ${params.license} lisansıyla yayımlanan${
+          params.fallbackParamLabel ? ` ${params.fallbackParamLabel} parametreli` : ""
+        } açık ağırlıklı ${params.category.turkishLabel.toLocaleLowerCase("tr-TR")} modeli. Yaklaşık ${
+          params.fallbackVramGb
+        } GB VRAM ile yerel donanımda çalıştırılabilir.`,
+    best_for: isServerOnly
+      ? `${params.category.turkishLabel}, sunucu/küme ölçekli çıkarım (${params.fallbackVramGb} GB+ VRAM)`
+      : `${params.category.turkishLabel}, yerel üretim (${params.fallbackVramGb} GB+ VRAM)`,
     turkish_note:
       params.category.pipelineTag === "text-generation" ||
       params.category.pipelineTag === "image-text-to-text"
-        ? "Çok dilli açık ağırlıklı model; teknik Türkçe ve günlük talimatlarda yerel kullanım için uygundur."
-        : "Türkçe veya İngilizce istemlerle yerel üretim destekler; en tutarlı sonuç için kısa ve net tarifler önerilir.",
-    turkish_score: 8,
-    pricing_detail: `${params.license} • Kendi bilgisayarında %100 ücretsiz`,
+        ? "Çok dilli temel destek sunar; kapsamlı SüperZeka Türkçe benchmark testi henüz tamamlanmadı (Ön Değerlendirme)."
+        : "İstem dili ve çıktı tutarlılığı için editoryal Türkçe testi sırada (Ön Değerlendirme).",
+    turkish_score: null,
+    pricing_detail: params.pricingInfo.pricingDetail,
     parameters_label: params.fallbackParamLabel,
     min_vram_gb: params.fallbackVramGb,
     min_ram_gb: params.fallbackRamGb,
-    ollama_cmd: params.fallbackOllamaCmd,
+    ollama_cmd: isServerOnly ? null : params.fallbackOllamaCmd,
   };
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -583,21 +668,28 @@ async function generateTurkishModelCardWithGemini(params: {
   }
 
   const systemPrompt =
-    "Sen Tarık, SüperZeka.club Dizin Masası Analistisin. Türkiye'deki kullanıcılar için sıfır çeviri kokulu, klişesiz ve doğal Türkçe açık ağırlıklı model kartları üretirsin. Sadece geçerli JSON döndür.";
+    "Sen Tarık, SüperZeka.club Dizin Masası Analistisin. Türkiye'deki kullanıcılar için sıfır çeviri kokulu, klişesiz ve dürüst Türkçe model kartları üretirsin. Sadece geçerli JSON döndür.";
 
   const prompt = [
-    "Aşağıdaki Hugging Face açık ağırlıklı modeli incele ve Türkiye'deki kullanıcılar için temiz, doğal, sıfır çeviri kokulu Türkçe Dizin kartı üret.",
-    "KLIŞE YASAĞI: 'devrim niteliğinde', 'oyun değiştirici', 'çığır açan', 'hızla değişen dünyada' gibi laflar YASAK.",
+    "Aşağıdaki Hugging Face modelini incele ve Türkiye'deki kullanıcılar için temiz, doğal, sıfır çeviri kokulu Türkçe Dizin kartı üret.",
+    "KESİN YASAKLAR:",
+    "- 'devrim niteliğinde', 'oyun değiştirici', 'çığır açan', 'hızla değişen dünyada' gibi klişeler YASAK.",
+    "- 'otonom motor tarafından aday olarak eklendi', 'editör incelemesi bekliyor', 'Türkçe metinlerle de etkili sonuçlar verebilir' gibi iç sistem veya şablon cümleleri KESİNLİKLE YASAK.",
+    isServerOnly
+      ? "- BU MODEL 48 GB ÜSTÜ VRAM GEREKTİREN SUNUCU/BULUT SINIFIDIR: Asla 'kendi bilgisayarında ücretsiz çalıştır' yazma; Sunucu / Bulut (48+ GB VRAM) sınıfı olduğunu açıkça belirt."
+      : "- Lisans ticari veya yerel kısıt içeriyorsa asla '%100 ücretsiz' yazma; lisans durumunu dürüstçe belirt.",
+    "- Henüz editoryal Türkçe testinden geçmediği için `turkish_score` alanını her zaman `null` bırak.",
     "",
     `MODEL REPO: ${params.repoId}`,
     `GÖRÜNEN AD: ${params.displayName}`,
     `ÜRETİCİ: ${params.maker}`,
     `KATEGORİ: ${params.category.pipelineTag} (${params.category.turkishLabel})`,
     `LİSANS: ${params.license}`,
+    `FİYAT / ERİŞİM SINIFI: ${params.pricingInfo.pricing} (${params.pricingInfo.pricingDetail})`,
     `BEĞENİ / İNDİRME: ${params.likes} beğeni / ${params.downloads} indirme`,
     `TAHMİNİ PARAMETRE: ${params.fallbackParamLabel ?? "Bilinmiyor"}`,
     `TAHMİNİ VRAM / RAM: ${params.fallbackVramGb} GB VRAM / ${params.fallbackRamGb} GB RAM`,
-    `TAHMİNİ OLLAMA KOMUTU: ${params.fallbackOllamaCmd ?? "yok (null bırak)"}`,
+    `TAHMİNİ OLLAMA KOMUTU: ${isServerOnly ? "yok (sunucu sınıfı — null bırak)" : (params.fallbackOllamaCmd ?? "yok (null bırak)")}`,
     `ETİKETLER: ${params.tags.slice(0, 14).join(", ") || "yok"}`,
     `README ÖZETİ: ${params.readmeExcerpt || "(README alınamadı, repo bilgilerine dayan)"}`,
     "",
@@ -608,14 +700,15 @@ async function generateTurkishModelCardWithGemini(params: {
         description: "2-3 cümlelik akıcı, somut Türkçe açıklama (ne yapar, hangi farkı yaratır)",
         best_for: "Virgülle ayrılmış 2-3 somut kullanım senaryosu (Türkçe)",
         turkish_note:
-          "Modelin Türkçe desteği / Türkiye'deki kullanıcı için pratik notu (dürüst, abartısız, 1 cümle)",
-        turkish_score: 8,
-        pricing_detail: "Lisans ve ücretsiz yerel kullanım özeti (örn. 'Apache 2.0 • Yerel donanımda ücretsiz')",
+          "Modelin Türkçe desteği / Türkiye'deki kullanıcı için dürüst pratik gözlemi (1 cümle, şablon yok)",
+        turkish_score: null,
+        pricing_detail: params.pricingInfo.pricingDetail,
         parameters_label: "Varsa '8B', '14B', '82M' gibi kısa etiket, yoksa null",
         min_vram_gb: params.fallbackVramGb,
         min_ram_gb: params.fallbackRamGb,
-        ollama_cmd:
-          "Yalnızca resmi Ollama kütüphanesinde bulunan bir LLM/VLM ise 'ollama run ...', değilse null",
+        ollama_cmd: isServerOnly
+          ? null
+          : "Yalnızca resmi Ollama kütüphanesinde bulunan bir masaüstü LLM/VLM ise 'ollama run ...', değilse null",
       },
       null,
       2
@@ -628,20 +721,26 @@ async function generateTurkishModelCardWithGemini(params: {
       const validated = TurkishModelCardSchema.safeParse(parsedJson);
       if (!validated.success) return null;
       const d = validated.data;
+      const resolvedVram = Math.round(d.min_vram_gb);
+      const resolvedServerOnly = resolvedVram > 48 || isServerOnly;
       const sanitizedOllama =
-        d.ollama_cmd && /^ollama\s+run\s+[a-z0-9._:/-]+$/i.test(d.ollama_cmd.trim())
+        !resolvedServerOnly &&
+        d.ollama_cmd &&
+        /^ollama\s+run\s+[a-z0-9._:/-]+$/i.test(d.ollama_cmd.trim())
           ? d.ollama_cmd.trim()
-          : params.fallbackOllamaCmd;
+          : resolvedServerOnly
+            ? null
+            : params.fallbackOllamaCmd;
 
       return {
-        tagline: d.tagline.trim(),
-        description: d.description.trim(),
-        best_for: d.best_for.trim(),
-        turkish_note: d.turkish_note.trim(),
-        turkish_score: Math.min(10, Math.max(1, Math.round(d.turkish_score))),
-        pricing_detail: d.pricing_detail?.trim() || fallbackCard.pricing_detail,
+        tagline: sanitizeCardField(d.tagline, fallbackCard.tagline),
+        description: sanitizeCardField(d.description, fallbackCard.description),
+        best_for: sanitizeCardField(d.best_for, fallbackCard.best_for),
+        turkish_note: sanitizeCardField(d.turkish_note, fallbackCard.turkish_note),
+        turkish_score: null, // Yeni keşfedilen modeller sabit puan almaz → Ön Değerlendirme
+        pricing_detail: params.pricingInfo.pricingDetail,
         parameters_label: d.parameters_label?.trim() || params.fallbackParamLabel,
-        min_vram_gb: Math.round(d.min_vram_gb),
+        min_vram_gb: resolvedVram,
         min_ram_gb: Math.round(d.min_ram_gb),
         ollama_cmd: sanitizedOllama,
       };
@@ -1039,6 +1138,12 @@ async function runFiveCategoryHuggingFaceSync(
     const maker = formatMakerName(org);
     const license = extractLicenseLabel(mergedModel);
     const tags = Array.isArray(mergedModel.tags) ? mergedModel.tags : [];
+    const pricingInfo = resolvePricingForModel({
+      license,
+      gated: mergedModel.gated,
+      readmeExcerpt,
+      minVramGb,
+    });
 
     const card = await generateTurkishModelCardWithGemini({
       repoId,
@@ -1046,6 +1151,7 @@ async function runFiveCategoryHuggingFaceSync(
       maker,
       category: cfg,
       license,
+      pricingInfo,
       tags,
       likes: mergedModel.likes ?? 0,
       downloads: mergedModel.downloads ?? 0,
@@ -1053,8 +1159,18 @@ async function runFiveCategoryHuggingFaceSync(
       fallbackParamLabel: paramInfo?.label ?? null,
       fallbackVramGb: minVramGb,
       fallbackRamGb: minRamGb,
-      fallbackOllamaCmd: ollamaCmd,
+      fallbackOllamaCmd: pricingInfo.isServerOnly ? null : ollamaCmd,
     });
+
+    const finalPricingInfo =
+      card.min_vram_gb > 48 && !pricingInfo.isServerOnly
+        ? resolvePricingForModel({
+            license,
+            gated: mergedModel.gated,
+            readmeExcerpt,
+            minVramGb: card.min_vram_gb,
+          })
+        : pricingInfo;
 
     const isCodeFocused = /coder|code|r1|reasoning|math/i.test(rawRepoName);
     const categories =
@@ -1073,10 +1189,9 @@ async function runFiveCategoryHuggingFaceSync(
       description: card.description,
       category: cfg.primaryCategory,
       categories,
-      pricing: "Ücretsiz",
-      pricing_detail:
-        card.pricing_detail || `${license} • Kendi bilgisayarında %100 ücretsiz`,
-      turkish_score: Math.min(10, Math.max(1, Math.round(card.turkish_score))),
+      pricing: finalPricingInfo.pricing,
+      pricing_detail: finalPricingInfo.pricingDetail,
+      turkish_score: null as number | null,
       turkish_note: card.turkish_note,
       best_for: card.best_for,
       url: hfUrl,
@@ -1086,7 +1201,7 @@ async function runFiveCategoryHuggingFaceSync(
       min_vram_gb: card.min_vram_gb,
       min_ram_gb: card.min_ram_gb,
       parameters_label: card.parameters_label ?? paramInfo?.label ?? null,
-      ollama_cmd: card.ollama_cmd ?? ollamaCmd,
+      ollama_cmd: card.min_vram_gb > 48 ? null : (card.ollama_cmd ?? ollamaCmd),
       hf_download_url: hfUrl,
       consecutive_failures: 0,
       last_checked_at: nowIso,
@@ -1110,7 +1225,7 @@ async function runFiveCategoryHuggingFaceSync(
     added.push(
       `[${cfg.pipelineTag}] ${cleanDisplayName} (${payload.parameters_label ?? "N/A"}, ${
         payload.min_vram_gb
-      } GB VRAM, TR:${payload.turkish_score})`
+      } GB VRAM, ${payload.pricing}, TR:Ön Değerlendirme)`
     );
   }
 

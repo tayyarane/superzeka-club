@@ -89,7 +89,12 @@ const VALID_TOOL_CATEGORIES: ToolCategory[] = [
   "Üretkenlik",
 ];
 
-const VALID_PRICING: PricingTier[] = ["Ücretsiz", "Freemium", "Ücretli"];
+const VALID_PRICING: PricingTier[] = [
+  "Ücretsiz",
+  "Freemium",
+  "Ücretli",
+  "API / Kısıtlı Lisans",
+];
 
 const FALLBACK_COVERS = [
   "/images/editorial-edge.jpg",
@@ -802,6 +807,32 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
   const ollamaCmd = asString(row.ollama_cmd ?? row.ollamaCmd).trim() || null;
   const hfDownloadUrl = asString(row.hf_download_url ?? row.hfDownloadUrl).trim() || null;
 
+  const rawTurkishScore = row.turkish_score ?? row.turkishScore;
+  const parsedTurkishScore =
+    rawTurkishScore === null || rawTurkishScore === undefined || rawTurkishScore === ""
+      ? null
+      : Number(rawTurkishScore);
+  const turkishScore =
+    parsedTurkishScore !== null &&
+    Number.isFinite(parsedTurkishScore) &&
+    parsedTurkishScore > 0
+      ? Math.min(10, Math.max(1, parsedTurkishScore))
+      : null;
+
+  const rawNote = asString(row.turkish_note ?? row.turkishNote, "");
+  const isInternalPlaceholderNote =
+    /(otonom motor|aday olarak eklendi|editör incelemesi bekliyor|türkçe metinlerle de etkili sonuçlar verebilir)/i.test(
+      rawNote
+    );
+  const turkishNote =
+    rawNote && !isInternalPlaceholderNote
+      ? rawNote
+      : turkishScore === null
+        ? "Türkçe benchmark değerlendirmesi sırada; çok dilli temel yetenekleriyle dizine eklendi."
+        : "Editoryal Türkçe testlerinden geçti.";
+
+  const createdAtIso = asString(row.created_at ?? row.createdAt).trim() || null;
+
   return {
     id,
     slug: asString(row.slug, name.toLowerCase().replace(/[^a-z0-9]+/g, "-")),
@@ -810,16 +841,13 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
     tagline: asString(row.tagline, "Yapay zeka aracı"),
     description: asString(
       row.description,
-      "SüperZeka.club dizininde yayınlanan doğrulanmış yapay zeka aracı."
+      "SüperZeka.club dizininde yayınlanan yapay zeka modeli."
     ),
     categories: categories.length > 0 ? categories : ["Sohbet"],
     pricing,
     pricingDetail: asString(row.pricing_detail ?? row.pricingDetail, pricing),
-    turkishScore: Math.min(10, Math.max(0, asNumber(row.turkish_score ?? row.turkishScore, 8.5))),
-    turkishNote: asString(
-      row.turkish_note ?? row.turkishNote,
-      "Türkçe testlerinden geçti."
-    ),
+    turkishScore,
+    turkishNote,
     bestFor: asString(row.best_for ?? row.bestFor, "Günlük kullanım ve üretkenlik"),
     url: asString(row.url, "https://superzeka.club"),
     featuredOnHome: Boolean(row.featured_on_home ?? row.featuredOnHome ?? index < 3),
@@ -829,6 +857,7 @@ function mapRowToAiTool(row: DbRow, index: number): AiTool {
     parametersLabel,
     ollamaCmd,
     hfDownloadUrl,
+    createdAtIso,
     updatedAt: dateLabel,
   };
 }
@@ -1225,7 +1254,14 @@ export async function getPublishedTools(): Promise<AiTool[]> {
           }
         }
         if (mapped.length > 0) {
-          return mapped.sort((a, b) => b.turkishScore - a.turkishScore);
+          return mapped.sort((a, b) => {
+            const scoreA = a.turkishScore ?? -1;
+            const scoreB = b.turkishScore ?? -1;
+            if (scoreA !== scoreB) return scoreB - scoreA;
+            const timeA = a.createdAtIso ? new Date(a.createdAtIso).getTime() : 0;
+            const timeB = b.createdAtIso ? new Date(b.createdAtIso).getTime() : 0;
+            return timeB - timeA;
+          });
         }
       }
 

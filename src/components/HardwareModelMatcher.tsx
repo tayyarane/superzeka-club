@@ -201,10 +201,13 @@ export function HardwareModelMatcher({ tools }: HardwareModelMatcherProps) {
   }, []);
 
   const hardwareModels = useMemo(() => {
+    // 48 GB VRAM üstündeki sunucu/küme modelleri masaüstü yerel listede gösterilmez
     const liveLocal = tools.filter(
       (t) =>
         typeof t.minVramGb === "number" &&
         t.minVramGb > 0 &&
+        t.minVramGb <= 48 &&
+        t.pricing === "Ücretsiz" &&
         (t.ollamaCmd || t.hfDownloadUrl || t.isOpenWeights)
     );
     return liveLocal.length > 0 ? liveLocal : localOpenWeightModels;
@@ -222,7 +225,9 @@ export function HardwareModelMatcher({ tools }: HardwareModelMatcherProps) {
         if (a.fit === "insufficient" && b.fit === "insufficient") {
           return a.minVram - b.minVram;
         }
-        return b.model.turkishScore - a.model.turkishScore || b.minVram - a.minVram;
+        const scoreA = a.model.turkishScore ?? 0;
+        const scoreB = b.model.turkishScore ?? 0;
+        return scoreB - scoreA || b.minVram - a.minVram;
       });
   }, [hardwareModels, selectedVram]);
 
@@ -560,7 +565,9 @@ export function HardwareModelMatcher({ tools }: HardwareModelMatcherProps) {
                             {minVram} GB VRAM
                           </span>
                           <span className="font-bold text-[var(--accent)]">
-                            {model.turkishScore.toFixed(1)}/10
+                            {model.turkishScore !== null
+                              ? `${model.turkishScore.toFixed(1)}/10`
+                              : "Ön Değerlendirme"}
                           </span>
                         </div>
                       </div>

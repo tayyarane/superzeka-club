@@ -47,8 +47,12 @@ export async function GET(request: Request) {
         slug: t.slug,
         subtitle: t.tagline,
         searchText: `${t.name} ${t.maker} ${t.tagline} ${t.description} ${t.slug} ${t.categories.join(" ")}`,
-        meta: `Türkçe ${t.turkishScore.toFixed(1)}/10 • ${t.pricing}`,
-        href: "/dizin",
+        meta: `${
+          t.turkishScore !== null
+            ? `Türkçe ${t.turkishScore.toFixed(1)}/10`
+            : "Ön Değerlendirme"
+        } • ${t.pricing}`,
+        href: `/dizin/${t.slug}`,
       })),
       ...clubPrompts.map<LiveSearchRecord>((p) => ({
         id: p.id,

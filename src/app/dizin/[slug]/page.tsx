@@ -3,18 +3,22 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  Cloud,
   Compass,
   Cpu,
   Download,
   ExternalLink,
   Layers,
   Newspaper,
+  Server,
   Sparkles,
   Terminal,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { TurkishMethodologyBox } from "@/components/TurkishMethodologyBox";
 import {
   getPublishedToolBySlug,
   getPublishedTools,
@@ -39,7 +43,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const canonicalUrl = `${siteUrl}/dizin/${tool.slug}`;
   const ogImage = toAbsoluteUrl("/images/editorial-hero.jpg");
   const title = `${tool.name} (${tool.maker}) — Türkçe Puanı, Fiyat ve İnceleme`;
-  const description = `${tool.tagline}. Türkçe skoru: ${tool.turkishScore.toFixed(1)}/10 (${tool.pricing}). ${tool.turkishNote}`;
+  const scoreSummary =
+    tool.turkishScore !== null
+      ? `Türkçe skoru: ${tool.turkishScore.toFixed(1)}/10`
+      : "Türkçe testi: Ön Değerlendirme";
+  const description = `${tool.tagline}. ${scoreSummary} (${tool.pricing}). ${tool.turkishNote}`;
 
   return {
     title,
@@ -93,18 +101,25 @@ export default async function DizinDetailPage({ params }: PageProps) {
         candidate.slug !== tool.slug &&
         candidate.categories.some((c) => tool.categories.includes(c))
     )
+    .sort((a, b) => (b.turkishScore ?? -1) - (a.turkishScore ?? -1))
     .slice(0, 3);
 
   const siteUrl = getSiteUrl();
   const canonicalUrl = `${siteUrl}/dizin/${tool.slug}`;
-  const scorePercent = Math.min(100, Math.round((tool.turkishScore / 10) * 100));
+  const isServerOnly = typeof tool.minVramGb === "number" && tool.minVramGb > 48;
+  const isDesktopLocal =
+    typeof tool.minVramGb === "number" && tool.minVramGb > 0 && tool.minVramGb <= 48;
+  const scorePercent =
+    tool.turkishScore !== null
+      ? Math.min(100, Math.round((tool.turkishScore / 10) * 100))
+      : 0;
 
   const softwareJsonLd = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: tool.name,
     applicationCategory: "AIApplication",
-    operatingSystem: "Web",
+    operatingSystem: isDesktopLocal ? "Windows, macOS, Linux" : "Web",
     url: tool.url,
     sameAs: tool.url,
     description: `${tool.tagline}. ${tool.description}`,
@@ -130,13 +145,17 @@ export default async function DizinDetailPage({ params }: PageProps) {
       description: tool.pricingDetail,
       url: tool.url,
     },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: tool.turkishScore.toFixed(1),
-      bestRating: "10",
-      worstRating: "1",
-      ratingCount: 1,
-    },
+    ...(tool.turkishScore !== null
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: tool.turkishScore.toFixed(1),
+            bestRating: "10",
+            worstRating: "1",
+            ratingCount: 1,
+          },
+        }
+      : {}),
     mainEntityOfPage: {
       "@type": "WebPage",
       "@id": canonicalUrl,
@@ -242,26 +261,44 @@ export default async function DizinDetailPage({ params }: PageProps) {
               <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
                 EDİTORYAL TÜRKÇE PUANI
               </span>
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="font-display text-5xl font-bold tracking-[-0.04em] text-[var(--text-primary)]">
-                  {tool.turkishScore.toFixed(1)}
-                </span>
-                <span className="font-mono text-sm text-[var(--text-muted)]">/ 10</span>
-              </div>
+              {tool.turkishScore !== null ? (
+                <>
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="font-display text-5xl font-bold tracking-[-0.04em] text-[var(--text-primary)]">
+                      {tool.turkishScore.toFixed(1)}
+                    </span>
+                    <span className="font-mono text-sm text-[var(--text-muted)]">/ 10</span>
+                  </div>
 
-              <div className="mt-3 h-1.5 w-full bg-[var(--grid-line)]">
-                <div
-                  className="h-full bg-[var(--accent)]"
-                  style={{ width: `${scorePercent}%` }}
-                />
-              </div>
+                  <div className="mt-3 h-1.5 w-full bg-[var(--grid-line)]">
+                    <div
+                      className="h-full bg-[var(--accent)]"
+                      style={{ width: `${scorePercent}%` }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="mt-3 border border-amber-600/40 bg-amber-500/10 p-3.5">
+                  <span className="font-mono text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                    Ön Değerlendirme
+                  </span>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    Yeni keşfedilen bu model henüz SüperZeka Türkçe benchmark setinden geçmedi;
+                    sabit puan verilmeden şeffafça listeleniyor.
+                  </p>
+                </div>
+              )}
 
               <div className="mt-5 flex flex-wrap gap-2">
                 <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
                   {tool.pricing}
                 </span>
                 <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  {tool.isOpenWeights ? "Açık Ağırlık" : "Bulut API / Web"}
+                  {isServerOnly
+                    ? "Sunucu / Bulut (48+ GB VRAM)"
+                    : tool.isOpenWeights
+                      ? "Açık Ağırlık"
+                      : "Bulut API / Web"}
                 </span>
                 {tool.parametersLabel && (
                   <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--text-primary)]">
@@ -270,7 +307,9 @@ export default async function DizinDetailPage({ params }: PageProps) {
                 )}
                 {tool.minVramGb && (
                   <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                    Min {tool.minVramGb} GB VRAM
+                    {isServerOnly
+                      ? `Sunucu ${tool.minVramGb} GB VRAM`
+                      : `Min ${tool.minVramGb} GB VRAM`}
                   </span>
                 )}
                 <span className="border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
@@ -299,16 +338,31 @@ export default async function DizinDetailPage({ params }: PageProps) {
           </aside>
         </header>
 
-        {/* Açık Ağırlıklı Yerel Kurulum & Donanım Kutusu */}
+        {/* Türkçe Test Metodolojisi Şeffaflık Kutusu */}
+        <TurkishMethodologyBox defaultOpen={false} compact />
+
+        {/* Açık Ağırlıklı Yerel / Sunucu Donanım Kutusu */}
         {(tool.ollamaCmd || tool.hfDownloadUrl || tool.minVramGb) && (
           <section className="grid grid-cols-1 divide-y divide-[var(--grid-line)] border-b border-[var(--grid-line)] bg-[var(--bg-surface)] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
             <div className="p-6 sm:p-8 lg:col-span-5">
               <div className="inline-flex items-center gap-2 font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                <Cpu className="h-3.5 w-3.5" />
-                <span>YEREL DONANIM GEREKSİNİMİ</span>
+                {isServerOnly ? (
+                  <Server className="h-3.5 w-3.5" />
+                ) : (
+                  <Cpu className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {isServerOnly
+                    ? "SUNUCU / BULUT (48+ GB VRAM)"
+                    : "YEREL DONANIM GEREKSİNİMİ"}
+                </span>
               </div>
               <h2 className="mt-2 font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                Kendi Bilgisayarında Ücretsiz Çalıştır
+                {isServerOnly
+                  ? "Çoklu GPU Kümesi veya Bulut API Gerektirir"
+                  : tool.pricing === "Ücretsiz"
+                    ? "Kendi Bilgisayarında Ücretsiz Çalıştır"
+                    : "Yerel Donanım & Lisans Profili"}
               </h2>
               <div className="mt-4 flex flex-wrap gap-2.5 font-mono text-xs">
                 {tool.parametersLabel && (
@@ -330,7 +384,7 @@ export default async function DizinDetailPage({ params }: PageProps) {
             </div>
 
             <div className="flex flex-col justify-center gap-4 p-6 sm:p-8 lg:col-span-7">
-              {tool.ollamaCmd && (
+              {!isServerOnly && tool.ollamaCmd && (
                 <div>
                   <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
                     TEK KOMUTLA OLLAMA KURULUMU
@@ -362,13 +416,15 @@ export default async function DizinDetailPage({ params }: PageProps) {
                     <span>Hugging Face İndir ↗</span>
                   </a>
                 )}
-                <Link
-                  href="/dizin#donanim-testi"
-                  className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
-                >
-                  <span>Bilgisayarımı Test Et</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </Link>
+                {!isServerOnly && (
+                  <Link
+                    href="/dizin#donanim-testi"
+                    className="inline-flex items-center gap-1.5 rounded-[2px] border border-[var(--grid-line)] bg-[var(--bg-canvas)] px-4 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                  >
+                    <span>Bilgisayarımı Test Et</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                )}
               </div>
             </div>
           </section>
@@ -382,9 +438,11 @@ export default async function DizinDetailPage({ params }: PageProps) {
               <span>TÜRKÇE DESTEĞİ</span>
             </div>
             <h2 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)]">
-              {tool.turkishScore >= 9.2
-                ? "Üst Düzey Doğal Türkçe"
-                : "Güçlü Teknik Türkçe"}
+              {tool.turkishScore === null
+                ? "Ön Değerlendirme Aşamasında"
+                : tool.turkishScore >= 9.2
+                  ? "Üst Düzey Doğal Türkçe"
+                  : "Güçlü Teknik Türkçe"}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
               {tool.turkishNote}
@@ -465,41 +523,102 @@ export default async function DizinDetailPage({ params }: PageProps) {
           </section>
         )}
 
-        {/* Benzer Araçlar */}
+        {/* Benzer Alternatif Modeller (Yan Yana Kısa Kıyas) */}
         {peerTools.length > 0 && (
           <section>
-            <div className="border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-4 sm:px-10">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--grid-line)] bg-[var(--bg-surface)] px-6 py-4 sm:px-10">
               <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-primary)]">
-                Benzer Dizin Araçları
+                Benzer Alternatif Modeller — Kısa Kıyas ({tool.categories[0]})
               </span>
+              <Link
+                href="/dizin"
+                className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)] hover:underline"
+              >
+                Tüm Dizini Gör →
+              </Link>
             </div>
             <div className="grid grid-cols-1 divide-y divide-[var(--grid-line)] md:grid-cols-3 md:divide-x md:divide-y-0">
-              {peerTools.map((peer) => (
-                <Link
-                  key={peer.slug}
-                  href={`/dizin/${peer.slug}`}
-                  className="arch-cell group flex flex-col justify-between p-6 sm:p-7"
-                >
-                  <div>
-                    <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                      <span>{peer.maker}</span>
-                      <span className="font-bold text-[var(--accent)]">
-                        {peer.turkishScore.toFixed(1)} / 10
-                      </span>
+              {peerTools.map((peer) => {
+                const peerServerOnly =
+                  typeof peer.minVramGb === "number" && peer.minVramGb > 48;
+                const peerDesktopLocal =
+                  typeof peer.minVramGb === "number" &&
+                  peer.minVramGb > 0 &&
+                  peer.minVramGb <= 48;
+                return (
+                  <Link
+                    key={peer.slug}
+                    href={`/dizin/${peer.slug}`}
+                    className="arch-cell group flex flex-col justify-between p-6 sm:p-7"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <span className="truncate">{peer.maker}</span>
+                        {peer.turkishScore !== null ? (
+                          <span className="shrink-0 font-bold text-[var(--accent)]">
+                            {peer.turkishScore.toFixed(1)} / 10
+                          </span>
+                        ) : (
+                          <span className="shrink-0 border border-amber-600/35 bg-amber-500/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300">
+                            Ön Değ.
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                        {peer.name}
+                      </h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                        {peer.tagline}
+                      </p>
+
+                      {/* Yan yana kıyas satırları */}
+                      <dl className="mt-4 space-y-1.5 border-t border-[var(--grid-line)] pt-3 font-mono text-[10.5px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[var(--text-muted)]">Fiyat / Lisans</dt>
+                          <dd className="font-semibold text-[var(--text-primary)]">
+                            {peer.pricing}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-[var(--text-muted)]">Çalışma Ortamı</dt>
+                          <dd className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                            {peerServerOnly ? (
+                              <>
+                                <Server className="h-3 w-3 text-amber-600" />
+                                <span>Sunucu ({peer.minVramGb} GB)</span>
+                              </>
+                            ) : peerDesktopLocal ? (
+                              <>
+                                <Cpu className="h-3 w-3 text-[var(--accent)]" />
+                                <span>Yerel ({peer.minVramGb} GB VRAM)</span>
+                              </>
+                            ) : (
+                              <>
+                                <Cloud className="h-3 w-3 text-[var(--text-secondary)]" />
+                                <span>Bulut / API</span>
+                              </>
+                            )}
+                          </dd>
+                        </div>
+                        {peer.parametersLabel && (
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-[var(--text-muted)]">Parametre</dt>
+                            <dd className="font-semibold text-[var(--text-primary)]">
+                              {peer.parametersLabel}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
                     </div>
-                    <h3 className="mt-2 font-display text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
-                      {peer.name}
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-                      {peer.tagline}
-                    </p>
-                  </div>
-                  <span className="mt-4 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-primary)] group-hover:text-[var(--accent)]">
-                    <span>Detayı İncele</span>
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </span>
-                </Link>
-              ))}
+
+                    <span className="mt-4 inline-flex items-center gap-1 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)] group-hover:underline">
+                      <span>İncele</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </section>
         )}

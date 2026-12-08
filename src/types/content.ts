@@ -10,7 +10,11 @@ export type WorkshopTrack = "Günlük Hayat" | "Üretim Masası";
 
 export type ToolCategory = "Sohbet" | "Kod" | "Görsel" | "Ses & Video" | "Üretkenlik";
 
-export type PricingTier = "Ücretsiz" | "Freemium" | "Ücretli";
+export type PricingTier =
+  | "Ücretsiz"
+  | "Freemium"
+  | "Ücretli"
+  | "API / Kısıtlı Lisans";
 
 export interface ArticleAuthor {
   id?: string;
@@ -140,7 +144,7 @@ export interface AiTool {
   categories: ToolCategory[];
   pricing: PricingTier;
   pricingDetail: string;
-  turkishScore: number;
+  turkishScore: number | null;
   turkishNote: string;
   bestFor: string;
   url: string;
@@ -151,6 +155,7 @@ export interface AiTool {
   parametersLabel?: string | null;
   ollamaCmd?: string | null;
   hfDownloadUrl?: string | null;
+  createdAtIso?: string | null;
   updatedAt: string;
 }
 
