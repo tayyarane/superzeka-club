@@ -314,18 +314,198 @@ function sanitizePublicVerifiedAt(raw: string | undefined | null): string {
   return clean;
 }
 
-function parseSourceEntry(raw: string): { label: string; url: string | null } {
-  const match = raw.match(/^(.*?)\s*\((https?:\/\/[^\s)]+)\)\s*$/);
+const PUBLICATION_NAME_BY_HOST: Array<{ match: string; label: string }> = [
+  { match: "blog.google", label: "Google Blog" },
+  { match: "deepmind.google", label: "Google DeepMind" },
+  { match: "ai.google.dev", label: "Google AI" },
+  { match: "research.google", label: "Google Research" },
+  { match: "developers.googleblog.com", label: "Google Developers" },
+  { match: "openai.com", label: "OpenAI" },
+  { match: "anthropic.com", label: "Anthropic" },
+  { match: "ai.meta.com", label: "Meta AI" },
+  { match: "llama.com", label: "Meta Llama" },
+  { match: "nvidia.com", label: "NVIDIA" },
+  { match: "microsoft.com", label: "Microsoft" },
+  { match: "mistral.ai", label: "Mistral AI" },
+  { match: "deepseek.com", label: "DeepSeek" },
+  { match: "x.ai", label: "xAI" },
+  { match: "apple.com", label: "Apple" },
+  { match: "aws.amazon.com", label: "AWS" },
+  { match: "github.com", label: "GitHub" },
+  { match: "huggingface.co", label: "Hugging Face" },
+  { match: "arxiv.org", label: "arXiv" },
+  { match: "alphaxiv.org", label: "alphaXiv" },
+  { match: "zdnet.com", label: "ZDNET" },
+  { match: "theverge.com", label: "The Verge" },
+  { match: "techcrunch.com", label: "TechCrunch" },
+  { match: "wired.com", label: "WIRED" },
+  { match: "arstechnica.com", label: "Ars Technica" },
+  { match: "venturebeat.com", label: "VentureBeat" },
+  { match: "reuters.com", label: "Reuters" },
+  { match: "bloomberg.com", label: "Bloomberg" },
+  { match: "ft.com", label: "Financial Times" },
+  { match: "wsj.com", label: "Wall Street Journal" },
+  { match: "nytimes.com", label: "The New York Times" },
+  { match: "technologyreview.com", label: "MIT Technology Review" },
+  { match: "cnbc.com", label: "CNBC" },
+  { match: "theregister.com", label: "The Register" },
+  { match: "nature.com", label: "Nature" },
+  { match: "science.org", label: "Science" },
+  { match: "youtube.com", label: "YouTube" },
+  { match: "youtu.be", label: "YouTube" },
+];
+
+function formatDomainPublicationName(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    for (const item of PUBLICATION_NAME_BY_HOST) {
+      if (host === item.match || host.endsWith(`.${item.match}`)) {
+        return item.label;
+      }
+    }
+    const base = host.split(".")[0] ?? host;
+    if (!base) return host;
+    return base.charAt(0).toUpperCase() + base.slice(1);
+  } catch {
+    return null;
+  }
+}
+
+function isAuthorProfileSource(label: string, url: string | null): boolean {
+  if (label.trim().startsWith("@")) return true;
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    const segs = u.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (segs.length === 1 && segs[0].startsWith("@")) return true;
+    if (segs.length >= 1 && segs[0] === "u" && segs.length <= 2) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function parseSourceEntry(raw: string): { label: string; url: string | null } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  let rawLabel = trimmed;
+  let url: string | null = null;
+  const match = trimmed.match(/^(.*?)\s*\((https?:\/\/[^\s)]+)\)\s*$/);
   if (match) {
+    rawLabel = match[1].trim();
+    url = match[2].trim();
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    rawLabel = "";
+    url = trimmed;
+  }
+
+  if (isAuthorProfileSource(rawLabel, url)) {
+    return null;
+  }
+
+  if (url) {
+    const cleanPub = formatDomainPublicationName(url);
+    const isShortCleanLabel =
+      rawLabel.length >= 2 &&
+      rawLabel.length <= 32 &&
+      !/^https?:\/\//i.test(rawLabel) &&
+      !rawLabel.includes("/") &&
+      rawLabel.split(/\s+/).length <= 4;
+
     return {
-      label: match[1].trim() || match[2],
-      url: match[2],
+      label: cleanPub ?? (isShortCleanLabel ? rawLabel : url),
+      url,
     };
   }
-  if (/^https?:\/\//i.test(raw.trim())) {
-    return { label: raw.trim(), url: raw.trim() };
+
+  if (rawLabel.length > 48 && rawLabel.split(/\s+/).length > 5) {
+    return null;
   }
-  return { label: raw, url: null };
+  return { label: rawLabel, url: null };
+}
+
+function buildCleanVerificationSources(
+  rawSources: string[]
+): Array<{ key: string; label: string; url: string | null }> {
+  const seenUrls = new Set<string>();
+  const seenLabelsWithoutUrl = new Set<string>();
+  const out: Array<{ key: string; label: string; url: string | null }> = [];
+
+  for (const raw of rawSources) {
+    const parsed = parseSourceEntry(raw);
+    if (!parsed) continue;
+    if (parsed.url) {
+      const normUrl = parsed.url.replace(/\/+$/, "").toLowerCase();
+      if (seenUrls.has(normUrl)) continue;
+      seenUrls.add(normUrl);
+      out.push({ key: normUrl, label: parsed.label, url: parsed.url });
+    } else {
+      const normLabel = parsed.label.toLowerCase();
+      if (seenLabelsWithoutUrl.has(normLabel)) continue;
+      seenLabelsWithoutUrl.add(normLabel);
+      out.push({ key: `lbl-${normLabel}`, label: parsed.label, url: null });
+    }
+  }
+
+  return out;
+}
+
+type OfficialVideoEmbed =
+  | { kind: "youtube"; embedUrl: string; originalUrl: string }
+  | { kind: "mp4"; src: string; originalUrl: string };
+
+function parseOfficialVideoEmbed(rawUrl: string | undefined | null): OfficialVideoEmbed | null {
+  const clean = (rawUrl ?? "").trim();
+  if (!clean || !/^https?:\/\//i.test(clean)) return null;
+
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    let ytId: string | null = null;
+    if (host === "youtu.be") {
+      const id = u.pathname.replace(/^\/+/, "").split("/")[0] ?? "";
+      if (/^[A-Za-z0-9_-]{11}$/.test(id)) ytId = id;
+    } else if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "youtube-nocookie.com"
+    ) {
+      const vParam = u.searchParams.get("v");
+      if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) {
+        ytId = vParam;
+      } else {
+        const segs = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+        if (
+          (segs[0] === "embed" || segs[0] === "shorts" || segs[0] === "live") &&
+          segs[1] &&
+          /^[A-Za-z0-9_-]{11}$/.test(segs[1])
+        ) {
+          ytId = segs[1];
+        }
+      }
+    }
+
+    if (ytId) {
+      return {
+        kind: "youtube",
+        embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}`,
+        originalUrl: clean,
+      };
+    }
+
+    if (/\.mp4(\?.*)?$/i.test(u.pathname + u.search)) {
+      return {
+        kind: "mp4",
+        src: clean,
+        originalUrl: clean,
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 export function ModeReader({
@@ -372,6 +552,9 @@ export function ModeReader({
       technical.codeOrPromptExample.snippet &&
       technical.codeOrPromptExample.snippet.trim().length > 0
   );
+  const officialVideo = parseOfficialVideoEmbed(agentMeta.officialVideoUrl);
+  const cleanVerificationSources = buildCleanVerificationSources(agentMeta.sources);
+
   const hasVerdict = Boolean(
     technical.builderVerdict && technical.builderVerdict.trim().length > 0
   );
@@ -382,7 +565,8 @@ export function ModeReader({
     hasTechBullets ||
     hasCostAnalysis ||
     hasCodeSnippet ||
-    hasVerdict;
+    hasVerdict ||
+    Boolean(officialVideo);
 
   const [mode, setMode] = useState<ReadingMode>("simple");
 
@@ -872,6 +1056,50 @@ export function ModeReader({
                 transition={{ duration: 0.22 }}
                 className="space-y-8"
               >
+                {/* Tier-1 Resmi Lansman Videosu (agent_meta.official_video_url doluysa görünür) */}
+                {officialVideo && (
+                  <figure className="overflow-hidden border border-[var(--grid-line-strong)] bg-[var(--bg-surface)]">
+                    <div className="relative aspect-[16/9] w-full bg-[#070709]">
+                      {officialVideo.kind === "youtube" ? (
+                        <iframe
+                          src={officialVideo.embedUrl}
+                          title={`${title} — Resmi Lansman Videosu`}
+                          loading="lazy"
+                          referrerPolicy="strict-origin-when-cross-origin"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                          className="h-full w-full border-0"
+                        />
+                      ) : (
+                        <video
+                          src={officialVideo.src}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full object-contain bg-black"
+                        >
+                          Tarayıcınız video oynatmayı desteklemiyor.
+                        </video>
+                      )}
+                    </div>
+                    <figcaption className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--grid-line)] px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+                        <PlayCircle className="h-3.5 w-3.5" />
+                        <span>RESMİ LANSMAN VİDEOSU • BİRİNCİL KAYNAK</span>
+                      </span>
+                      <a
+                        href={officialVideo.originalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
+                      >
+                        <span>Kaynağı Aç</span>
+                        <ArrowUpRight className="h-3 w-3" />
+                      </a>
+                    </figcaption>
+                  </figure>
+                )}
+
                 {/* Derin Analiz Özeti */}
                 {hasTechSummary && (
                   <div className="border border-[var(--grid-line)] bg-[var(--bg-surface)] p-6">
@@ -1050,32 +1278,29 @@ export function ModeReader({
               </p>
 
               <ul className="mt-4 divide-y divide-[var(--grid-line)] border-t border-[var(--grid-line)]">
-                {agentMeta.sources.map((source) => {
-                  const parsed = parseSourceEntry(source);
-                  return (
-                    <li
-                      key={source}
-                      className="py-2 font-mono text-[11px] text-[var(--text-secondary)]"
-                    >
-                      {parsed.url ? (
-                        <a
-                          href={parsed.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center justify-between gap-2 hover:text-[var(--accent)] transition-colors"
-                        >
-                          <span className="truncate">{parsed.label}</span>
-                          <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                        </a>
-                      ) : (
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate">{parsed.label}</span>
-                          <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
+                {cleanVerificationSources.map((source) => (
+                  <li
+                    key={source.key}
+                    className="py-2 font-mono text-[11px] text-[var(--text-secondary)]"
+                  >
+                    {source.url ? (
+                      <a
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-2 hover:text-[var(--accent)] transition-colors"
+                      >
+                        <span className="truncate">{source.label}</span>
+                        <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                      </a>
+                    ) : (
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate">{source.label}</span>
+                        <ArrowUpRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                      </span>
+                    )}
+                  </li>
+                ))}
               </ul>
             </div>
           </div>

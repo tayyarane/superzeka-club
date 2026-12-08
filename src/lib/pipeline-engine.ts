@@ -30,6 +30,7 @@ import {
 import { fetchReadableSourceText } from "@/lib/ai/readability";
 import { getLatestBoraBrief, runBoraGrowthBrief } from "@/lib/growth-analyst";
 import {
+  formatCleanPublicationLabel,
   isPrimaryMediaAllowedPage,
   isStrictTier1InlineMediaUrl,
   KEREM_MIN_VERIFIED_CHARS,
@@ -66,12 +67,27 @@ const LOCK_DURATION_MS = 8 * 60 * 1000; // 8 dakika iş kilidi
 export const FORBIDDEN_CLICHE_REGEX =
   /(?:yeni\s+(?:bir\s+)?dönem|dönemi\b|dönem\s+başlıyor|çığır\s+açan|oyun\s+değiştirici|form\s+faktörü|paradigma\s+kayması|devrim\s+niteliğinde)/gi;
 
+export const FORBIDDEN_META_LANGUAGE_REGEX =
+  /(?:imza\s+kuralı\s+gereği|kural\s+gereği|bu\s+satırı\s+kesin\s+yazmıyorum|benzetme\s+basit\s*:|dosyada\s+olmadığı\s+için\s+yazmıyorum|sistem\s+talimatı)/gi;
+
 /**
  * Başlık ve makale metnindeki yasaklı klişeleri deterministik regex ile yakalar.
  */
 export function detectForbiddenCliches(text: string): string[] {
   if (!text) return [];
   const matches = text.match(FORBIDDEN_CLICHE_REGEX) ?? [];
+  return Array.from(
+    new Set(matches.map((m) => m.replace(/\s+/g, " ").trim()))
+  );
+}
+
+/**
+ * Yazarın kendi prompt/sistem kurallarını okura ifşa eden meta-dil sızıntılarını
+ * deterministik olarak yakalar (K5 kapısı + Kaan copy_edit_patch temizliği).
+ */
+export function detectMetaLanguageLeaks(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(FORBIDDEN_META_LANGUAGE_REGEX) ?? [];
   return Array.from(
     new Set(matches.map((m) => m.replace(/\s+/g, " ").trim()))
   );
@@ -2370,13 +2386,19 @@ YALNIZCA geçerli JSON döndür.`;
 
   const sourcesForMeta = Array.from(
     new Set([
-      ...(sourceUrl ? [`${sourceName} (${sourceUrl})`] : [sourceName]),
-      ...(researchDossier?.box4_primary_links.map((l) => `${l.label} (${l.url})`) ?? []),
+      ...(sourceUrl
+        ? [`${formatCleanPublicationLabel(sourceUrl, sourceName)} (${sourceUrl})`]
+        : [sourceName]),
+      ...(researchDossier?.box4_primary_links
+        .filter((l) => !l.label.trim().startsWith("@"))
+        .map((l) => `${formatCleanPublicationLabel(l.url, l.label)} (${l.url})`) ?? []),
       ...fallbackReadable.fetchedUrls
         .filter((u) => u !== sourceUrl)
-        .map((u) => `${u}`),
+        .map((u) => `${formatCleanPublicationLabel(u)} (${u})`),
     ])
   ).slice(0, 8);
+
+  const officialVideoUrl = researchDossier?.officialVideoUrl ?? null;
 
   // Şeffaf Dossier kaydı (`articles.agent_meta.research_dossier`)
   const researchDossierMeta = researchDossier
@@ -2390,6 +2412,7 @@ YALNIZCA geçerli JSON döndür.`;
         box3_mechanism_constraints: researchDossier.box3_mechanism_constraints,
         box4_primary_links: researchDossier.box4_primary_links,
         box5_official_media: researchDossier.box5_official_media,
+        officialVideoUrl,
         youtubeDemoUrl: researchDossier.youtubeDemoUrl,
         isOriginalTier1Primary: researchDossier.isOriginalTier1Primary,
         researchedAt: researchDossier.researchedAt,
@@ -2438,11 +2461,13 @@ YALNIZCA geçerli JSON döndür.`;
       xSummary,
       revisionCount,
       internalLinksCount: internalLinkCandidates.length,
+      ...(officialVideoUrl ? { official_video_url: officialVideoUrl } : {}),
       ...(researchDossierMeta
         ? {
             research_dossier: researchDossierMeta,
             researchSummary: {
               officialMedia: researchDossier?.box5_official_media ?? [],
+              officialVideoUrl,
               primaryLinks: researchDossier?.box4_primary_links ?? [],
               groundingStatus: researchDossier?.groundingStatus ?? null,
             },
@@ -3010,9 +3035,11 @@ export async function executeEditorReview(
   const deepWordCount = techBody.split(/\s+/).filter(Boolean).length;
 
   // Deterministik kod kontrolleri (LLM'in gözden kaçırmasını kalıcı olarak engeller)
+  const fullArticleTextForScan = `${title}\n${summarySimple}\n${oneLiner}\n${dailyImpact}\n${simpleBody}\n${techSummary}\n${techBody}\n${verdict}`;
   const detectedCliches = detectForbiddenCliches(
     `${title}\n${summarySimple}\n${simpleBody}\n${techSummary}\n${techBody}`
   );
+  const detectedMetaLeaks = detectMetaLanguageLeaks(fullArticleTextForScan);
   const deepTooShort = deepWordCount < MIN_DEEP_ANALYSIS_WORDS;
 
   const deterministicWarnings: string[] = [];
@@ -3021,6 +3048,13 @@ export async function executeEditorReview(
       `[KOD KLİŞE TARAYICISI — ZORUNLU K3 FAIL]: Başlık/metinde şu yasaklı klişeler yakalandı: ${detectedCliches
         .map((c) => `"${c}"`)
         .join(", ")}. K3_cliche_hygiene kesinlikle FAIL olmalıdır; lütfen copy_edit_patch (title / summary_simple / content_replacements) ile bu ifadelerin tamamını doğal, somut Türkçe ile değiştir.`
+    );
+  }
+  if (detectedMetaLeaks.length > 0) {
+    deterministicWarnings.push(
+      `[KOD META-DİL SIZINTISI TARAYICISI — ZORUNLU K5 FAIL]: Yazarın kendi sistem/prompt kurallarını okura ifşa eden meta-dil ifadeleri yakalandı: ${detectedMetaLeaks
+        .map((m) => `"${m}"`)
+        .join(", ")}. K5_concrete_critique kesinlikle FAIL olmalıdır; lütfen copy_edit_patch (content_replacements / title / summary_simple) ile bu meta-dil ifadelerinin tamamını çıkarıp doğal dergi Türkçesine temizle.`
     );
   }
   if (deepTooShort) {
@@ -3047,11 +3081,11 @@ K1–K6 SİYAH-BEYAZ BASKI CETVELİ (Her biri "PASS" veya "FAIL" + 1 cümle somu
 2. K2_simple_structure_jargon (Kırmızı Çizgi): Sade Anlatım (220–320 kelime bandı, mevcut=${simpleWordCount}) teknik jargondan arınmış mı, günlük hayattan 1 somut benzetme ve 3 maddelik "## Özetle Ne Değişti?" bölümü var mı?
 3. K3_cliche_hygiene (Kırmızı Çizgi): Yasaklı kalıplardan ("Yeni Bir Dönem", "... Dönemi", "Dönem Başlıyor", "Çığır Açan", "oyun değiştirici", "form faktörü", "paradigma kayması", "devrim niteliğinde", "sonuç olarak", "özetlemek gerekirse") SIFIR kullanım var mı?
 4. K4_desk_fingerprint: Yazar kendi masasının zorunlu Sorgulama Eksenine ve İmza Kuralına gerçekten cevap vermiş mi?
-5. K5_concrete_critique: "## Eksik / Risk / Maliyet" bölümü genel geçer laf yerine bu habere özel somut kısıt içeriyor mu?
+5. K5_concrete_critique: "## Eksik / Risk / Maliyet" bölümü genel geçer laf yerine bu habere özel somut kısıt içeriyor mu ve metinde "imza kuralı gereği", "kural gereği", "bu satırı kesin yazmıyorum", "benzetme basit:", "dosyada olmadığı için yazmıyorum", "sistem talimatı" gibi meta-dil sızıntıları SIFIR mı?
 6. K6_seo_packaging: Başlık somut olay/ürün/sayı içeriyor mu, spot özet 130–165 karakter bandında mı (mevcut=${summarySimple.length} krk), iç link adayı (>0) varsa Derin Analiz'de \`/nabiz/...\` iç linki verilmiş mi?
 
 COPY-EDIT YETKİN (KIRMIZI KALEM):
-- Eğer yalnızca K3 veya K6 FAIL ise (örn. başlık klişesi, spot özet uzunluğu veya metindeki tekil klişe ifade), gerçek bir GYY gibi \`copy_edit_patch\` nesnesiyle doğrudan düzeltme yaması ver; aksi halde \`copy_edit_patch: null\` dön.
+- Eğer yalnızca K3, K6 veya K5 meta-dil sızıntısı FAIL ise (örn. başlık klişesi, spot özet uzunluğu, metindeki tekil klişe veya "imza kuralı gereği" / "benzetme basit:" gibi meta-dil sızıntısı), gerçek bir GYY gibi \`copy_edit_patch\` nesnesiyle doğrudan doğal dergi Türkçesine temizleme yaması ver; aksi halde \`copy_edit_patch: null\` dön.
 
 [İNCELENECEK MAKALE — KESİNTİSİZ TAM METİN]
 - Başlık: ${title}
@@ -3113,6 +3147,17 @@ YALNIZCA şu JSON formatında yanıt ver:
     };
   }
 
+  // Deterministik K5 meta-dil sızıntısı kapısı: prompt/kural ifşası varsa zorunlu K5 FAIL
+  const k5FailedByMetaLeak = detectedMetaLeaks.length > 0;
+  if (k5FailedByMetaLeak) {
+    kaanReport.K5_concrete_critique = {
+      status: "FAIL",
+      reason: `Deterministik meta-dil tarayıcısı prompt/kural ifşası yakaladı: ${detectedMetaLeaks
+        .map((m) => `"${m}"`)
+        .join(", ")}.`,
+    };
+  }
+
   const t1Pass = ardaReport.T1_zero_hallucination.status === "PASS";
   const t2Pass = ardaReport.T2_table_honesty.status === "PASS";
   const k1Pass = kaanReport.K1_layer_separation.status === "PASS";
@@ -3129,11 +3174,39 @@ YALNIZCA şu JSON formatında yanıt ver:
   if (!k2Pass) failedChecks.push(`K2 (Sade Yapı & Jargon FAIL — Kaan): ${kaanReport.K2_simple_structure_jargon.reason}`);
   if (!k3Pass) failedChecks.push(`K3 (Klişe Hijyeni FAIL — Kaan): ${kaanReport.K3_cliche_hygiene.reason}`);
   if (!k4Pass) failedChecks.push(`K4 (Masa İmzası FAIL — Kaan): ${kaanReport.K4_desk_fingerprint.reason}`);
-  if (!k5Pass) failedChecks.push(`K5 (Somut Kısıt FAIL — Kaan): ${kaanReport.K5_concrete_critique.reason}`);
+  if (!k5Pass) failedChecks.push(`K5 (Somut Kısıt / Meta-Dil FAIL — Kaan): ${kaanReport.K5_concrete_critique.reason}`);
   if (!k6Pass) failedChecks.push(`K6 (SEO Paketleme FAIL — Kaan): ${kaanReport.K6_seo_packaging.reason}`);
 
-  const heavyStructuralFail = !t1Pass || !t2Pass || !k1Pass || !k2Pass || !k4Pass || !k5Pass;
-  const onlyCopyEditableFail = !heavyStructuralFail && (!k3Pass || !k6Pass);
+  // K5 meta-dil sızıntısından düştüyse ve Kaan'ın copy_edit_patch'i tüm meta-dil sızıntılarını gerçekten temizliyorsa Kırmızı Kalem ile onayla
+  const patchCleansAllMetaLeaks = (() => {
+    if (!k5FailedByMetaLeak || !kaanReport.copy_edit_patch) return false;
+    let testTitle = title;
+    let testSummary = summarySimple;
+    let testSimple = simpleBody;
+    let testTech = techBody;
+    const patch = kaanReport.copy_edit_patch;
+    if (patch.title && patch.title.trim().length >= 8) testTitle = patch.title.trim();
+    if (patch.summary_simple && patch.summary_simple.trim().length >= 40) {
+      testSummary = patch.summary_simple.trim();
+    }
+    if (Array.isArray(patch.content_replacements)) {
+      for (const rep of patch.content_replacements) {
+        if (!rep.find) continue;
+        testSimple = testSimple.split(rep.find).join(rep.replace);
+        testTech = testTech.split(rep.find).join(rep.replace);
+      }
+    }
+    const remaining = detectMetaLanguageLeaks(
+      `${testTitle}\n${testSummary}\n${oneLiner}\n${dailyImpact}\n${testSimple}\n${techSummary}\n${testTech}\n${verdict}`
+    );
+    return remaining.length === 0;
+  })();
+
+  const k5CopyEditableMetaLeak = k5FailedByMetaLeak && patchCleansAllMetaLeaks;
+  const heavyStructuralFail =
+    !t1Pass || !t2Pass || !k1Pass || !k2Pass || !k4Pass || (!k5Pass && !k5CopyEditableMetaLeak);
+  const onlyCopyEditableFail =
+    !heavyStructuralFail && (!k3Pass || !k6Pass || k5CopyEditableMetaLeak);
   const allPass = failedChecks.length === 0;
 
   const gateScorecardText = `T1:${ardaReport.T1_zero_hallucination.status} T2:${ardaReport.T2_table_honesty.status} | K1:${kaanReport.K1_layer_separation.status} K2:${kaanReport.K2_simple_structure_jargon.status} K3:${kaanReport.K3_cliche_hygiene.status} K4:${kaanReport.K4_desk_fingerprint.status} K5:${kaanReport.K5_concrete_critique.status} K6:${kaanReport.K6_seo_packaging.status}`;

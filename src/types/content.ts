@@ -33,6 +33,7 @@ export interface AgentMeta {
   xSummary: string;
   xHandle: string;
   reelVideoUrl?: string;
+  officialVideoUrl?: string;
 }
 
 export interface DiscussionComment {

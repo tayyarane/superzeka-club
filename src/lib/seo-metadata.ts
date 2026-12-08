@@ -8,6 +8,10 @@ interface SubpageMetadataInput {
   description: string;
 }
 
+export function getBrandIconAbsoluteUrl(): string {
+  return toAbsoluteUrl("/icon.png");
+}
+
 /**
  * Alt sayfalar için ortak OpenGraph + Twitter + Canonical üretici.
  * Next.js App Router child `openGraph`/`twitter` nesnelerini yüzeysel (shallow)
@@ -48,8 +52,8 @@ export function buildSubpageMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      site: "@SuperZekaClub",
-      creator: "@SuperZekaClub",
+      site: "@superzekaclub",
+      creator: "@superzekaclub",
       title: fullTitle,
       description,
       images: [defaultOgImage],

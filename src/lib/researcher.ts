@@ -67,6 +67,7 @@ export interface ResearchDossier {
   box3_mechanism_constraints: string[];
   box4_primary_links: PrimaryLink[];
   box5_official_media: PrimaryMediaAsset[];
+  officialVideoUrl: string | null;
 
   // Kill Switch Metriği (<600 karakter ise haber yazılmadan öldürülür)
   totalVerifiedChars: number;
@@ -259,6 +260,191 @@ export const STRICT_TIER1_INLINE_MEDIA_DOMAINS = [
   "apple.com",
   "aws.amazon.com",
 ];
+
+/**
+ * Resmi lansman videosu (YouTube embed / doğrudan .mp4) çıkarımına izin verilen
+ * doğrulanmış Tier-1 birincil kaynak alan adları.
+ */
+export const STRICT_TIER1_VIDEO_DOMAINS = [
+  "blog.google",
+  "deepmind.google",
+  "openai.com",
+  "anthropic.com",
+  "ai.meta.com",
+  "nvidia.com",
+  "microsoft.com",
+  "mistral.ai",
+  "x.ai",
+  "apple.com",
+  "github.com",
+  "huggingface.co",
+];
+
+const KNOWN_PUBLICATION_LABELS: Array<{ match: string; label: string }> = [
+  { match: "blog.google", label: "Google Blog" },
+  { match: "deepmind.google", label: "Google DeepMind" },
+  { match: "ai.google.dev", label: "Google AI" },
+  { match: "research.google", label: "Google Research" },
+  { match: "developers.googleblog.com", label: "Google Developers" },
+  { match: "openai.com", label: "OpenAI" },
+  { match: "anthropic.com", label: "Anthropic" },
+  { match: "ai.meta.com", label: "Meta AI" },
+  { match: "llama.com", label: "Meta Llama" },
+  { match: "nvidia.com", label: "NVIDIA" },
+  { match: "microsoft.com", label: "Microsoft" },
+  { match: "mistral.ai", label: "Mistral AI" },
+  { match: "deepseek.com", label: "DeepSeek" },
+  { match: "x.ai", label: "xAI" },
+  { match: "apple.com", label: "Apple" },
+  { match: "aws.amazon.com", label: "AWS" },
+  { match: "github.com", label: "GitHub" },
+  { match: "huggingface.co", label: "Hugging Face" },
+  { match: "arxiv.org", label: "arXiv" },
+  { match: "alphaxiv.org", label: "alphaXiv" },
+  { match: "zdnet.com", label: "ZDNET" },
+  { match: "theverge.com", label: "The Verge" },
+  { match: "techcrunch.com", label: "TechCrunch" },
+  { match: "wired.com", label: "WIRED" },
+  { match: "arstechnica.com", label: "Ars Technica" },
+  { match: "venturebeat.com", label: "VentureBeat" },
+  { match: "reuters.com", label: "Reuters" },
+  { match: "bloomberg.com", label: "Bloomberg" },
+  { match: "technologyreview.com", label: "MIT Technology Review" },
+  { match: "youtube.com", label: "YouTube" },
+  { match: "youtu.be", label: "YouTube" },
+];
+
+export function formatCleanPublicationLabel(url: string, fallbackHint?: string): string {
+  const host = extractHostname(url);
+  if (host) {
+    for (const item of KNOWN_PUBLICATION_LABELS) {
+      if (host === item.match || host.endsWith(`.${item.match}`)) {
+        return item.label;
+      }
+    }
+    const cleanHost = host.replace(/^www\./, "");
+    const primaryPart = cleanHost.split(".")[0] ?? cleanHost;
+    if (primaryPart.length >= 2) {
+      return primaryPart.charAt(0).toUpperCase() + primaryPart.slice(1);
+    }
+    return cleanHost;
+  }
+  const cleanHint = (fallbackHint ?? "").replace(/\s+/g, " ").trim();
+  if (cleanHint && !cleanHint.startsWith("@") && !/^https?:\/\//i.test(cleanHint) && cleanHint.length <= 42) {
+    return cleanHint;
+  }
+  return "Birincil Kaynak";
+}
+
+function isAuthorHandleProfileUrl(url: string, anchorText?: string): boolean {
+  const cleanText = (anchorText ?? "").trim();
+  if (cleanText.startsWith("@")) return true;
+  try {
+    const parsed = new URL(url);
+    const segs = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (segs.length === 1 && segs[0].startsWith("@")) return true;
+    if (segs.length >= 1 && segs[0] === "u" && segs.length <= 2) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function extractYouTubeVideoId(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = u.pathname.replace(/^\/+/, "").split("/")[0] ?? "";
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "youtube-nocookie.com"
+    ) {
+      const vParam = u.searchParams.get("v");
+      if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
+      const segs = u.pathname.replace(/^\/+|\/+$/g, "").split("/");
+      if (
+        (segs[0] === "embed" || segs[0] === "shorts" || segs[0] === "live") &&
+        segs[1] &&
+        /^[A-Za-z0-9_-]{11}$/.test(segs[1])
+      ) {
+        return segs[1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function normalizeOfficialVideoUrl(rawUrl: string, baseUrl: string): string | null {
+  const abs = resolveAbsoluteUrl(rawUrl, baseUrl);
+  if (!abs) return null;
+  const ytId = extractYouTubeVideoId(abs);
+  if (ytId) {
+    return `https://www.youtube.com/watch?v=${ytId}`;
+  }
+  if (/^https?:\/\/.+\.mp4(\?.*)?$/i.test(abs) && !isThirdPartyPressUrl(abs)) {
+    return abs;
+  }
+  return null;
+}
+
+function extractOfficialVideoFromDocument(
+  document: ReturnType<typeof parseHTML>["document"],
+  mainBodyScope: ReturnType<typeof parseHTML>["document"] | Element,
+  finalUrl: string,
+  resolveBase: string
+): string | null {
+  const pageHost = extractHostname(finalUrl);
+  if (!pageHost || !hostMatchesList(pageHost, STRICT_TIER1_VIDEO_DOMAINS)) {
+    return null;
+  }
+
+  // 1) Ana gövde veya sayfadaki YouTube embed iframe'leri
+  const iframes = Array.from(mainBodyScope.querySelectorAll("iframe[src], iframe[data-src]"));
+  for (const frame of iframes) {
+    const src = frame.getAttribute("src") ?? frame.getAttribute("data-src") ?? "";
+    const normalized = normalizeOfficialVideoUrl(src, resolveBase);
+    if (normalized) return normalized;
+  }
+
+  // 2) Doğrudan HTML5 <video> / <source> MP4 lansman videoları
+  const videoSources = Array.from(
+    mainBodyScope.querySelectorAll("video source[src], video[src]")
+  );
+  for (const node of videoSources) {
+    const src = node.getAttribute("src") ?? "";
+    const normalized = normalizeOfficialVideoUrl(src, resolveBase);
+    if (normalized) return normalized;
+  }
+
+  // 3) OpenGraph / Twitter Player video meta etiketleri (YouTube veya MP4)
+  const videoMetas = [
+    document.querySelector('meta[property="og:video:secure_url"]')?.getAttribute("content"),
+    document.querySelector('meta[property="og:video:url"]')?.getAttribute("content"),
+    document.querySelector('meta[property="og:video"]')?.getAttribute("content"),
+    document.querySelector('meta[name="twitter:player"]')?.getAttribute("content"),
+  ];
+  for (const rawMeta of videoMetas) {
+    if (!rawMeta) continue;
+    const normalized = normalizeOfficialVideoUrl(rawMeta, resolveBase);
+    if (normalized) return normalized;
+  }
+
+  // 4) Ana gövdedeki YouTube / .mp4 lansman bağlantıları
+  const bodyAnchors = Array.from(mainBodyScope.querySelectorAll("a[href]"));
+  for (const anchor of bodyAnchors) {
+    const href = anchor.getAttribute("href") ?? "";
+    const normalized = normalizeOfficialVideoUrl(href, resolveBase);
+    if (normalized) return normalized;
+  }
+
+  return null;
+}
 
 /**
  * Tier 1 resmi yapay zeka laboratuvarları, donanım/robotik üreticileri, politika kurumları ve açık kaynak barındırıcıları.
@@ -663,6 +849,7 @@ interface ParsedPageResult {
   text: string;
   links: Array<PrimaryLink & { priority: number }>;
   media: PrimaryMediaAsset[];
+  officialVideoUrl: string | null;
   discoveredFeeds: DiscoveredFeedCandidate[];
 }
 
@@ -932,6 +1119,7 @@ async function fetchSingleHtmlPage(
 
       const anchorText = (anchor.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 90);
       if (anchorText && GARBAGE_ANCHOR_TEXT_PATTERN.test(anchorText)) continue;
+      if (isAuthorHandleProfileUrl(absUrl, anchorText)) continue;
 
       const classified = classifyPrimaryLink(absUrl);
       if (!classified) continue;
@@ -943,17 +1131,23 @@ async function fetchSingleHtmlPage(
           ? 12
           : 0;
 
+      const cleanLabel = formatCleanPublicationLabel(absUrl, anchorText);
       const prev = linkMap.get(absUrl);
       const priority = classified.priority + bonus;
       if (!prev || priority > prev.priority) {
         linkMap.set(absUrl, {
-          label: anchorText || absHost,
+          label: cleanLabel,
           url: absUrl,
           kind: classified.kind,
           priority,
         });
       }
     }
+
+    // 1.5) Resmi lansman videosu çıkarımı — YALNIZCA doğrulanmış Tier-1 birincil sayfalardan (YouTube / .mp4)
+    const officialVideoUrl = arxivHtmlPaperId
+      ? null
+      : extractOfficialVideoFromDocument(document, mainBodyScope, finalUrl, mediaResolveBase);
 
     // 2) Resmi medya çıkarımı — KESİN Tier-1 Beyaz Liste (ikincil haber/magazin siteleri ASLA)
     const media: PrimaryMediaAsset[] = [];
@@ -1066,6 +1260,7 @@ async function fetchSingleHtmlPage(
       text: bodyText,
       links: Array.from(linkMap.values()).sort((a, b) => b.priority - a.priority),
       media,
+      officialVideoUrl,
       discoveredFeeds,
     };
   } catch (err) {
@@ -1610,6 +1805,7 @@ export async function researchTopic(
   const officialMediaMap = new Map<string, PrimaryMediaAsset>();
   const discoveredFeedMap = new Map<string, DiscoveredFeedCandidate>();
   let youtubeDemoUrl: string | null = null;
+  let officialVideoUrl: string | null = null;
 
   const mergeDiscoveredFeeds = (feeds: DiscoveredFeedCandidate[]) => {
     for (const feed of feeds) {
@@ -1663,12 +1859,15 @@ export async function researchTopic(
     mergeLinks(page.links);
     mergeMedia(page.media);
     mergeDiscoveredFeeds(page.discoveredFeeds);
+    if (!officialVideoUrl && page.officialVideoUrl) {
+      officialVideoUrl = page.officialVideoUrl;
+    }
     if (!isThirdPartyPressUrl(page.finalUrl)) {
       const classified = classifyPrimaryLink(page.finalUrl);
       if (classified) {
         mergeLinks([
           {
-            label: page.title.slice(0, 80) || originalSourceName,
+            label: formatCleanPublicationLabel(page.finalUrl, originalSourceName),
             url: page.finalUrl,
             kind: classified.kind,
             priority: classified.priority + 15,
@@ -1702,6 +1901,9 @@ export async function researchTopic(
     fetchedPrimaryUrls.push(hopped.finalUrl);
     mergeMedia(hopped.media);
     mergeDiscoveredFeeds(hopped.discoveredFeeds);
+    if (!officialVideoUrl && hopped.officialVideoUrl) {
+      officialVideoUrl = hopped.officialVideoUrl;
+    }
     mergeLinks(
       hopped.links.filter((l) =>
         ["github", "arxiv", "alphaxiv", "huggingface", "youtube"].includes(l.kind)
@@ -1764,7 +1966,7 @@ export async function researchTopic(
       const classified = classifyPrimaryLink(gUrl);
       if (classified && !primaryLinkMap.has(gUrl)) {
         primaryLinkMap.set(gUrl, {
-          label: extractHostname(gUrl),
+          label: formatCleanPublicationLabel(gUrl),
           url: gUrl,
           kind: classified.kind,
           priority: classified.priority,
@@ -1787,6 +1989,9 @@ export async function researchTopic(
           fetchedPrimaryUrls.push(officialPage.finalUrl);
           mergeMedia(officialPage.media);
           mergeDiscoveredFeeds(officialPage.discoveredFeeds);
+          if (!officialVideoUrl && officialPage.officialVideoUrl) {
+            officialVideoUrl = officialPage.officialVideoUrl;
+          }
           verifiedReadableExcerpt = [
             verifiedReadableExcerpt,
             `[GROUNDING RESMİ SAYFA: ${officialPage.finalUrl}]\n${officialPage.text.slice(0, 2200)}`,
@@ -1872,13 +2077,14 @@ export async function researchTopic(
     box3_mechanism_constraints: box3MechanismConstraints,
     box4_primary_links: box4PrimaryLinks,
     box5_official_media: box5OfficialMedia,
+    officialVideoUrl,
 
     totalVerifiedChars,
     killedByInsufficientSources,
     killReason,
 
     primaryLinks: box4PrimaryLinks,
-    youtubeDemoUrl,
+    youtubeDemoUrl: youtubeDemoUrl ?? (officialVideoUrl && /youtu/i.test(officialVideoUrl) ? officialVideoUrl : null),
     officialMedia: box5OfficialMedia,
     primarySourceExcerpt,
     groundingUsed,

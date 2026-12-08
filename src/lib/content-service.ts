@@ -380,6 +380,15 @@ function buildAgentMeta(row: DbRow, author?: ArticleAuthor): AgentMeta {
     ? ""
     : rawXSummary;
 
+  const metaResearchDossier = asRecord(meta?.research_dossier);
+  const metaResearchSummary = asRecord(meta?.researchSummary);
+  const officialVideoUrl = asString(
+    meta?.official_video_url ??
+      meta?.officialVideoUrl ??
+      metaResearchDossier?.officialVideoUrl ??
+      metaResearchSummary?.officialVideoUrl
+  );
+
   return {
     compiledBy:
       authorCompiledBy ||
@@ -409,6 +418,7 @@ function buildAgentMeta(row: DbRow, author?: ArticleAuthor): AgentMeta {
     ...(asString(meta?.reel_video_url ?? meta?.reelVideoUrl)
       ? { reelVideoUrl: asString(meta?.reel_video_url ?? meta?.reelVideoUrl) }
       : {}),
+    ...(officialVideoUrl ? { officialVideoUrl } : {}),
   };
 }
 

@@ -699,10 +699,18 @@ function stripHexCodesFromPrompt(prompt: string): string {
     .trim();
 }
 
+const LEGACY_DARK_COVER_RULE_PATTERN =
+  /(?:obsidian|siyah\s*taş|siyah\s*küp|kırmızı\s*lazer|black\s*stone|black\s*cube|dark\s*cube|red\s*laser|neon|cyberpunk|karanlık\s*arka\s*plan|dark\s*black)/i;
+
 function appendActiveIpekRules(basePrompt: string, rules: string[]): string {
   const cleanBase = stripHexCodesFromPrompt(basePrompt);
   if (rules.length === 0) return cleanBase;
-  const compactRules = stripHexCodesFromPrompt(rules.slice(0, 4).join("; ").slice(0, 260));
+  // Eski koyu siyah taş / siyah küp / kırmızı lazer / dark obsidian DB kurallarını sıcak İsviçre dergi estetiğini ezmemesi için ele
+  const filteredRules = rules.filter((r) => !LEGACY_DARK_COVER_RULE_PATTERN.test(r));
+  if (filteredRules.length === 0) return cleanBase;
+  const compactRules = stripHexCodesFromPrompt(
+    filteredRules.slice(0, 4).join("; ").slice(0, 260)
+  );
   if (!compactRules) return cleanBase;
   return `${cleanBase} Additional editorial rules: ${compactRules}.`;
 }
@@ -1315,24 +1323,25 @@ export async function mirrorOfficialImageToSupabaseStorage(
 }
 
 // ---------------------------------------------------------------------------
-// İPEK SICAK EDİTORYAL DERGİ KAPAĞI STİLİ (16:9 KAPAK & 1:1 AVATAR)
-// Renk Paleti: Sıcak Keten Krem, Kumtaşı Bej, Kehribar, Terakota Turuncu & Sıcak Taş Işığı
-// KESİN KURAL: Promptlarda asla hex renk kodu veya marka/metin geçirmez.
+// İPEK SICAK İSVİÇRE DERGİ KAPAĞI STİLİ (16:9 KAPAK & 1:1 AVATAR)
+// Palet: Sıcak Doğal Gün Işığı, Keten Krem, Traverten Taş, Pişmiş Toprak (Terakota),
+// Yanık Turuncu Vurgular & Antrasit İnce Gölgeler.
+// KESİN KURAL: Karanlık siyah/neon/lazer yasak; sıfır harf/yazı/sayı/hex kodu.
 // ---------------------------------------------------------------------------
 
 const DESK_VISUAL_MOTIFS: Record<BeatKey, string> = {
   models_code:
-    "bespoke sculptural architectural 3D composition inspired directly by the story concept: warm travertine stone arches, fluted cream porcelain columns, brushed brass and warm amber glass lenses catching morning sunlight",
+    "Swiss architectural editorial 3D still life inspired directly by the story concept: sunlit travertine stone arches, fluted linen-cream porcelain columns, warm brushed brass and translucent amber glass prisms casting crisp fine anthracite shadows",
   media_prod:
-    "warm editorial magazine illustration and tactile sculptural studio still life inspired directly by the story concept: sculpted cream plaster cinema forms, warm amber optical glass prisms, folded linen paper and terracotta studio shapes",
+    "warm Swiss editorial magazine still life inspired directly by the story concept: sculpted linen-cream plaster cinema forms, sunlit warm amber optical glass lenses, folded archival cotton paper and terracotta geometric studio pieces",
   science_edu:
-    "museum-grade warm editorial still life inspired directly by the story concept: handcrafted sand-colored ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm ivory paper textures",
+    "museum-grade warm daylight editorial still life inspired directly by the story concept: handcrafted travertine ceramic laboratory vessels, sunlit warm amber glass spheres, delicate brass astronomical rings and warm linen paper layers",
   economy_eco:
-    "sunlit architectural editorial artwork inspired directly by the story concept: warm limestone stepped pavilions, sculpted sandstone beige travertine terraces, polished warm copper and amber accents bathed in golden daylight",
+    "sunlit Swiss architectural editorial artwork inspired directly by the story concept: stepped travertine stone pavilions, warm limestone terraces, terracotta and burnt orange sculptural planes casting crisp thin anthracite shadows",
   hardware_robotics:
-    "tactile industrial sculptural still life bathed in warm natural sunlight inspired directly by the story concept: brushed champagne aluminum cooling fins, sculpted warm ceramic mechanical joints, precision brass gears, sunlit sandstone blocks and terracotta copper heat-sink curves",
+    "tactile sunlit industrial editorial still life inspired directly by the story concept: warm sandblasted champagne aluminum fins, sculpted travertine ceramic joints, precision brushed brass gears and terracotta copper curved shells in bright daylight",
   policy_society:
-    "refined sunlit architectural editorial composition inspired directly by the story concept: balanced warm travertine stone arches, cantilevered limestone civic plazas, folded warm linen parchment planes and subtle terracotta amber horizon light symbolizing institutional clarity and equilibrium",
+    "refined sunlit Swiss architectural editorial composition inspired directly by the story concept: balanced travertine stone colonnades, cantilevered limestone civic plazas, folded linen-cream paper planes and burnt orange architectural accents",
 };
 
 export function buildArticleCoverPrompt(params: {
@@ -1354,12 +1363,12 @@ export function buildArticleCoverPrompt(params: {
   );
 
   return [
-    "High-craft warm editorial magazine cover artwork in refined tactile print aesthetic, wide 16:9 horizontal composition.",
-    `Unique conceptual visual metaphor representing this topic: "${cleanTitle}". Context: ${cleanSummary}.`,
-    `Visual craft and sculptural forms: ${motif}.`,
-    "Color palette: sunlit warm linen cream, soft sandstone beige, warm travertine ivory, warm amber and restrained terracotta orange highlights with gentle warm espresso shadows.",
-    "Lighting and atmosphere: bright diffused natural morning architectural sunlight, tactile ceramic, stone and linen paper material depth, sculptural elegance, clean editorial breathing space.",
-    "STRICT PROHIBITIONS: Strictly avoid dark black backgrounds, generic black or dark-gray microchips, generic dark cubes, neon lights, cyberpunk, or glowing sci-fi grids. ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO HEX CODES, ZERO BRAND NAMES, ZERO LOGOS, ZERO LABELS, ZERO WATERMARKS anywhere on any surface or object.",
+    "High-craft warm Swiss architectural and editorial magazine cover artwork, wide 16:9 horizontal composition.",
+    `Unique conceptual visual metaphor representing this story: "${cleanTitle}". Context: ${cleanSummary}.`,
+    `Tactile materials and sculptural forms: ${motif}.`,
+    "Color palette: sunlit linen cream, warm travertine stone textures, terracotta and restrained burnt orange accents, balanced with crisp fine anthracite shadows.",
+    "Lighting and atmosphere: bright warm natural daylight streaming across architectural surfaces, museum-grade print editorial elegance, generous clean breathing space, tactile ceramic, stone and linen paper depth.",
+    "STRICT RULES: Bright sunlit warm editorial scene only (never gloomy, never nocturnal, never sci-fi). ABSOLUTELY ZERO TEXT, ZERO LETTERS, ZERO WORDS, ZERO NUMBERS, ZERO HEX CODES, ZERO BRAND NAMES, ZERO LOGOS, ZERO LABELS, ZERO WATERMARKS anywhere on any surface.",
   ].join(" ");
 }
 

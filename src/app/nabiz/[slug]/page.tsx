@@ -8,6 +8,7 @@ import {
   LAUNCH_MANIFESTO_SLUG,
 } from "@/lib/content-service";
 import { SeamlessArticleStream } from "@/components/SeamlessArticleStream";
+import { getBrandIconAbsoluteUrl } from "@/lib/seo-metadata";
 import { getSiteUrl, toAbsoluteUrl } from "@/lib/site-url";
 
 export const dynamic = "force-dynamic";
@@ -31,17 +32,15 @@ function buildCleanMetaDescription(raw: string): string {
 
 export async function generateMetadata({
   params,
-  searchParams,
 }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const resolvedSearch = searchParams ? await searchParams : undefined;
-  const isCompactXCard = resolvedSearch?.card === "compact";
   const article = await getPublishedNewsBySlug(slug);
   if (!article) return { title: "Haber Bulunamadı" };
 
   const siteUrl = getSiteUrl();
   const articleUrl = `${siteUrl}/nabiz/${article.slug}`;
   const coverImageUrl = toAbsoluteUrl(article.coverImage);
+  const xSummaryIconUrl = getBrandIconAbsoluteUrl();
   const rawDescription =
     article.subtitle?.trim() ||
     article.simple.tldr?.trim() ||
@@ -64,24 +63,22 @@ export async function generateMetadata({
       publishedTime: article.publishedAtIso,
       authors: article.author?.name ? [article.author.name] : ["SüperZeka.club"],
       tags: article.tags,
-      images: isCompactXCard
-        ? []
-        : [
-            {
-              url: coverImageUrl,
-              width: 1200,
-              height: 675,
-              alt: article.title,
-            },
-          ],
+      images: [
+        {
+          url: coverImageUrl,
+          width: 1200,
+          height: 675,
+          alt: article.title,
+        },
+      ],
     },
     twitter: {
-      card: isCompactXCard ? "summary" : "summary_large_image",
+      card: "summary",
       site: "@superzekaclub",
       creator: "@superzekaclub",
       title: article.title,
       description,
-      ...(isCompactXCard ? {} : { images: [coverImageUrl] }),
+      images: [xSummaryIconUrl],
     },
   };
 }
